@@ -1,0 +1,27 @@
+﻿运维总管 OpsMaster v6.0  兼容性自检报告
+生成时间：2026-12-21 22:41:37
+================================================================
+[系统环境]
+  [PASS] 操作系统：Microsoft Windows NT 10.0.19044.0  64 位    Windows 10 IoT Enterprise LTSC 2021 (Build 19044)
+  [PASS] .NET 运行库：CLR 4.0.30319.42000  Release=528372
+  [PASS] 管理员权限：已提权（共享/打印/HOSTS 模块可正常工作）
+  [PASS] 中文字体（微软雅黑 / Segoe UI）：微软雅黑 有，Segoe UI 有
+
+[模块依赖]
+  [PASS] WMI 服务（Win32_Share）：共享 2 项
+  [PASS] WMI 服务（Win32_Printer）：打印机 4 台
+  [PASS] WMI 服务（Win32_PnPEntity / USB）：USB 设备 11 个
+  [PASS] HOSTS 文件可读写：共 62 行  C:\Windows\system32\drivers\etc\hosts
+  [PASS] PowerShell（脚本通道）：PowerShell 5.1.19041.1237
+  [PASS] SmbShare 模块（共享管理依赖）：可用
+  [PASS] PrintManagement 模块（打印机管理依赖）：可用
+  [PASS] netsh wlan（Wi-Fi 管理）：本机无无线网卡或服务未启动（不影响其他模块）
+  [PASS] 系统日志读取（第六模块，内置采集）：内置采集可用（PowerShell + Get-WinEvent），数据目录 D:\豆包项目\Windows\运维总管\data
+  [PASS] pnputil 驱动枚举（驱动备份依赖）：可枚举驱动包 54 个
+  [PASS] DISM 组件存储服务（系统修复依赖）：可用  C:\Windows\system32\Dism.exe
+  [PASS] SFC 系统文件检查器（系统修复依赖）：可用  C:\Windows\system32\sfc.exe
+  [PASS] 系统服务（LanmanServer / Spooler / PlugPlay）：LanmanServer=Running，Spooler=Running，PlugPlay=Running
+
+================================================================
+结果：PASS 17 项，FAIL 0 项，SKIP/NOTE 1 项
+结论：本机满足 运维总管 运行条件，九个模块的依赖全部就绪。

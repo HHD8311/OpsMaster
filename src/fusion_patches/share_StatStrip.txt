@@ -1,0 +1,130 @@
+    /// <summary>指标卡横条：四张白卡 + 圆角图标块 + 大号细体数字（单色系风格）</summary>
+    class StatStrip : Panel
+    {
+        public class Item
+        {
+            public string Label = "";
+            public string Value = "-";
+            public string Hint = "";
+            public Color Tint = Color.FromArgb(237, 242, 255);
+            public Color Accent = Fusion.Pal.Primary;
+            public int Icon = 0;   // 0 文件夹 1 用户 2 磁盘 3 打印机
+        }
+
+        public List<Item> Items = new List<Item>();
+
+        public StatStrip()
+        {
+            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint |
+                     ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+            BackColor = Theme.Bg;
+            Height = 116;
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            Graphics g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
+            using (SolidBrush b = new SolidBrush(BackColor)) g.FillRectangle(b, ClientRectangle);
+            if (Items.Count == 0 || Width < 200) return;
+
+            const int padX = 18, gap = 14;
+            int n = Items.Count;
+            int w = (Width - padX * 2 - gap * (n - 1)) / n;
+            int h = Height - 22;
+            if (w < 80) return;
+
+            for (int i = 0; i < n; i++)
+            {
+                Item it = Items[i];
+                Rectangle r = new Rectangle(padX + i * (w + gap), 8, w, h);
+
+                using (GraphicsPath p = Ui.Round(r, 12))
+                {
+                    using (SolidBrush b = new SolidBrush(Theme.Card)) g.FillPath(b, p);
+                    using (Pen pen = new Pen(Theme.Line)) g.DrawPath(pen, p);
+                }
+
+                Rectangle ic = new Rectangle(r.X + 18, r.Y + 22, 42, 42);
+                using (GraphicsPath p = Ui.Round(ic, 10))
+                using (SolidBrush b = new SolidBrush(it.Tint)) g.FillPath(b, p);
+                DrawIcon(g, ic, it.Icon, it.Accent);
+
+                int tx = ic.Right + 18;
+                using (Font f = new Font("Microsoft YaHei", 9F))
+                using (SolidBrush b = new SolidBrush(Theme.TextSub))
+                    g.DrawString(it.Label, f, b, tx, r.Y + 18);
+
+                using (Font f = new Font("Microsoft YaHei", 21.5F, FontStyle.Regular))
+                using (SolidBrush b = new SolidBrush(Theme.TextMain))
+                    g.DrawString(it.Value, f, b, tx - 2, r.Y + 36);
+
+                if (it.Hint.Length > 0)
+                    using (Font f = new Font("Microsoft YaHei", 8.25F))
+                    using (SolidBrush b = new SolidBrush(Color.FromArgb(140, 152, 174)))
+                        g.DrawString(it.Hint, f, b, tx, r.Y + 76);
+            }
+        }
+
+        static void DrawIcon(Graphics g, Rectangle box, int kind, Color c)
+        {
+            float x = box.X + 12, y = box.Y + 12, s = 18;
+            using (Pen pen = new Pen(c, 1.6f))
+            {
+                pen.StartCap = LineCap.Round;
+                pen.EndCap = LineCap.Round;
+                pen.LineJoin = LineJoin.Round;
+                if (kind == 0)
+                {
+                    // 文件夹
+                    using (GraphicsPath p = new GraphicsPath())
+                    {
+                        p.AddLines(new PointF[] {
+                            new PointF(x, y + s - 2), new PointF(x, y + 3),
+                            new PointF(x + 6, y + 3), new PointF(x + 8, y + 6),
+                            new PointF(x + s, y + 6), new PointF(x + s, y + s - 2) });
+                        p.CloseFigure();
+                        g.DrawPath(pen, p);
+                    }
+                }
+                else if (kind == 1)
+                {
+                    // 用户
+                    g.DrawEllipse(pen, x + 5, y + 1, 8, 8);
+                    g.DrawArc(pen, x + 1, y + 10, 16, 12, 180, 180);
+                }
+                else if (kind == 2)
+                {
+                    // 磁盘
+                    using (GraphicsPath p = new GraphicsPath())
+                    {
+                        p.AddLines(new PointF[] {
+                            new PointF(x, y + 2), new PointF(x + s, y + 2),
+                            new PointF(x + s, y + s - 2), new PointF(x, y + s - 2) });
+                        p.CloseFigure();
+                        g.DrawPath(pen, p);
+                    }
+                    using (SolidBrush b = new SolidBrush(c))
+                    {
+                        g.FillEllipse(b, x + 11, y + 11, 2.6f, 2.6f);
+                        g.FillEllipse(b, x + 6, y + 11, 2.6f, 2.6f);
+                    }
+                }
+                else
+                {
+                    // 打印机
+                    g.DrawRectangle(pen, x + 3, y + 1, 12, 5);
+                    using (GraphicsPath p = new GraphicsPath())
+                    {
+                        p.AddLines(new PointF[] {
+                            new PointF(x, y + 6), new PointF(x + s, y + 6),
+                            new PointF(x + s, y + 13), new PointF(x, y + 13) });
+                        p.CloseFigure();
+                        g.DrawPath(pen, p);
+                    }
+                    g.DrawRectangle(pen, x + 4, y + 11, 10, 6);
+                }
+            }
+        }
+    }

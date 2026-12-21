@@ -1,0 +1,69 @@
+        void BuildStats()
+        {
+            stats = new StatStrip();
+            stats.Dock = DockStyle.Top;
+
+            stats.Items.Add(new StatStrip.Item
+            {
+                Label = "共享总数",
+                Value = "0",
+                Hint = "正在读取…",
+                Tint = Color.FromArgb(237, 242, 255),
+                Accent = Fusion.Pal.Primary,
+                Icon = 0
+            });
+            stats.Items.Add(new StatStrip.Item
+            {
+                Label = "正在使用",
+                Value = "0",
+                Hint = "无连接",
+                Tint = Color.FromArgb(234, 248, 242),
+                Accent = Fusion.Pal.Ok,
+                Icon = 1
+            });
+            stats.Items.Add(new StatStrip.Item
+            {
+                Label = "磁盘共享",
+                Value = "0",
+                Hint = "文件夹共享",
+                Tint = Color.FromArgb(243, 240, 255),
+                Accent = Color.FromArgb(122, 90, 248),
+                Icon = 2
+            });
+            stats.Items.Add(new StatStrip.Item
+            {
+                Label = "打印机共享",
+                Value = "0",
+                Hint = "共享出来的打印机",
+                Tint = Color.FromArgb(255, 244, 232),
+                Accent = Color.FromArgb(217, 123, 16),
+                Icon = 3
+            });
+
+            Controls.Add(stats);
+        }
+
+        void UpdateStats()
+        {
+            if (stats == null) return;
+            int total = 0, hidden = 0, uses = 0, active = 0, disk = 0, printer = 0;
+            foreach (ShareInfo s in shares)
+            {
+                if (s.Name.Length == 0) continue;
+                total++;
+                if (s.Name.EndsWith("$")) hidden++;
+                if (s.CurrentUses > 0) active++;
+                uses += (int)s.CurrentUses;
+                if (s.IsDisk) disk++;
+                else if ((s.Type & 0x0000FFFF) == 1) printer++;
+            }
+            stats.Items[0].Value = total.ToString();
+            stats.Items[0].Hint = hidden > 0 ? "含系统隐藏 " + hidden + " 个" : "全部可见";
+            stats.Items[1].Value = uses.ToString();
+            stats.Items[1].Hint = active > 0 ? active + " 个共享被占用" : "当前无连接";
+            stats.Items[2].Value = disk.ToString();
+            stats.Items[2].Hint = "文件夹共享";
+            stats.Items[3].Value = printer.ToString();
+            stats.Items[3].Hint = "共享出来的打印机";
+            stats.Invalidate();
+        }
