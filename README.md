@@ -1,5 +1,9 @@
 ﻿# 运维总管 OpsMaster v6.3
 
+[![GitHub](https://img.shields.io/badge/GitHub-HHD8311%2FOpsMaster-181A20?logo=github)](https://github.com/HHD8311/OpsMaster) [![Release](https://img.shields.io/badge/release-v6.3-E8A33D)](https://github.com/HHD8311/OpsMaster/releases/tag/v6.3)
+
+仓库地址：https://github.com/HHD8311/OpsMaster ｜ 下载：[OpsMaster-v6.3.exe](https://github.com/HHD8311/OpsMaster/releases/download/v6.3/OpsMaster-v6.3.exe)
+
 九合一 Windows 桌面运维工具箱：**单文件 exe、免安装、绿色、无第三方运行库**。
 面向电脑桌面运维工程师，把日常现场最常用的九件事收进一个窗口。
 
