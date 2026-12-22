@@ -17,9 +17,55 @@
                         text: '自动刷新', icon: 'play', kind: 'primary', id: 'usbAuto',
                         onClick: function () { toggleAuto(this); }
                     },
-                    { text: '证书占用诊断', icon: 'shield', onClick: () => certDiag() }
+                    { text: '证书占用诊断', icon: 'shield', onClick: () => certDiag() },
+                    { text: '白名单管理', icon: 'trash', onClick: () => manageWhitelist() }
                 ]
             });
+
+            /* 白名单管理：清空白名单 / 清空历史（单条移除在设备行上操作） */
+            async function manageWhitelist() {
+                let wl = [], hist = [];
+                try { wl = (await A.api('/api/usb/whitelist')).items || []; } catch (e) { }
+                try { hist = (await A.api('/api/usb/history')).items || []; } catch (e) { }
+                const body = A.h(`<div style="display:flex;flex-direction:column;gap:10px">
+                    <div class="kv">
+                        <div class="k">白名单</div><div class="v"><b>${wl.length}</b> 条授权设备</div>
+                        <div class="k">历史记录</div><div class="v"><b>${hist.length}</b> 条插拔记录</div>
+                    </div>
+                    <div class="hint">清空白名单后，所有 USB 存储设备都不再被检查（也不产生告警）；清空历史只影响统计与回溯。</div>
+                    <div style="max-height:220px;overflow:auto;border:1px solid var(--line);border-radius:8px;padding:8px 10px">
+                        ${wl.length ? wl.map(x => `<div style="display:flex;justify-content:space-between;padding:4px 0;border-bottom:1px solid var(--line)">
+                            <span class="mono" style="font-size:12px">${A.esc(x.name || x.id)}</span>
+                            <span class="hint">${A.esc(x.addedAt || '')}</span></div>`).join('') : '<div class="hint">白名单为空</div>'}
+                    </div>
+                </div>`);
+                A.modal({
+                    title: '白名单管理', sub: '移除单条授权请到设备列表操作', icon: 'shield', width: 640,
+                    body: body,
+                    buttons: [
+                        {
+                            text: '清空历史', onClick: async () => {
+                                const ok = await A.confirm('清空历史记录', '将清空所有 USB 插拔历史（不影响白名单）。确定吗？', { okText: '清空', danger: true });
+                                if (!ok) return;
+                                try { await A.api('/api/usb/history/clear', {}); A.toast('历史记录已清空', 'ok'); } catch (e) { A.toast(e.message, 'err'); }
+                            }
+                        },
+                        {
+                            text: '清空白名单', kind: 'danger', onClick: async (close) => {
+                                const ok = await A.confirm('清空白名单', '清空后所有 USB 存储设备都不再被检查（也不告警）。确定清空 ' + wl.length + ' 条授权吗？', { okText: '清空', danger: true });
+                                if (!ok) return;
+                                try {
+                                    await A.api('/api/usb/whitelist/clear', {});
+                                    A.toast('白名单已清空', 'ok');
+                                    close();
+                                    refresh(true);
+                                } catch (e) { A.toast(e.message, 'err'); }
+                            }
+                        },
+                        { text: '关闭', kind: 'primary', onClick: c => c() }
+                    ]
+                });
+            }
 
             const bannerHost = A.h('<div></div>');
             p.body.appendChild(bannerHost);

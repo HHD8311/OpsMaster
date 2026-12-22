@@ -153,6 +153,52 @@
                     shareDetail(row);
                 });
                 toolbarEl.appendChild(b3);
+                const b4 = A.h(`<button class="btn sm danger">${A.icon('trash', 13)}批量删除</button>`);
+                b4.addEventListener('click', batchDelete);
+                toolbarEl.appendChild(b4);
+            }
+
+            /* 批量删除：勾选多条共享一次停止 */
+            function batchDelete() {
+                const items = (shares.items || []).filter(r => !r.special);
+                if (!items.length) { A.toast('没有可批量删除的共享（系统默认共享除外）', 'err'); return; }
+                const body = A.h(`<div style="display:flex;flex-direction:column;gap:6px;max-height:380px;overflow:auto"></div>`);
+                body.appendChild(A.h(`<div class="hint">勾选要停止的共享；只删除共享入口，不删除本地文件。正在被访问的共享删除后对方会立即断开。</div>`));
+                items.forEach(r => {
+                    const row = A.h(`<label class="check" style="display:flex;gap:8px;align-items:center;padding:6px 2px;border-bottom:1px solid var(--line)">
+                        <input type="checkbox" data-name="${A.esc(r.name)}" ${r.connections > 0 ? '' : 'checked'}>
+                        <span style="flex:1;min-width:0">
+                            <b>${A.esc(r.name)}</b>
+                            <span class="hint mono" style="margin-left:8px">${A.esc(r.path || '')}</span>
+                        </span>
+                        ${r.connections > 0 ? `<span class="badge warn">使用中 ${r.connections}</span>` : ''}
+                    </label>`);
+                    body.appendChild(row);
+                });
+                A.modal({
+                    title: '批量删除共享', sub: '一次停止多个共享，删除前会列出影响', icon: 'trash', width: 720,
+                    body: body,
+                    buttons: [
+                        { text: '取消', onClick: c => c() },
+                        {
+                            text: '删除选中', kind: 'danger', onClick: async (close, btn, dlg) => {
+                                const names = A.$$('input[type=checkbox]', dlg).filter(x => x.checked).map(x => x.dataset.name);
+                                if (!names.length) { A.toast('请至少勾选一个共享', 'err'); return; }
+                                const ok = await A.confirm('批量删除共享',
+                                    `将停止 <b>${names.length}</b> 个共享：<br>${names.map(n => A.esc(n)).join('、')}<br><br>只删除共享入口，本地文件保留。`,
+                                    { okText: '删除', danger: true });
+                                if (!ok) return;
+                                try {
+                                    const r = await A.api('/api/share/delete-batch', { names });
+                                    A.toast('已停止 ' + r.count + ' 个共享' +
+                                        (r.failed && r.failed.length ? '，' + r.failed.length + ' 个失败' : ''), 'ok');
+                                    close();
+                                    loadShares();
+                                } catch (e) { A.toast(e.message, 'err'); }
+                            }
+                        }
+                    ]
+                });
             }
 
             function applyShareFilter() {
@@ -363,6 +409,12 @@
                 const addBtn = A.h(`<button class="btn sm primary">${A.icon('plus', 13)}新建用户</button>`);
                 addBtn.addEventListener('click', newUser);
                 bar.append(addBtn);
+                const grpBtn = A.h(`<button class="btn sm">${A.icon('plus', 13)}新建用户组</button>`);
+                grpBtn.addEventListener('click', createGroup);
+                bar.append(grpBtn);
+                const grpMgrBtn = A.h(`<button class="btn sm">${A.icon('user', 13)}用户组管理</button>`);
+                grpMgrBtn.addEventListener('click', manageGroups);
+                bar.append(grpMgrBtn);
                 bar.appendChild(A.h(`<button class="btn sm">${A.icon('refresh', 13)}刷新</button>`)).addEventListener('click', drawUsers);
                 const pwdBtn = A.h(`<button class="btn sm">${A.icon('key', 13)}修改密码</button>`);
                 bar.appendChild(pwdBtn);
@@ -426,6 +478,7 @@
                     </div>`,
                     buttons: [
                         { text: '修改密码', kind: '', onClick: () => changePassword(row) },
+                        { text: '加入用户组', kind: '', onClick: () => joinGroup(row) },
                         {
                             text: row.enabled ? '停用' : '启用', kind: '', onClick: async (close) => {
                                 await A.api('/api/users/state', { name: row.name, enabled: !row.enabled });
@@ -456,7 +509,13 @@
                 });
             }
 
-            function newUser() {
+            async function newUser() {
+                let names = [];
+                try {
+                    const g = await A.api('/api/groups');
+                    names = (g.items || []).map(x => x.name);
+                } catch (e) { names = []; }
+                if (!names.includes('Users')) names.unshift('Users');
                 A.formDialog({
                     title: '新建本地用户',
                     icon: 'user',
@@ -465,14 +524,159 @@
                         { name: 'name', label: '用户名', value: '', placeholder: '例如 STC' },
                         { name: 'password', label: '密码', type: 'password', value: 'Aa123456' },
                         { name: 'fullName', label: '全名', value: '' },
-                        { name: 'description', label: '说明', value: '' }
+                        { name: 'description', label: '说明', value: '' },
+                        {
+                            name: 'group', label: '用户组（创建后自动加入）', type: 'select', full: true,
+                            value: 'Users', options: names.map(n => ({ value: n, label: n }))
+                        }
                     ],
                     okText: '创建',
                     async onSubmit(v) {
                         if (!v.name) throw new Error('请填写用户名');
-                        await A.api('/api/users/create', v);
-                        A.toast('用户已创建：' + v.name, 'ok');
+                        const r = await A.api('/api/users/create', v);
+                        A.toast('用户已创建：' + v.name + (v.group ? '（已加入 ' + v.group + '）' : ''), 'ok');
+                        if (r && r.groupError) A.toast('加入用户组失败：' + r.groupError, 'err');
                         drawUsers();
+                    }
+                });
+            }
+
+            function createGroup() {
+                A.formDialog({
+                    title: '新建本地用户组',
+                    icon: 'user',
+                    width: 520,
+                    fields: [
+                        { name: 'name', label: '用户组名称', value: '', placeholder: '例如 ScanUsers' },
+                        { name: 'description', label: '说明（可选）', value: '运维总管创建的用户组', full: true }
+                    ],
+                    okText: '创建',
+                    async onSubmit(v) {
+                        if (!v.name) throw new Error('请填写用户组名称');
+                        await A.api('/api/groups/create', v);
+                        A.toast('用户组已创建：' + v.name, 'ok');
+                        drawUsers();
+                    }
+                });
+            }
+
+            /* 用户组管理：看成员 / 移出成员 / 删除自建组 */
+            function manageGroups() {
+                const body = A.h(`<div style="display:flex;flex-direction:column;gap:8px;height:400px">
+                    <div style="display:flex;gap:8px;align-items:center">
+                        <select class="select" id="grpSel" style="width:240px"></select>
+                        <button class="btn sm" id="grpNew">${A.icon('plus', 13)}新建组</button>
+                        <div style="flex:1"></div>
+                        <span class="hint" id="grpInfo"></span>
+                    </div>
+                    <div style="flex:1;min-height:0;display:flex;flex-direction:column" id="grpMembers"></div>
+                </div>`);
+
+                const sel = A.$('#grpSel', body);
+                const host = A.$('#grpMembers', body);
+                let tbl = null;
+
+                async function loadMembers() {
+                    const group = sel.value;
+                    if (!group) return;
+                    try {
+                        const r = await A.api('/api/groups/members?group=' + encodeURIComponent(group));
+                        if (!tbl) {
+                            tbl = A.table(host, {
+                                id: 'share.groupmembers', flex: true, rowKey: 'name',
+                                empty: '该用户组还没有成员',
+                                columns: [
+                                    { key: 'short', label: '成员', width: 180, render: x => `<b>${A.esc(x.short)}</b>` },
+                                    { key: 'name', label: '完整名称', width: 280, render: x => `<span class="mono">${A.esc(x.name)}</span>` },
+                                    { key: 'type', label: '类型', width: 110, render: x => `<span class="badge line">${A.esc(x.type || '')}</span>` },
+                                    { key: 'source', label: '来源', width: 110, render: x => A.esc(x.source || '') }
+                                ]
+                            });
+                        }
+                        tbl.setRows(r.items || []);
+                        A.$('#grpInfo', body).textContent = '组「' + group + '」共 ' + r.total + ' 个成员';
+                    } catch (e) { A.toast(e.message, 'err'); }
+                }
+
+                async function loadGroups(keep) {
+                    try {
+                        const g = await A.api('/api/groups');
+                        const items = g.items || [];
+                        sel.innerHTML = items.map(x =>
+                            `<option value="${A.esc(x.name)}">${A.esc(x.name)}（${x.members || 0}）</option>`).join('');
+                        if (keep) {
+                            const hit = items.find(x => x.name === keep);
+                            if (hit) sel.value = keep;
+                        }
+                        tbl = null;
+                        host.innerHTML = '';
+                        await loadMembers();
+                    } catch (e) { A.toast(e.message, 'err'); }
+                }
+
+                sel.addEventListener('change', () => { tbl = null; host.innerHTML = ''; loadMembers(); });
+                A.$('#grpNew', body).addEventListener('click', () => { createGroup(); });
+
+                loadGroups();
+
+                A.modal({
+                    title: '用户组管理', sub: '查看成员、移出成员、删除自建组（系统内置组不可删除）',
+                    icon: 'user', width: 820,
+                    body: body,
+                    buttons: [
+                        {
+                            text: '移出成员', onClick: async () => {
+                                const row = tbl && tbl.getSelected();
+                                if (!row) { A.toast('请先选中右侧成员', 'err'); return; }
+                                const group = sel.value;
+                                const ok = await A.confirm('移出成员', `把 <b>${A.esc(row.short)}</b> 从「${A.esc(group)}」里移出吗？<br><br>只移除组成员关系，不会删除用户账户。`, { okText: '移出' });
+                                if (!ok) return;
+                                try {
+                                    await A.api('/api/groups/remove-member', { group: group, member: row.name });
+                                    A.toast('已移出：' + row.short, 'ok');
+                                    loadGroups(group);
+                                } catch (e) { A.toast(e.message, 'err'); }
+                            }
+                        },
+                        {
+                            text: '删除组', kind: 'danger', onClick: async () => {
+                                const group = sel.value;
+                                if (!group) return;
+                                const ok = await A.confirm('删除用户组', `确定删除用户组 <b>${A.esc(group)}</b>？<br><br>组内必须没有成员；删除后不可恢复，共享权限里引用过该组需要重新分配。`, { okText: '删除', danger: true });
+                                if (!ok) return;
+                                try {
+                                    await A.api('/api/groups/delete', { group: group });
+                                    A.toast('已删除用户组：' + group, 'ok');
+                                    loadGroups();
+                                } catch (e) { A.toast(e.message, 'err'); }
+                            }
+                        },
+                        { text: '关闭', kind: 'primary', onClick: c => c() }
+                    ]
+                });
+            }
+
+            async function joinGroup(row) {
+                let names = [];
+                try {
+                    const g = await A.api('/api/groups');
+                    names = (g.items || []).map(x => x.name);
+                } catch (e) { names = []; }
+                if (!names.length) { A.toast('读取用户组失败', 'err'); return; }
+                A.formDialog({
+                    title: '加入用户组：' + row.name,
+                    icon: 'user',
+                    width: 520,
+                    fields: [
+                        {
+                            name: 'group', label: '选择用户组', type: 'select', full: true,
+                            value: 'Users', options: names.map(n => ({ value: n, label: n }))
+                        }
+                    ],
+                    okText: '加入',
+                    async onSubmit(v) {
+                        await A.api('/api/users/group', { name: row.name, group: v.group });
+                        A.toast(row.name + ' 已加入 ' + v.group, 'ok');
                     }
                 });
             }

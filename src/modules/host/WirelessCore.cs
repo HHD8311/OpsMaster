@@ -675,6 +675,18 @@ namespace NetPilot
         public static bool RunPowerShell(string script, int timeoutMs, out string output)
         {
             output = "";
+            // 优先进程内执行：不启动 powershell.exe，避免被杀毒软件按隐藏窗口拦截
+            string psErr;
+            int psCode;
+            string psOut = Fusion.Ps.Run(script, timeoutMs <= 0 ? 30000 : timeoutMs, out psErr, out psCode);
+            if (psOut != null)
+            {
+                string txt = psOut.Trim();
+                if (txt.Length == 0 && !string.IsNullOrEmpty(psErr)) txt = psErr;
+                output = txt;
+                return psCode == 0;
+            }
+
             StringBuilder sb = new StringBuilder();
             try
             {

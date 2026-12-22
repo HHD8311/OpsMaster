@@ -65,7 +65,25 @@ Write-Host "  http://127.0.0.1:$Port/" -ForegroundColor Cyan
 
 if ($NoBrowser) { exit 0 }
 
+# 读取本次启动生成的本机会话令牌（服务已在运行时直接读文件）
+$keyFile = Join-Path $logDir 'session.key'
+$sessionKey = ''
+for ($i = 0; $i -lt 30; $i++) {
+    if (Test-Path $keyFile) {
+        try { $sessionKey = ([IO.File]::ReadAllText($keyFile)).Trim() } catch { $sessionKey = '' }
+    }
+    if ($sessionKey) { break }
+    Start-Sleep -Milliseconds 200
+}
+if (-not $sessionKey) {
+    Write-Host '未能读取会话令牌（logs\web\session.key），将直接打开首页（会显示令牌提示页）' -ForegroundColor Yellow
+}
+
 $url = "http://127.0.0.1:$Port/"
+if ($sessionKey) {
+    $url = "http://127.0.0.1:$Port/?key=$sessionKey"
+    Write-Host "  会话令牌：$sessionKey" -ForegroundColor DarkGray
+}
 $edge = @(
     "$env:ProgramFiles\Microsoft\Edge\Application\msedge.exe",
     "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe"

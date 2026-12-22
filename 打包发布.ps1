@@ -55,6 +55,21 @@ Get-ChildItem -LiteralPath (Join-Path $root 'src') -Recurse -File |
         Copy-Item -LiteralPath $_.FullName -Destination $dst -Force
     }
 
+# 3.5 网页版全量（前端 + 本地服务源码，与 exe 共用同一套功能）
+$webSrc = Join-Path $root 'web'
+if (Test-Path -LiteralPath $webSrc) {
+    $webDst = Join-Path $outDir 'web'
+    New-Item -ItemType Directory -Path $webDst -Force | Out-Null
+    Get-ChildItem -LiteralPath $webSrc -Recurse -File |
+        ForEach-Object {
+            $rel = $_.FullName.Substring($webSrc.Length + 1)
+            $dst = Join-Path $webDst $rel
+            $d = Split-Path -Parent $dst
+            if (-not (Test-Path -LiteralPath $d)) { New-Item -ItemType Directory -Path $d -Force | Out-Null }
+            Copy-Item -LiteralPath $_.FullName -Destination $dst -Force
+        }
+}
+
 # 4. 文档：备忘录 / 自检报告（只带当前版本）+ 界面预览图
 $docDst = Join-Path $outDir '文档'
 New-Item -ItemType Directory -Path $docDst -Force | Out-Null

@@ -1,12 +1,207 @@
-========================================================
-  运维总管 OpsMaster v6.3 · 核心信息备忘录（九模块整合版）
-  整理：2026-12-22 00:15
-  工程：D:\豆包项目\Windows\运维总管   exe：运维总管 OpsMaster v6.3.exe
+﻿========================================================
+  运维总管 OpsMaster v6.9 · 核心信息备忘录（九模块整合版）
+  整理：2026-12-22 12:30
+  工程：D:\豆包项目\Windows\运维总管   exe：运维总管 OpsMaster v6.9.exe
   英文名：OpsMaster（程序内统一显示；exe 文件名、窗口标题、程序集版本一并同步）
   说明：本文件把 文档\ 下各模块备忘录合并为一份主档；
         各模块细节仍保留在 核心信息备忘录_<模块名>.txt，便于单模块改版时对照。
         各模块标题后的「来源」是历史出处，对应上游目录已删除，代码现在就在本工程 src\modules 下。
 ========================================================
+
+┌───────────────────────────────────────────────────────────────┐
+│ 零之零之前三、v6.9 变更清单（2026-12-22，解决杀软拦截 PowerShell）│
+└───────────────────────────────────────────────────────────────┘
+
+问题：主程序功能调用（共享管家读 SMB 权限与会话、网络管家开关无线、日志哨兵采集事件日志、
+      系统修复跑 SFC/DISM/还原点、打印雷达安装驱动）都以 powershell.exe 隐藏窗口 +
+      -ExecutionPolicy Bypass 方式执行脚本，被 360 / 火绒 / Defender 判为可疑行为拦掉。
+
+处理：
+  1. 新增 src\PsEngine.cs（Fusion.Ps）：进程内 PowerShell 引擎，直接用系统自带的
+     System.Management.Automation（PowerShell 3.0+，Win8 起标配）在 exe 进程里跑脚本，
+     不再启动 powershell.exe 子进程，杀软看不到「隐藏窗口 + Bypass」命令行。
+     每线程各持一个 Runspace（长采集不堵其它调用）；Run() 合并所有输出流；
+     RunLive() 边跑边回调（长任务实时日志）；RunFile() 执行 .ps1（$PSScriptRoot 正常）；
+     超时自动 Stop 并丢弃该 Runspace；引擎装不起来时返回 null，调用方回落到原子进程方式。
+  2. build.ps1 自动探测 GAC 里的 System.Management.Automation.dll 并 /r 引用；
+     目标系统只支持 Win8 及以上（与本程序既有要求一致）。
+  3. 改造调用点：Fusion.RunPS（自检）、LogView.RunPs（事件日志采集）、
+     ShareManager.RunPS（SMB 权限 / 会话 / 用户组）、WirelessCore.RunPowerShell（无线开关）、
+     AppCore.RunPowerShell / RunPowerShellCommand（系统修复全部脚本，实时输出走 RunLive）。
+  4. 打印雷达三处驱动安装（USB 打印机安装、网络打印机安装、驱动包安装）改为以管理员
+     身份启动本程序自身 --ps-run "<脚本>"，由进程内引擎执行；不再出现 powershell.exe -File。
+  5. 新增命令行入口 --ps-run <脚本.ps1>：脚本宿主，执行完写 logs\脚本宿主.log（含退出码与错误）。
+  6. 保留兜底：仅当引擎不可用时才回到 powershell.exe 子进程方式，功能不受影响；
+     日志哨兵的「查看磁盘健康（SMART）」仍是可见窗口的 powershell（用户可见，不属拦截场景）。
+
+验证：
+  - --compat 自检：「系统日志读取」显示「内置采集可用（进程内 PowerShell 引擎，不启动 powershell.exe）」，
+    PASS 17 项 / FAIL 0 项。
+  - --logcollect 1：进程内采集成功（50 条事件写入 data\latest.js）。
+  - --ps-run 测试脚本：退出码 0，脚本输出文件生成正常；全程无 powershell.exe 子进程。
+
+版本号：v6.8 → v6.9：exe 文件名、窗口标题、AssemblyVersion / FileVersion 6.9.0.0、build.ps1、
+        auto_build.ps1、README、本备忘录、网页版 VERSION / Server.ps1 / index.html 同步。
+
+
+┌───────────────────────────────────────────────────────────────┐
+│ 零之零之前二、v6.8 变更清单（2026-12-22，第三批 + 第四批）      │
+└───────────────────────────────────────────────────────────────┘
+
+一、体验（第三批）
+  1. C1 深色 / 浅色主题：Fusion.Pal 由 readonly 改为可切换，新增 ApplyLight / ApplyDark；
+     src\Ui2.cs 的 Theme2 负责读写 data\设置.json 并重建界面（不用重启进程）；
+     顶栏搜索框左侧新增月亮 / 太阳按钮，Ctrl+T 也可切换；模块内各 Theme 类改为动态引用 Pal，
+     网页版对应 html[data-theme=dark] 变量组 + 顶栏按钮 + localStorage(ops_theme)。
+  2. C2 列宽 / 排序记忆：Ui2.UiState 在窗口显示时扫描所有 ListView，按「窗体类型 + 表头」为键
+     恢复列宽与排序列（排序列通过触发模块自己的 ColumnClick 还原），存 data\界面状态.txt。
+  3. C3 快捷键：F1 快捷键面板（ShortcutForm）、Ctrl+F 聚焦搜索、Ctrl+R 刷新当前模块、
+     Ctrl+T 切主题、Esc 回首页；网页版同样支持（含 F1 弹窗）。
+  4. C4 托盘常驻：Ui2.Tray2 建 NotifyIcon（打开主界面 / 任务中心 / 操作审计 / 一键体检 / 退出），
+     最小化进托盘并气泡提示，USB 接入时由 UsbMonitor 调 Tray2.Tip 弹气泡。
+  5. C10 复选框截断：Skin.Apply 统一给 CheckBox / RadioButton 打开 AutoEllipsis 并按文字撑宽。
+
+二、工程（第四批）
+  6. B20 --selfcheck 增加「九模块只读接口自检」：共享枚举、本机地址、打印机、hosts、事件日志、
+     sfc/dism、pnputil、HKLM 根键、logs 可写，末尾输出通过项 / 注意项 / 失败项与通过率。
+  7. B21 崩溃日志：Fusion.Program.Main 写 logs\运行标记.txt（启动时若已存在即判定上次异常退出），
+     正常退出删除；未处理异常写 logs\crash_时间.txt（版本 + 系统 + 堆栈），下次启动弹窗提示。
+  8. B22 后台执行：新增 Ui2.Async2 与 BusyForm，一键体检改为后台线程执行 + 等待窗体，界面不再假死。
+  9. B23 网页版会话令牌：Server.ps1 启动生成 32 位 key 写入 logs\web\session.key，
+     /api/* 需 query key / X-Ops-Key 头 / Cookie；launch.ps1 打开 Edge 时自动带 ?key=，
+     直接访问裸地址会看到令牌提示页（页内可直接点「带上令牌打开」）。
+
+三、版本号
+  10. v6.7 → v6.8：exe 文件名、窗口标题、AssemblyVersion / FileVersion 6.8.0.0、build.ps1、
+      auto_build.ps1、README、本备忘录、界面预览（新增首页 / 共享管家两张深色截图）同步。
+
+
+┌───────────────────────────────────────────────────────────┐
+│ 零之零之前、v6.7 变更清单（2026-12-22，网页版应用图标）    │
+└───────────────────────────────────────────────────────────┘
+
+问题：网页版用 Edge 应用窗口（--app）打开时，标题栏左上角显示灰色地球（没有 favicon），
+      与 exe 的品牌图标不一致。
+处理：
+  1. 新增 web\assets\icons\app.ico —— 直接复用 src\app.ico（16/24/32/48/64/128/256 七档 PNG 帧）。
+  2. web\index.html 增加 rel=icon / shortcut icon 声明，指向 /favicon.ico。
+  3. web\server\Server.ps1 的 /favicon.ico 路由由「204 空响应」改为输出 app.ico 字节
+     （image/x-icon，仍走 Write-Response 的 no-store，避免图标被缓存住改不动）。
+  4. 版本号同步升到 v6.7（exe 文件名 / 窗口标题 / 程序集版本 / build.ps1 / auto_build.ps1 /
+     app.js 的 VERSION / Server.ps1 的 $script:Version / index.html 的 ?v= / README / 本备忘录 / 界面预览截图）。
+说明：Edge 应用窗口的标题栏图标完全取自 favicon，改完重开窗口即生效，不需要动 exe 逻辑。
+
+
+┌──────────────────────────────────────────────────────┐
+│ 零之零、v6.6 变更清单（2026-12-22，改进清单第一批+第二批）│
+└──────────────────────────────────────────────────────┘
+
+一、新公共底座（src\OpsTools.cs，已加入 build.ps1 源文件列表）
+   · OpsAudit：高风险操作统一写 logs\操作审计.log（时间/大类/操作/对象/结果/详情，TSV），
+     超过 2MB 自动只保留最近 3000 行；提供读取/清空/导出 CSV。
+   · OpsTask：长任务统一登记（进行中 + logs\任务中心.log 历史），记录耗时与说明。
+   · AuditForm：审计查看器（关键词 + 大类筛选、导出 CSV、清空、打开日志文件夹）；
+     系统修复的「修复记录」即按大类=系统修复过滤的同一窗口。
+   · TaskCenterForm：任务中心（每秒刷新进行中任务 + 历史列表）。
+   · OpsPickForm：通用勾选清单，各模块批量删除 / 清理共用。
+   · Checkup：一键体检，12 类检查（权限、共享服务、共享数、打印服务、打印机数、USB 白名单、
+     网关连通、DNS、日志采集、驱动备份、磁盘空间、注册表备份），生成
+     data\体检报告_<时间>.html 并在浏览器打开。
+   · ConfigBundle：把 data 下收藏 / IP 台账 / USB 白名单 / 端口绑定 / hosts 方案打包成
+     .opsconfig（ZIP），导入前自动备份到 logs\配置备份\<时间戳>\。
+
+二、exe 端（第一批）
+   1. 共享管家：列表改为多选，新增「批量删除」——删除前列出数量、正在访问的会话数与系统默认共享数，
+      逐条删除并写审计，结束后汇总成功/失败清单。
+   2. 用户管理：新增「用户组管理」（GroupManagerForm）——左侧组列表（成员数/说明），
+      右侧成员表，可移出成员（NetLocalGroupDelMembers）、删除自建组（NetLocalGroupDel），
+      系统内置组拒绝删除且有成员的组拒绝删除；新增 UserService.ListGroupInfos/ListGroupMembers/
+      RemoveFromGroup/DeleteGroup。
+   3. 扫描搭档：新增「卸载配置」——删除 Scan 共享、STC 账号、本程序添加的防火墙规则，
+      可选一并删除扫描文件夹（OneClickShare.Remove）。
+   4. USB 值守：新增「白名单管理」——列出白名单条目可多选移除、清空白名单、清空 history.csv；
+      清空后不再产生未授权告警。
+   5. 日志哨兵：新增「清理数据」——列出 latest.js / 历史 HTML 报告 / analysis_*.txt / CSV，
+      显示体积与修改时间，可勾选删除（默认全选）。
+   6. 驱动备份：新增「备份包管理」——扫描程序目录、data\driverbackup 与上次导出位置的
+      「驱动备份_*」文件夹与 ZIP，可勾选删除（目录删除带安全校验）。
+   7. 注册表管理：新增「清理备份」——列出 data\regbackup\*.reg，可勾选删除。
+   8. 打印雷达：右键菜单新增「删除打印机并卸载驱动…」与「清理打印机驱动…」；
+      前者删除队列/端口后按 INF 名在 pnputil /enum-drivers 中定位 oem 包并 /delete-driver /uninstall /force；
+      后者列出打印机类 oem 驱动，勾选后批量卸载。
+   9. 系统修复：新增「修复记录」按钮（打开按系统修复过滤的审计窗口），每项修复执行后写审计
+      （结果 + 耗时 + 退出码）。
+
+三、exe 端（第二批）
+   10. 首页新增「运维工具」区域四块入口：一键体检 / 任务中心 / 操作审计 / 配置导入导出
+       （Shell.cs 的 HomePage.DrawQuicks + QuickAction，Fusion.cs 的 FusionShell 接线）。
+   11. 任务中心接入：日志采集（采集条数）、驱动导出/导入、一键体检、配置导入导出均登记任务。
+
+四、网页版（同步实现）
+   · 首页模块卡片下方新增同样的「运维工具」四块入口（app.js renderHome + tools.js）。
+   · 新文件 web\server\Api.Tools.ps1：Write-Audit/Read-AuditItems、/api/audit/list|clear|export、
+     /api/task/list|clear、/api/checkup/run|report、/api/config/info|export|import。
+   · 新文件 web\server\Api.Extra.ps1：/api/share/delete-batch、/api/groups/members|remove-member|delete、
+     /api/scan/uninstall、/api/usb/whitelist/clear|history/clear、/api/log/data-files|clean、
+     /api/driver/backups-full|backup/delete、/api/printer/remove-with-driver、/api/printer/orphan-drivers、
+     /api/printer/driver/remove、/api/registry/backups|backup/delete。
+   · 前端：share.js 批量删除 + 用户组管理；scan.js 卸载配置；usb.js 白名单管理；
+     log.js 清理数据；driver.js 备份包管理；registry.js 清理备份；printer.js 删除并卸驱动 /
+     清理孤立驱动；repair.js 修复记录（复用审计）；tools.js 四个工具弹窗。
+   · 孤立驱动过滤掉 Microsoft / Generic 内置驱动，避免误删。
+
+五、版本号：v6.5 → v6.6（小增功能）；exe 名、窗口标题、程序集（6.6.0.0）、build.ps1 的 $out、
+   auto_build.ps1 的 $exe、web\assets\app.js 的 VERSION、web\server\Server.ps1 的
+   $script:Version、web\index.html 的引用版本、README、本备忘录、界面预览 10 张同步。
+
+┌──────────────────────────────────────────────────────┐
+│ 零之零、v6.5 变更清单（2026-12-22，用户组）           │
+└──────────────────────────────────────────────────────┘
+
+1. 共享管家 · 用户管理支持用户组（exe src\modules\share\UserManager.cs）
+   · 工具栏新增「新建用户组」：输入组名 + 说明，调用 NetLocalGroupAdd 创建本机组。
+   · 新建 / 编辑用户窗口新增「用户组（保存后自动加入该组）」下拉，默认 Users，
+     列表来自 NetLocalGroupEnum；右侧「新建组…」可在弹窗里直接建组并选中。
+   · 保存成功后调用 NetLocalGroupAddMembers 把账户加入所选组（已存在视为成功）。
+   · 新增 UserService：ListGroups / CreateGroup / AddToGroup。
+
+2. 扫描搭档：STC 账户创建时确保归属 Users 组
+   · exe 侧 Provisioner 原本已有 net localgroup Users 补充逻辑，保持不变。
+   · 网页版 Api.Scan.ps1 的 /api/scan/apply 在创建/重置账户后新增检查：
+     不在 Users 组则 Add-LocalGroupMember，并输出「用户组 Users」步骤。
+
+3. 网页版用户管理（web\server\Api.Share.ps1 + web\assets\modules\share.js）
+   · 新增 GET /api/groups（组名 / 说明 / 成员数）、POST /api/groups/create、
+     POST /api/users/group（把已有用户加入组）。
+   · /api/users/create 新增 group 参数（默认 Users），创建后自动加组并返回 groupError。
+   · 用户页工具栏新增「新建用户组」；新建用户表单新增用户组下拉；
+     用户详情弹窗新增「加入用户组」。
+
+4. 版本号：小增功能 → v6.4 → v6.5；exe 名、窗口标题、程序集（6.5.0.0）、build.ps1 的 $out、
+   auto_build.ps1 的 $exe、web\assets\app.js 的 VERSION、web\server\Server.ps1 的
+   $script:Version、README、本备忘录同步。
+
+┌──────────────────────────────────────────────────────┐
+│ 零之零、v6.4 变更清单（2026-12-22，日志报告重做）     │
+└──────────────────────────────────────────────────────┘
+
+1. 日志哨兵「完整报告」重做（网页版 web\server\Api.Log.ps1；exe 版 src\LogView.cs 的 LogSentinel.BuildHtml）
+   · 诊断分析：按内置知识库归类（并行配置、Windows 更新、应用崩溃、应用无响应、蓝屏/非正常关机、
+     服务、磁盘 I/O、空间不足、网络/DNS、打印、时间同步、DCOM、通用），显示每类条数与最高级别，
+     点击分类可筛选明细；网页版知识库在服务端 Get-LogAdvice，exe 版复用 LogAdvice.For。
+   · 双击详情：双击任意事件行，右侧滑出抽屉，含时间/级别/来源/事件ID/类别、可能原因、
+     处理步骤（按顺序）、原始事件消息；网页版按钮可直接执行修复动作（走 /api/action/run 白名单），
+     exe 版报告为静态页面，按钮改为「复制诊断信息 / 复制修复命令」。
+   · 筛选与输出：级别、关键词搜索、只看命中知识库；网页版另有「隐藏无害告警」；支持打印 / 另存 PDF。
+   · 数据内嵌：建议与事件一起写入页面（items / advs / cats），报告脱离主界面也能查看完整方案。
+   · 已浏览器实测：分类列表、事件表、双击抽屉、关闭均正常（exe 版生成的 data\日志哨兵.html 同样验证）。
+
+2. 版本号：小改 → v6.3 → v6.4；exe 名、窗口标题、程序集（6.4.0.0）、build.ps1 的 $out、
+   auto_build.ps1 的 $exe、web\assets\app.js 的 VERSION、web\server\Server.ps1 的
+   $script:Version、README、本备忘录同步。
+
+3. 环境提示：排查时发现旧副本 D:\U盘备份\C03.豆包项目\运维总管\HTML 的服务曾占用 17866，
+   已停止；对外只应运行本工程（D:\豆包项目\Windows\运维总管）的网页版。
 
 ┌──────────────────────────────────────────────────────┐
 │ 零之零、v6.3 变更清单（2026-12-22）                   │

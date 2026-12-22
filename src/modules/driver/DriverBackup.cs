@@ -67,16 +67,16 @@ namespace DriverBackupApp
 
     internal static class UiColors
     {
-        public static readonly Color Primary = Fusion.Pal.Primary;
-        public static readonly Color PrimaryHover = Fusion.Pal.PrimaryDeep;
-        public static readonly Color BorderGray = Fusion.Pal.Line;
-        public static readonly Color TextDark = Fusion.Pal.Text;
-        public static readonly Color TextBody = Fusion.Pal.Text;
-        public static readonly Color TextMuted = Fusion.Pal.Sub;
-        public static readonly Color Divider = Fusion.Pal.Line;
-        public static readonly Color Canvas = Fusion.Pal.Bg;
-        public static readonly Color Success = Fusion.Pal.Ok;
-        public static readonly Color Danger = Fusion.Pal.Danger;
+        public static Color Primary { get { return Fusion.Pal.Primary; } }
+        public static Color PrimaryHover { get { return Fusion.Pal.PrimaryDeep; } }
+        public static Color BorderGray { get { return Fusion.Pal.Line; } }
+        public static Color TextDark { get { return Fusion.Pal.Text; } }
+        public static Color TextBody { get { return Fusion.Pal.Text; } }
+        public static Color TextMuted { get { return Fusion.Pal.Sub; } }
+        public static Color Divider { get { return Fusion.Pal.Line; } }
+        public static Color Canvas { get { return Fusion.Pal.Bg; } }
+        public static Color Success { get { return Fusion.Pal.Ok; } }
+        public static Color Danger { get { return Fusion.Pal.Danger; } }
     }
 
     internal static class UiFont
@@ -552,21 +552,24 @@ namespace DriverBackupApp
             flow.WrapContents = false;
             flow.AutoSize = false;
             flow.Location = new Point(10, 10);
-            flow.Size = new Size(520, 36);
+            flow.Size = new Size(660, 36);
             bar.Controls.Add(flow);
 
             _btnRefresh = MakeButton("刷新驱动列表", false, 128);
             _btnExport = MakeButton("导出备份", true, 108);
             _btnImport = MakeButton("导入恢复", true, 108);
             _btnOpen = MakeButton("打开备份目录", false, 120);
+            Button btnMgr = MakeButton("备份包管理", false, 120);
             _btnRefresh.Click += delegate { RefreshDrivers(); };
             _btnExport.Click += delegate { DoExport(); };
             _btnImport.Click += delegate { DoImport(); };
             _btnOpen.Click += delegate { OpenLast(); };
+            btnMgr.Click += delegate { ManageBackups(); };
             flow.Controls.Add(_btnRefresh);
             flow.Controls.Add(_btnExport);
             flow.Controls.Add(_btnImport);
             flow.Controls.Add(_btnOpen);
+            flow.Controls.Add(btnMgr);
 
             _zipCheck = new CheckBox();
             _zipCheck.Text = "导出后打包为 ZIP";
@@ -950,6 +953,7 @@ namespace DriverBackupApp
                 bool zip = _zipCheck.Checked;
                 SetBusy(true, "正在导出驱动…");
                 Log("开始导出驱动到：" + parent);
+                string taskId = Fusion.OpsTask.Begin("导出驱动备份到 " + parent);
 
                 Task.Factory.StartNew(delegate
                 {
@@ -957,6 +961,8 @@ namespace DriverBackupApp
                     {
                         string result = DriverService.Export(parent, zip, Log);
                         _lastFolder = zip ? Path.GetDirectoryName(result) : result;
+                        Fusion.OpsTask.End(taskId, true, result);
+                        Fusion.OpsAudit.Write("驱动", "导出驱动备份", parent, true, result);
                         BeginInvoke((Action)delegate
                         {
                             SetBusy(false, "导出完成");
@@ -967,6 +973,8 @@ namespace DriverBackupApp
                     catch (Exception ex)
                     {
                         Log("导出失败：" + ex.Message);
+                        Fusion.OpsTask.End(taskId, false, ex.Message);
+                        Fusion.OpsAudit.Write("驱动", "导出驱动备份", parent, false, ex.Message);
                         BeginInvoke((Action)delegate
                         {
                             SetBusy(false, "导出失败");
@@ -999,6 +1007,7 @@ namespace DriverBackupApp
 
                 SetBusy(true, "正在导入驱动…");
                 Log("开始导入驱动：" + source);
+                string taskId = Fusion.OpsTask.Begin("导入驱动备份（" + Path.GetFileName(source) + "）");
 
                 Task.Factory.StartNew(delegate
                 {
@@ -1006,6 +1015,8 @@ namespace DriverBackupApp
                     {
                         int ok, fail;
                         DriverService.Restore(source, Log, out ok, out fail);
+                        Fusion.OpsTask.End(taskId, fail == 0, "成功 " + ok + " 个，未安装 " + fail + " 个");
+                        Fusion.OpsAudit.Write("驱动", "导入驱动备份", source, true, "成功 " + ok + "，未安装 " + fail);
                         BeginInvoke((Action)delegate
                         {
                             SetBusy(false, "导入完成");
@@ -1016,6 +1027,8 @@ namespace DriverBackupApp
                     catch (Exception ex)
                     {
                         Log("导入失败：" + ex.Message);
+                        Fusion.OpsTask.End(taskId, false, ex.Message);
+                        Fusion.OpsAudit.Write("驱动", "导入驱动备份", source, false, ex.Message);
                         BeginInvoke((Action)delegate
                         {
                             SetBusy(false, "导入失败");
@@ -1026,6 +1039,122 @@ namespace DriverBackupApp
                 });
             }
         }
+
+        // 备份包管理：列出本机与数据目录下的 驱动备份_* 文件夹 / ZIP，可勾选删除
+        private void ManageBackups()
+        {
+            List<string> roots = new List<string>();
+            roots.Add(Fusion.OpsEnv.ExeDir);
+            roots.Add(Path.Combine(Fusion.OpsEnv.DataDir, "driverbackup"));
+            if (!string.IsNullOrEmpty(_lastFolder) && Directory.Exists(_lastFolder))
+            {
+                roots.Add(_lastFolder);
+                string parent = Path.GetDirectoryName(_lastFolder);
+                if (!string.IsNullOrEmpty(parent)) roots.Add(parent);
+            }
+
+            List<string> packages = new List<string>();
+            List<bool> isDir = new List<bool>();
+            foreach (string root in roots)
+            {
+                if (string.IsNullOrEmpty(root) || !Directory.Exists(root)) continue;
+                try
+                {
+                    foreach (string d in Directory.GetDirectories(root, "驱动备份_*"))
+                    {
+                        if (roots.Contains(d)) continue;
+                        if (packages.Contains(d)) continue;
+                        packages.Add(d);
+                        isDir.Add(true);
+                    }
+                }
+                catch { }
+                try
+                {
+                    foreach (string z in Directory.GetFiles(root, "驱动备份_*.zip"))
+                    {
+                        if (packages.Contains(z)) continue;
+                        packages.Add(z);
+                        isDir.Add(false);
+                    }
+                }
+                catch { }
+            }
+
+            if (packages.Count == 0)
+            {
+                Fusion.Dlg.Show(this,
+                    "没有找到可管理的驱动备份包。\r\n\r\n程序会在 data\\driverbackup、程序目录以及上次导出的位置查找「驱动备份_*」文件夹与 ZIP。",
+                    "备份包管理", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+
+            List<string[]> rows = new List<string[]>();
+            long total = 0;
+            for (int i = 0; i < packages.Count; i++)
+            {
+                long size = 0;
+                DateTime time = DateTime.MinValue;
+                try
+                {
+                    if (isDir[i]) { size = Fusion.OpsEnv.DirSize(packages[i]); time = Directory.GetLastWriteTime(packages[i]); }
+                    else { size = new FileInfo(packages[i]).Length; time = File.GetLastWriteTime(packages[i]); }
+                }
+                catch { }
+                total += size;
+                rows.Add(new string[] {
+                    Path.GetFileName(packages[i]),
+                    isDir[i] ? "文件夹" : "ZIP 包",
+                    Fusion.OpsEnv.SizeText(size),
+                    time == DateTime.MinValue ? "" : time.ToString("yyyy-MM-dd HH:mm"),
+                    Path.GetDirectoryName(packages[i])
+                });
+            }
+
+            List<int> pick;
+            using (Fusion.OpsPickForm f = new Fusion.OpsPickForm("备份包管理",
+                "共 " + packages.Count + " 个备份包，合计 " + Fusion.OpsEnv.SizeText(total) + "；取消勾选要保留的备份后点「删除选中」",
+                "删除选中",
+                new string[] { "备份包", "类型", "大小", "时间", "所在目录" },
+                new int[] { 240, 76, 90, 130, 240 }, rows))
+            {
+                if (f.ShowDialog(this) != DialogResult.OK) return;
+                pick = f.CheckedIndexes;
+            }
+
+            if (Fusion.Dlg.Show(this, "确定删除选中的 " + pick.Count + " 个备份包吗？\r\n\r\n删除后不可恢复（建议先确认对应驱动已装好或另有备份）。",
+                "删除备份包", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
+
+            int okn = 0;
+            List<string> fails = new List<string>();
+            foreach (int i in pick)
+            {
+                string target = packages[i];
+                try
+                {
+                    if (isDir[i])
+                    {
+                        string err;
+                        if (!Fusion.OpsEnv.SafeDeleteDir(target, out err)) throw new Exception(err);
+                    }
+                    else File.Delete(target);
+                    okn++;
+                    Fusion.OpsAudit.Write("驱动", "删除驱动备份包", Path.GetFileName(target), true, target);
+                    Log("已删除备份包：" + target);
+                }
+                catch (Exception ex)
+                {
+                    fails.Add(Path.GetFileName(target) + "（" + ex.Message + "）");
+                    Fusion.OpsAudit.Write("驱动", "删除驱动备份包", Path.GetFileName(target), false, ex.Message);
+                }
+            }
+
+            string msg = "已删除 " + okn + " 个备份包。";
+            if (fails.Count > 0) msg += "\r\n\r\n以下未能删除：\r\n· " + string.Join("\r\n· ", fails.ToArray());
+            Fusion.Dlg.Show(this, msg, "备份包管理", MessageBoxButtons.OK,
+                fails.Count > 0 ? MessageBoxIcon.Warning : MessageBoxIcon.Information);
+        }
+
 
         private void OpenLast()
         {

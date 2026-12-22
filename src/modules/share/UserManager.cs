@@ -101,6 +101,23 @@ namespace ShareManager
         [DllImport("netapi32.dll", CharSet = CharSet.Unicode)]
         public static extern int NetLocalGroupDelMembers(string server, string group, int level, IntPtr buf, int total);
 
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        public struct LOCALGROUP_INFO_1
+        {
+            [MarshalAs(UnmanagedType.LPWStr)] public string name;
+            [MarshalAs(UnmanagedType.LPWStr)] public string comment;
+        }
+
+        [DllImport("netapi32.dll", CharSet = CharSet.Unicode)]
+        public static extern int NetLocalGroupEnum(string server, int level, out IntPtr buf,
+            int prefmaxlen, out int entriesread, out int totalentries, IntPtr resume);
+
+        [DllImport("netapi32.dll", CharSet = CharSet.Unicode)]
+        public static extern int NetLocalGroupAdd(string server, int level, ref LOCALGROUP_INFO_1 buf, out int parm_err);
+
+        [DllImport("netapi32.dll", CharSet = CharSet.Unicode)]
+        public static extern int NetLocalGroupDel(string server, string group);
+
         [DllImport("netapi32.dll")]
         public static extern int NetApiBufferFree(IntPtr buf);
     }
@@ -282,9 +299,142 @@ namespace ShareManager
             }
         }
 
-        static void SetStringInfo(string name, int level, string value)
+        // ── 本地用户组：枚举 / 新建 / 把用户加入组 ──
+        public static List<string> ListGroups()
         {
-            IntPtr str = Marshal.StringToHGlobalUni(value == null ? "" : value);
+            List<string> r = new List<string>();
+            IntPtr buf = IntPtr.Zero;
+            int read, total;
+            int rc = UserNative.NetLocalGroupEnum(null, 1, out buf, -1, out read, out total, IntPtr.Zero);
+            if (rc != 0) throw new Exception(ErrText(rc));
+            try
+            {
+                IntPtr p = buf;
+                int size = Marshal.SizeOf(typeof(UserNative.LOCALGROUP_INFO_1));
+                for (int i = 0; i < read; i++)
+                {
+                    UserNative.LOCALGROUP_INFO_1 g = (UserNative.LOCALGROUP_INFO_1)Marshal.PtrToStructure(p, typeof(UserNative.LOCALGROUP_INFO_1));
+                    if (!string.IsNullOrEmpty(g.name)) r.Add(g.name);
+                    p = new IntPtr(p.ToInt64() + size);
+                }
+            }
+            finally { UserNative.NetApiBufferFree(buf); }
+            r.Sort(StringComparer.OrdinalIgnoreCase);
+            return r;
+        }
+
+        public static void CreateGroup(string name, string comment)
+        {
+            UserNative.LOCALGROUP_INFO_1 g = new UserNative.LOCALGROUP_INFO_1();
+            g.name = name;
+            g.comment = comment == null ? "" : comment;
+            int parm;
+            int rc = UserNative.NetLocalGroupAdd(null, 1, ref g, out parm);
+            if (rc != 0) throw new Exception(ErrText(rc));
+        }
+
+        public static void AddToGroup(string group, string userName)
+        {
+            if (string.IsNullOrEmpty(group) || string.IsNullOrEmpty(userName)) return;
+            IntPtr s = Marshal.StringToHGlobalUni(Environment.MachineName + "\\" + userName);
+            IntPtr p = Marshal.AllocHGlobal(IntPtr.Size);
+            try
+            {
+                Marshal.WriteIntPtr(p, s);
+                int rc = UserNative.NetLocalGroupAddMembers(null, group, 3, p, 1);
+                if (rc != 0 && rc != 1378 && rc != 1379) throw new Exception(ErrText(rc));
+            }
+            finally
+            {
+                Marshal.FreeHGlobal(p);
+                Marshal.FreeHGlobal(s);
+            }
+        }
+
+        // ── 用户组：组列表（含说明与成员数）/ 成员枚举 / 移出成员 / 删除组 ──
+        public static List<string[]> ListGroupInfos()
+        {
+            List<string[]> r = new List<string[]>();
+            IntPtr buf = IntPtr.Zero;
+            int read, total;
+            int rc = UserNative.NetLocalGroupEnum(null, 1, out buf, -1, out read, out total, IntPtr.Zero);
+            if (rc != 0) throw new Exception(ErrText(rc));
+            try
+            {
+                IntPtr p = buf;
+                int size = Marshal.SizeOf(typeof(UserNative.LOCALGROUP_INFO_1));
+                for (int i = 0; i < read; i++)
+                {
+                    UserNative.LOCALGROUP_INFO_1 g = (UserNative.LOCALGROUP_INFO_1)Marshal.PtrToStructure(p, typeof(UserNative.LOCALGROUP_INFO_1));
+                    if (!string.IsNullOrEmpty(g.name))
+                        r.Add(new string[] { g.name, g.comment == null ? "" : g.comment, "0" });
+                    p = new IntPtr(p.ToInt64() + size);
+                }
+            }
+            finally { UserNative.NetApiBufferFree(buf); }
+
+            r.Sort(delegate(string[] a, string[] b) { return string.Compare(a[0], b[0], StringComparison.OrdinalIgnoreCase); });
+            for (int i = 0; i < r.Count; i++)
+            {
+                try { r[i][2] = ListGroupMembers(r[i][0]).Count.ToString(); }
+                catch { r[i][2] = "?"; }
+            }
+            return r;
+        }
+
+        public static List<string> ListGroupMembers(string group)
+        {
+            List<string> r = new List<string>();
+            if (string.IsNullOrEmpty(group)) return r;
+            IntPtr buf = IntPtr.Zero;
+            int read, total;
+            int rc = UserNative.NetLocalGroupGetMembers(null, group, 3, out buf, -1, out read, out total, IntPtr.Zero);
+            if (rc != 0)
+            {
+                if (rc == 1355 || rc == 2221) return r;
+                throw new Exception(ErrText(rc));
+            }
+            try
+            {
+                for (int i = 0; i < read; i++)
+                {
+                    IntPtr p = Marshal.ReadIntPtr(buf, i * IntPtr.Size);
+                    string dn = Marshal.PtrToStringUni(p);
+                    if (string.IsNullOrEmpty(dn)) continue;
+                    int idx = dn.LastIndexOf('\\');
+                    r.Add(idx >= 0 ? dn.Substring(idx + 1) : dn);
+                }
+            }
+            finally { UserNative.NetApiBufferFree(buf); }
+            r.Sort(StringComparer.OrdinalIgnoreCase);
+            return r;
+        }
+
+        public static void RemoveFromGroup(string group, string userName)
+        {
+            if (string.IsNullOrEmpty(group) || string.IsNullOrEmpty(userName)) return;
+            IntPtr s = Marshal.StringToHGlobalUni(Environment.MachineName + "\\" + userName);
+            IntPtr p = Marshal.AllocHGlobal(IntPtr.Size);
+            try
+            {
+                Marshal.WriteIntPtr(p, s);
+                int rc = UserNative.NetLocalGroupDelMembers(null, group, 3, p, 1);
+                if (rc != 0) throw new Exception(ErrText(rc));
+            }
+            finally
+            {
+                Marshal.FreeHGlobal(p);
+                Marshal.FreeHGlobal(s);
+            }
+        }
+
+        public static void DeleteGroup(string name)
+        {
+            int rc = UserNative.NetLocalGroupDel(null, name);
+            if (rc != 0) throw new Exception(ErrText(rc));
+        }
+
+        static void SetStringInfo(string name, int level, string value)        {            IntPtr str = Marshal.StringToHGlobalUni(value == null ? "" : value);
             IntPtr p = Marshal.AllocHGlobal(IntPtr.Size);
             try
             {
@@ -608,9 +758,26 @@ namespace ShareManager
                 }
             };
 
+            FlatButton bGroup = new FlatButton();
+            bGroup.Text = "新建用户组";
+            bGroup.SetBounds(586, 11, 104, 34);
+            bGroup.Click += delegate { CreateGroupFlow(); };
+
+            FlatButton bGroupMgr = new FlatButton();
+            bGroupMgr.Text = "用户组管理";
+            bGroupMgr.SetBounds(700, 11, 104, 34);
+            bGroupMgr.Click += delegate
+            {
+                using (GroupManagerForm f = new GroupManagerForm())
+                {
+                    f.ShowDialog(this);
+                }
+                LoadUsers();
+            };
+
             FlatButton bBook = new FlatButton();
             bBook.Text = "查看记录";
-            bBook.SetBounds(586, 11, 92, 34);
+            bBook.SetBounds(814, 11, 92, 34);
             bBook.Click += delegate
             {
                 using (PasswordBookForm f = new PasswordBookForm())
@@ -625,6 +792,8 @@ namespace ShareManager
             p.Controls.Add(bDel);
             p.Controls.Add(bRef);
             p.Controls.Add(bPolicy);
+            p.Controls.Add(bGroup);
+            p.Controls.Add(bGroupMgr);
             p.Controls.Add(bBook);
             Controls.Add(p);
         }
@@ -845,8 +1014,259 @@ namespace ShareManager
             {
                 UserService.DeleteUser(u.Name);
                 PasswordBook.Remove(u.Name);
+                Fusion.OpsAudit.Write("用户", "删除本地用户", u.Name, true, u.Comment);
                 RefreshUsersNow();
             });
+        }
+
+        // 新建用户组：组名 + 说明，建好后可直接在新建用户时选择
+        void CreateGroupFlow()
+        {
+            string name = Fusion.Dlg.Input(this, "新建用户组", "用户组名称（例如 ScanUsers）", "", false);
+            if (name == null) return;
+            name = name.Trim();
+            if (name.Length == 0) return;
+            string comment = Fusion.Dlg.Input(this, "新建用户组", "说明（可留空）", "运维总管创建的用户组", false);
+            if (comment == null) comment = "";
+            try
+            {
+                UserService.CreateGroup(name, comment.Trim());
+                UiMsg.Show("用户组“" + name + "”已创建。\r\n\r\n新建用户时可在「用户组」下拉里选择它。",
+                    "创建成功", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
+            catch (Exception ex)
+            {
+                UiMsg.Show(ex.Message, "创建用户组失败", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+        }
+    }
+
+    // ── 用户组管理：列出所有本地组、查看成员、移出成员、删除组 ──
+    class GroupManagerForm : Fusion.OpsForm
+    {
+        ListView lvGroups, lvMembers;
+        Label lblGroupTip, lblMemberTip;
+        string currentGroup;
+
+        public GroupManagerForm()
+            : base("用户组管理", "查看本地用户组与成员；可移出成员、删除自建组（系统内置组不可删除）",
+                   new Size(880, 580))
+        {
+            Panel body = new Panel();
+            body.Dock = DockStyle.Fill;
+            body.BackColor = Fusion.Pal.Bg;
+            body.Padding = new Padding(18, 8, 18, 0);
+
+            Panel left = MakeCard(new Padding(1, 1, 1, 1));
+            left.Dock = DockStyle.Left;
+            left.Width = 340;
+
+            lvGroups = MakeList();
+            lvGroups.Columns.Add("用户组", 150);
+            lvGroups.Columns.Add("成员", 56);
+            lvGroups.Columns.Add("说明", 128);
+            lvGroups.SelectedIndexChanged += delegate { LoadMembers(); };
+            left.Controls.Add(lvGroups);
+
+            Panel gap = new Panel();
+            gap.Dock = DockStyle.Left;
+            gap.Width = 12;
+            gap.BackColor = Fusion.Pal.Bg;
+
+            Panel right = MakeCard(new Padding(1, 1, 1, 1));
+            right.Dock = DockStyle.Fill;
+
+            lvMembers = MakeList();
+            lvMembers.Columns.Add("成员账户", 300);
+            right.Controls.Add(lvMembers);
+
+            lblMemberTip = new Label();
+            lblMemberTip.Dock = DockStyle.Top;
+            lblMemberTip.Height = 30;
+            lblMemberTip.TextAlign = ContentAlignment.MiddleLeft;
+            lblMemberTip.Font = Fusion.Pal.FontUI(9F, FontStyle.Regular);
+            lblMemberTip.ForeColor = Fusion.Pal.Sub;
+            lblMemberTip.BackColor = Fusion.Pal.Card;
+            lblMemberTip.Padding = new Padding(12, 0, 0, 0);
+            lblMemberTip.Text = "选择左侧用户组查看成员";
+            right.Controls.Add(lblMemberTip);
+
+            body.Controls.Add(right);
+            body.Controls.Add(gap);
+            body.Controls.Add(left);
+
+            Panel foot = new Panel();
+            foot.Dock = DockStyle.Bottom;
+            foot.Height = 58;
+            foot.BackColor = Fusion.Pal.Bg;
+
+            lblGroupTip = new Label();
+            lblGroupTip.AutoSize = false;
+            lblGroupTip.ForeColor = Fusion.Pal.Sub;
+            lblGroupTip.BackColor = Color.Transparent;
+            lblGroupTip.Font = Fusion.Pal.FontUI(9F, FontStyle.Regular);
+            lblGroupTip.TextAlign = ContentAlignment.MiddleLeft;
+            lblGroupTip.SetBounds(18, 18, 320, 22);
+            lblGroupTip.Text = "加载中…";
+
+            Fusion.GButton bNew = MakeBtn("新建组", false);
+            bNew.SetBounds(ClientSize.Width - 448, 13, 88, 32);
+            bNew.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+            bNew.Click += delegate { CreateGroup(); };
+
+            Fusion.GButton bDel = MakeBtn("删除组", false);
+            bDel.Kind = 2;
+            bDel.SetBounds(ClientSize.Width - 352, 13, 88, 32);
+            bDel.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+            bDel.Click += delegate { DeleteGroup(); };
+
+            Fusion.GButton bOut = MakeBtn("移出成员", false);
+            bOut.SetBounds(ClientSize.Width - 256, 13, 96, 32);
+            bOut.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+            bOut.Click += delegate { RemoveMember(); };
+
+            Fusion.GButton bClose = MakeBtn("关闭", false);
+            bClose.SetBounds(ClientSize.Width - 148, 13, 84, 32);
+            bClose.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+            bClose.Click += delegate { Close(); };
+
+            foot.Controls.Add(lblGroupTip);
+            foot.Controls.Add(bNew);
+            foot.Controls.Add(bDel);
+            foot.Controls.Add(bOut);
+            foot.Controls.Add(bClose);
+
+            Controls.Add(body);
+            Controls.Add(foot);
+            Load += delegate { LoadGroups(); };
+        }
+
+        void LoadGroups()
+        {
+            List<string[]> rows = new List<string[]>();
+            try
+            {
+                foreach (string[] g in UserService.ListGroupInfos())
+                    rows.Add(new string[] { g[0], g[2], g[1] });
+            }
+            catch (Exception ex)
+            {
+                Fusion.Dlg.Show(this, "读取用户组失败：\r\n" + ex.Message, "用户组管理",
+                    MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+            FillRows(lvGroups, rows);
+            lblGroupTip.Text = "共 " + rows.Count + " 个本地用户组";
+            if (lvGroups.Items.Count > 0 && lvGroups.SelectedItems.Count == 0)
+                lvGroups.Items[0].Selected = true;
+            LoadMembers();
+        }
+
+        void LoadMembers()
+        {
+            lvMembers.Items.Clear();
+            currentGroup = null;
+            if (lvGroups.SelectedItems.Count == 0)
+            {
+                lblMemberTip.Text = "选择左侧用户组查看成员";
+                return;
+            }
+            currentGroup = lvGroups.SelectedItems[0].Text;
+            List<string> ms = new List<string>();
+            try { ms = UserService.ListGroupMembers(currentGroup); }
+            catch (Exception ex) { lblMemberTip.Text = "读取成员失败：" + ex.Message; return; }
+            foreach (string m in ms) lvMembers.Items.Add(new ListViewItem(m));
+            lblMemberTip.Text = "用户组「" + currentGroup + "」共有 " + ms.Count + " 个成员（双击成员可移出）";
+        }
+
+        void CreateGroup()
+        {
+            string name = Fusion.Dlg.Input(this, "新建用户组", "用户组名称（例如 ScanUsers）", "", false);
+            if (name == null) return;
+            name = name.Trim();
+            if (name.Length == 0) return;
+            string comment = Fusion.Dlg.Input(this, "新建用户组", "说明（可留空）", "运维总管创建的用户组", false);
+            if (comment == null) comment = "";
+            try
+            {
+                UserService.CreateGroup(name, comment.Trim());
+                Fusion.OpsAudit.Write("用户组", "新建用户组", name, true, comment);
+                LoadGroups();
+            }
+            catch (Exception ex)
+            {
+                Fusion.OpsAudit.Write("用户组", "新建用户组", name, false, ex.Message);
+                Fusion.Dlg.Show(this, ex.Message, "创建失败", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+        }
+
+        void DeleteGroup()
+        {
+            if (currentGroup == null) { Fusion.Dlg.Show(this, "请先在左侧选择一个用户组。", "删除用户组", MessageBoxButtons.OK, MessageBoxIcon.Information); return; }
+            if (IsBuiltin(currentGroup))
+            {
+                Fusion.Dlg.Show(this, "「" + currentGroup + "」是 Windows 内置用户组，不能删除。", "删除用户组",
+                    MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+            int cnt = lvMembers.Items.Count;
+            if (cnt > 0)
+            {
+                Fusion.Dlg.Show(this, "「" + currentGroup + "」里还有 " + cnt + " 个成员。\r\n\r\n请先把成员移出（或直接把用户删掉），再删除这个组。",
+                    "删除用户组", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+            if (Fusion.Dlg.Show(this, "确定删除用户组「" + currentGroup + "」吗？\r\n\r\n删除后不可恢复；若共享权限里引用过该组，需要重新分配权限。",
+                "删除用户组", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
+            try
+            {
+                UserService.DeleteGroup(currentGroup);
+                Fusion.OpsAudit.Write("用户组", "删除用户组", currentGroup, true, "");
+                LoadGroups();
+            }
+            catch (Exception ex)
+            {
+                Fusion.OpsAudit.Write("用户组", "删除用户组", currentGroup, false, ex.Message);
+                Fusion.Dlg.Show(this, ex.Message, "删除失败", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+        }
+
+        void RemoveMember()
+        {
+            if (currentGroup == null) return;
+            if (lvMembers.SelectedItems.Count == 0)
+            {
+                Fusion.Dlg.Show(this, "请先在右侧选择要移出的成员。", "移出成员", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+            string member = lvMembers.SelectedItems[0].Text;
+            if (Fusion.Dlg.Show(this, "把「" + member + "」从用户组「" + currentGroup + "」里移出吗？\r\n\r\n只移除组成员关系，不会删除该用户账户。",
+                "移出成员", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+            try
+            {
+                UserService.RemoveFromGroup(currentGroup, member);
+                Fusion.OpsAudit.Write("用户组", "移出组成员", currentGroup + " ← " + member, true, "");
+            }
+            catch (Exception ex)
+            {
+                Fusion.OpsAudit.Write("用户组", "移出组成员", currentGroup + " ← " + member, false, ex.Message);
+                Fusion.Dlg.Show(this, ex.Message, "移出失败", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+            LoadGroups();
+        }
+
+        static bool IsBuiltin(string g)
+        {
+            string[] names = new string[] {
+                "Administrators", "Users", "Guests", "Power Users", "Backup Operators",
+                "Remote Desktop Users", "Network Configuration Operators", "Performance Monitor Users",
+                "Performance Log Users", "Distributed COM Users", "IIS_IUSRS", "Cryptographic Operators",
+                "Event Log Readers", "Certificate Service DCOM Access", "Replicator",
+                "Remote Management Users", "System Managed Accounts Group", "Device Owners",
+                "Storage Replica Administrators", "Hyper-V Administrators", "Access Control Assistance Operators"
+            };
+            foreach (string n in names)
+                if (string.Equals(n, g, StringComparison.OrdinalIgnoreCase)) return true;
+            return false;
         }
     }
 
@@ -855,6 +1275,7 @@ namespace ShareManager
         public UserAccount Editing;
         TextBox txtName, txtPwd, txtPwd2, txtFull, txtComment;
         CheckBox chkAdmin, chkDisabled, chkNoExpire, chkCannotChange, chkNextLogon, chkShowPwd;
+        ComboBox cmbGroup;
         Label lblPwdHint;
         FlatButton btnOk;
         string originalPwd;
@@ -872,7 +1293,7 @@ namespace ShareManager
             MinimizeBox = false;
             ShowInTaskbar = false;
             StartPosition = FormStartPosition.CenterParent;
-            ClientSize = new Size(500, 520);
+            ClientSize = new Size(500, 572);
             BackColor = Theme.Card;
             Font = new Font("Microsoft YaHei", 9F);
             Ui.AttachForm(this);
@@ -947,11 +1368,52 @@ namespace ShareManager
             chkNextLogon.AutoSize = true;
             chkNextLogon.Location = new Point(lx, 414);
 
+            // 用户组：创建 / 保存时把账户加入所选组（默认 Users）
+            Label lGroup = MkLabel("用户组（保存后自动加入该组）");
+            lGroup.Location = new Point(lx, 440);
+            cmbGroup = new ComboBox();
+            cmbGroup.DropDownStyle = ComboBoxStyle.DropDownList;
+            cmbGroup.Font = new Font("Microsoft YaHei", 9.5F);
+            cmbGroup.SetBounds(lx, 462, 220, 26);
+            try
+            {
+                List<string> gs = UserService.ListGroups();
+                foreach (string g in gs) cmbGroup.Items.Add(g);
+                if (!cmbGroup.Items.Contains("Users")) cmbGroup.Items.Add("Users");
+                cmbGroup.SelectedItem = "Users";
+            }
+            catch
+            {
+                cmbGroup.Items.Add("Users");
+                cmbGroup.SelectedIndex = 0;
+            }
+
+            FlatButton btnNewGroup = new FlatButton();
+            btnNewGroup.Text = "新建组…";
+            btnNewGroup.SetBounds(256, 462, 100, 26);
+            btnNewGroup.Click += delegate
+            {
+                string gn = Fusion.Dlg.Input(this, "新建用户组", "用户组名称", "", false);
+                if (gn == null) return;
+                gn = gn.Trim();
+                if (gn.Length == 0) return;
+                try
+                {
+                    UserService.CreateGroup(gn, "运维总管创建的用户组");
+                    cmbGroup.Items.Add(gn);
+                    cmbGroup.SelectedItem = gn;
+                }
+                catch (Exception ex)
+                {
+                    UiMsg.Show(ex.Message, "创建用户组失败", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                }
+            };
+
             lblPwdHint = new Label();
             lblPwdHint.AutoSize = false;
             lblPwdHint.ForeColor = Theme.TextSub;
             lblPwdHint.Font = new Font("Microsoft YaHei", 8F);
-            lblPwdHint.SetBounds(lx, 444, lw, 22);
+            lblPwdHint.SetBounds(lx, 496, lw, 22);
             lblPwdHint.Text = "密码需满足系统密码策略；建议至少 8 位，含大小写字母和数字。";
             try
             {
@@ -964,11 +1426,11 @@ namespace ShareManager
 
             Panel divider = new Panel();
             divider.BackColor = Theme.Line;
-            divider.SetBounds(0, 472, ClientSize.Width, 1);
+            divider.SetBounds(0, 524, ClientSize.Width, 1);
 
             btnOk = new FlatButton();
             btnOk.Text = create ? "创建用户" : "保存修改";
-            btnOk.SetBounds(280, 480, 104, 32);
+            btnOk.SetBounds(280, 532, 104, 32);
             btnOk.Fill = Fusion.Pal.Primary;
             btnOk.Border = Fusion.Pal.Primary;
             btnOk.TextColor = Color.White;
@@ -976,7 +1438,7 @@ namespace ShareManager
 
             FlatButton btnCancel = new FlatButton();
             btnCancel.Text = "取消";
-            btnCancel.SetBounds(392, 480, 84, 32);
+            btnCancel.SetBounds(392, 532, 84, 32);
             btnCancel.Click += delegate { DialogResult = DialogResult.Cancel; Close(); };
 
             AcceptButton = btnOk;
@@ -989,6 +1451,7 @@ namespace ShareManager
             Controls.Add(l5); Controls.Add(txtComment);
             Controls.Add(chkAdmin); Controls.Add(chkDisabled); Controls.Add(chkNoExpire);
             Controls.Add(chkCannotChange); Controls.Add(chkNextLogon);
+            Controls.Add(lGroup); Controls.Add(cmbGroup); Controls.Add(btnNewGroup);
             Controls.Add(lblPwdHint); Controls.Add(divider);
             Controls.Add(btnOk); Controls.Add(btnCancel);
 
@@ -1117,10 +1580,16 @@ namespace ShareManager
                         chkAdmin.Checked, chkDisabled.Checked, chkNoExpire.Checked, chkCannotChange.Checked);
                     PasswordBook.Set(name, pwd);
                     if (chkNextLogon.Checked) UserService.SetNextLogonChange(name, true);
+                    string grpErr1 = "";
+                    if (cmbGroup.SelectedItem != null)
+                    {
+                        try { UserService.AddToGroup(cmbGroup.SelectedItem.ToString(), name); }
+                        catch (Exception gex) { grpErr1 = "\r\n\r\n注意：加入用户组失败（" + gex.Message + "），可稍后在「用户组」里重试。"; }
+                    }
                     string pwdHint = PasswordBook.LastSaveError.Length > 0
                         ? "\r\n\r\n注意：密码记录文件写入失败（" + PasswordBook.LastSaveError + "），密码没有保存到本机记录，请自行记好。"
                         : "";
-                    UiMsg.Show("用户“" + name + "”已创建。\r\n\r\n密码已记录在软件的“密码”列里，方便随时查看；\r\n局域网访问共享时，用这个用户名和密码登录即可。" + pwdHint,
+                    UiMsg.Show("用户“" + name + "”已创建。\r\n\r\n密码已记录在软件的“密码”列里，方便随时查看；\r\n局域网访问共享时，用这个用户名和密码登录即可。" + pwdHint + grpErr1,
                         "创建成功", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 }
                 else
@@ -1170,7 +1639,13 @@ namespace ShareManager
                     string pwdHint2 = (pwd.Length > 0 && PasswordBook.LastSaveError.Length > 0)
                         ? "\r\n\r\n注意：密码记录文件写入失败（" + PasswordBook.LastSaveError + "），密码没有保存到本机记录，请自行记好。"
                         : "";
-                    UiMsg.Show("用户“" + Editing.Name + "”的设置已保存。" + pwdHint2, "保存成功",
+                    string grpErr2 = "";
+                    if (cmbGroup.SelectedItem != null)
+                    {
+                        try { UserService.AddToGroup(cmbGroup.SelectedItem.ToString(), Editing.Name); }
+                        catch (Exception gex) { grpErr2 = "\r\n\r\n注意：加入用户组失败（" + gex.Message + "）。"; }
+                    }
+                    UiMsg.Show("用户“" + Editing.Name + "”的设置已保存。" + pwdHint2 + grpErr2, "保存成功",
                         MessageBoxButtons.OK, MessageBoxIcon.Information);
                 }
                 DialogResult = DialogResult.OK;
@@ -1967,3 +2442,4 @@ namespace ShareManager
         }
     }
 }
+

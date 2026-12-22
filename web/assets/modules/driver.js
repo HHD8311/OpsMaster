@@ -14,9 +14,54 @@
                 actions: [
                     { text: '刷新列表', icon: 'refresh', onClick: () => loadDrivers(true) },
                     { text: '导出驱动', icon: 'download', kind: 'primary', onClick: () => exportDriver() },
-                    { text: '导入驱动', icon: 'upload', onClick: () => importDriver() }
+                    { text: '导入驱动', icon: 'upload', onClick: () => importDriver() },
+                    { text: '备份包管理', icon: 'trash', onClick: () => manageBackups() }
                 ]
             });
+
+            /* 备份包管理：列出 驱动备份_* 文件夹 / ZIP，勾选删除 */
+            async function manageBackups() {
+                let d;
+                try { d = await A.api('/api/driver/backups-full'); } catch (e) { A.toast(e.message, 'err'); return; }
+                const items = d.items || [];
+                if (!items.length) { A.toast('还没有驱动备份包', 'err'); return; }
+                const body = A.h(`<div style="display:flex;flex-direction:column;gap:8px">
+                    <div class="hint">共 ${items.length} 个备份包；删除后不可恢复，建议确认对应驱动已装好或另有备份。</div>
+                    <div id="pkgList" style="max-height:360px;overflow:auto;border:1px solid var(--line);border-radius:8px;padding:8px 10px"></div>
+                </div>`);
+                const list = A.$('#pkgList', body);
+                items.forEach(f => {
+                    list.appendChild(A.h(`<label class="check" style="display:flex;gap:8px;align-items:center;padding:5px 0;border-bottom:1px solid var(--line)">
+                        <input type="checkbox" data-name="${A.esc(f.name)}">
+                        <span class="mono" style="flex:1;min-width:0;font-size:12px">${A.esc(f.name)}</span>
+                        <span class="badge line">${A.esc(f.kind)}</span>
+                        <span class="hint">${A.fmtBytes(f.size)}</span>
+                        <span class="hint">${A.esc(f.time)}</span>
+                    </label>`));
+                });
+                A.modal({
+                    title: '备份包管理', sub: '删除旧备份释放磁盘空间', icon: 'trash', width: 780, tone: 'warn',
+                    body: body,
+                    buttons: [
+                        { text: '取消', onClick: c => c() },
+                        {
+                            text: '删除选中', kind: 'danger', onClick: async (close, btn, dlg) => {
+                                const names = A.$$('input[type=checkbox]', dlg).filter(x => x.checked).map(x => x.dataset.name);
+                                if (!names.length) { A.toast('请至少勾选一个备份包', 'err'); return; }
+                                const ok = await A.confirm('删除驱动备份包', `确定删除 ${names.length} 个备份包吗？删除后不可恢复。`, { okText: '删除', danger: true });
+                                if (!ok) return;
+                                try {
+                                    const r = await A.api('/api/driver/backup/delete', { names });
+                                    A.toast('已删除 ' + r.deleted + ' 个备份包' +
+                                        (r.failed && r.failed.length ? '，' + r.failed.length + ' 个失败' : ''), 'ok');
+                                    close();
+                                    loadDrivers(true);
+                                } catch (e) { A.toast(e.message, 'err'); }
+                            }
+                        }
+                    ]
+                });
+            }
 
             const kpiHost = A.h('<div></div>');
             p.body.appendChild(kpiHost);

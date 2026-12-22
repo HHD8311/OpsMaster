@@ -21,6 +21,7 @@
                 sub: 'SysRepair · 只调用系统原生机制（SFC / DISM / chkdsk / netsh / sc / w32tm）',
                 actions: [
                     { text: '加入安全中心排除项', icon: 'shield', onClick: () => addExclusion() },
+                    { text: '修复记录', icon: 'log', onClick: () => A.tools && A.tools.audit('系统修复') },
                     { text: '仅看默认项', icon: 'check', onClick: () => selectDefaults() },
                     { text: '开始修复', icon: 'play', kind: 'primary', onClick: () => runRepair() }
                 ]

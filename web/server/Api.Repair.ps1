@@ -29,6 +29,10 @@ Register-Route 'POST' '/api/repair/run' {
     }
     if ($valid.Count -eq 0) { throw '没有有效的修复项' }
     $needRestart = @($defs | Where-Object { $valid -contains $_.id -and $_.restart }).Count
+    foreach ($vid in $valid) {
+        $d = $defs | Where-Object { $_.id -eq $vid } | Select-Object -First 1
+        if ($d) { Write-Audit '系统修复' '执行修复项' $d.name $true '已加入后台任务' }
+    }
     $task = Start-BackgroundTask 'repair' "系统修复：$($valid.Count) 项" ([pscustomobject]@{ ids = @($valid); needRestart = $needRestart })
     return OkJson $task
 }

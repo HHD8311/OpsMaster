@@ -35,7 +35,7 @@ namespace Fusion
         bool busy;
 
         ComboBox cboDays, cboLv;
-        Button btnCollect, btnParse, btnRefresh, btnOpenData, btnBrowser;
+        Button btnCollect, btnParse, btnRefresh, btnOpenData, btnBrowser, btnClean;
         Label lblTitle, lblSub, lblChip, lblDataInfo, lblStatus, lblScore, lblLv;
         readonly Label[] kpiName = new Label[4];
         readonly Label[] kpiValue = new Label[4];
@@ -145,6 +145,11 @@ namespace Fusion
             btnBrowser = Btn("浏览器打开完整报告", false);
             btnBrowser.Click += delegate { OpenInBrowser(); };
             pnlBar.Controls.Add(btnBrowser);
+
+            btnClean = Btn("清理数据", false);
+            btnClean.ForeColor = Pal.DangerText;
+            btnClean.Click += delegate { CleanData(); };
+            pnlBar.Controls.Add(btnClean);
 
             lblDataInfo = new Label();
             lblDataInfo.AutoSize = false;
@@ -521,7 +526,8 @@ namespace Fusion
             btnParse.SetBounds(bx, 8, 120, 30); bx += 120 + 8;
             btnRefresh.SetBounds(bx, 8, 56, 30); bx += 56 + 8;
             btnOpenData.SetBounds(bx, 8, 76, 30); bx += 76 + 8;
-            btnBrowser.SetBounds(bx, 8, 136, 30);
+            btnBrowser.SetBounds(bx, 8, 136, 30); bx += 136 + 8;
+            btnClean.SetBounds(bx, 8, 88, 30);
             lblDataInfo.SetBounds(cw - 220, 12, 208, 20);
             y += 46 + Gap;
 
@@ -1007,6 +1013,7 @@ namespace Fusion
             string dir = dataDir;
             SetBusy(true, "正在采集最近 " + days + " 天的系统 / 应用日志（约 5~20 秒，请稍候）…");
             btnCollect.Text = "采集中…";
+            string taskId = OpsTask.Begin("采集系统日志（最近 " + days + " 天）");
             ThreadPool.QueueUserWorkItem(delegate
             {
                 string err = null;
@@ -1021,6 +1028,7 @@ namespace Fusion
                     }
                 }
                 catch (Exception ex) { err = ex.Message; }
+                OpsTask.End(taskId, err == null, err == null ? ("采集 " + cnt + " 条事件") : FirstLine(err));
                 try
                 {
                     BeginInvoke((MethodInvoker)delegate
@@ -1110,6 +1118,86 @@ namespace Fusion
             {
                 Dlg.Show(this, "打开数据目录失败：" + ex.Message + "\r\n\r\n" + dataDir, "数据目录", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
+        }
+
+        // 清理采集数据：可选删除 latest.js / 历史报告 / EVTX 摘要 / 导出 CSV，并显示占用空间
+        void CleanData()
+        {
+            List<string> files = new List<string>();
+            try
+            {
+                if (Directory.Exists(dataDir))
+                {
+                    foreach (string f in Directory.GetFiles(dataDir))
+                    {
+                        string name = Path.GetFileName(f);
+                        string ext = Path.GetExtension(f).ToLower();
+                        if (name == "latest.js" || name == "日志哨兵.html" || name == "logsentry_report.html"
+                            || (name.StartsWith("analysis_") && ext == ".txt")
+                            || ext == ".csv")
+                            files.Add(f);
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                Dlg.Show(this, "读取数据目录失败：" + ex.Message, "清理日志数据", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+
+            if (files.Count == 0)
+            {
+                Dlg.Show(this, "数据目录里没有可清理的采集数据。\r\n\r\n" + dataDir, "清理日志数据",
+                    MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+
+            files.Sort(delegate(string a, string b) { return File.GetLastWriteTime(b).CompareTo(File.GetLastWriteTime(a)); });
+
+            long total = 0;
+            List<string[]> rows = new List<string[]>();
+            foreach (string f in files)
+            {
+                long len = 0;
+                try { len = new FileInfo(f).Length; } catch { }
+                total += len;
+                string kind = Path.GetFileName(f) == "latest.js" ? "采集数据"
+                    : (Path.GetExtension(f).ToLower() == ".html" ? "HTML 报告"
+                        : (Path.GetExtension(f).ToLower() == ".csv" ? "导出 CSV" : "EVTX 摘要"));
+                rows.Add(new string[] {
+                    Path.GetFileName(f), kind, OpsEnv.SizeText(len),
+                    File.GetLastWriteTime(f).ToString("yyyy-MM-dd HH:mm") });
+            }
+
+            List<int> pick;
+            using (OpsPickForm f = new OpsPickForm("清理日志数据",
+                "共 " + files.Count + " 个文件，合计 " + OpsEnv.SizeText(total) + "；取消勾选要保留的文件后点「删除选中」",
+                "删除选中",
+                new string[] { "文件", "类型", "大小", "修改时间" },
+                new int[] { 260, 110, 96, 140 }, rows))
+            {
+                if (f.ShowDialog(this) != DialogResult.OK) return;
+                pick = f.CheckedIndexes;
+            }
+
+            int okn = 0;
+            List<string> fails = new List<string>();
+            foreach (int i in pick)
+            {
+                try
+                {
+                    File.Delete(files[i]);
+                    okn++;
+                    OpsAudit.Write("日志", "清理日志数据", Path.GetFileName(files[i]), true, "");
+                }
+                catch (Exception ex) { fails.Add(Path.GetFileName(files[i]) + "（" + ex.Message + "）"); }
+            }
+
+            string msg = "已删除 " + okn + " 个文件，释放约 " + OpsEnv.SizeText(total) + "。";
+            if (fails.Count > 0) msg += "\r\n\r\n以下文件未能删除：\r\n· " + string.Join("\r\n· ", fails.ToArray());
+            Dlg.Show(this, msg, "清理完成", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            LoadData();
+            lblStatus.Text = "已清理日志数据：" + okn + " 个文件";
         }
 
         void OpenInBrowser()
@@ -1366,8 +1454,21 @@ namespace Fusion
             return s.ToString();
         }
 
-        // powershell.exe -NoProfile -ExecutionPolicy Bypass -EncodedCommand Base64(UTF16LE)
+        // 进程内执行（不启动 powershell.exe，避免被杀毒软件拦截）；引擎不可用时回落到子进程
         static string RunPs(string script, out string stdout, out string stderr, out int exitCode)
+        {
+            string err;
+            int code;
+            string outp = Ps.Run(script, 180000, out err, out code);
+            if (outp == null) return RunPsProc(script, out stdout, out stderr, out exitCode);
+            stdout = outp;
+            stderr = err == null ? "" : err;
+            exitCode = code;
+            return null;
+        }
+
+        // 兜底：powershell.exe -NoProfile -ExecutionPolicy Bypass -EncodedCommand Base64(UTF16LE)
+        static string RunPsProc(string script, out string stdout, out string stderr, out int exitCode)
         {
             stdout = "";
             stderr = "";
@@ -2214,6 +2315,42 @@ namespace Fusion
             h.Append("td.num{text-align:right;white-space:nowrap}\r\n");
             h.Append(".crit{color:var(--danger)}.warn{color:var(--warn)}.ok{color:var(--ok)}\r\n");
             h.Append("footer{margin-top:34px;color:var(--sub);font-size:12px;text-align:center}\r\n");
+            h.Append(".bar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:12px 0}\r\n");
+            h.Append("select,input{background:var(--card);border:1px solid var(--line);color:var(--text);border-radius:7px;padding:6px 9px;font:inherit;font-size:13px;outline:none}\r\n");
+            h.Append("select:focus,input:focus{border-color:var(--ok)}\r\n");
+            h.Append("input{width:240px}\r\n");
+            h.Append(".chk{display:flex;align-items:center;gap:6px;color:var(--sub);font-size:13px;cursor:pointer;user-select:none}\r\n");
+            h.Append(".chk input{width:auto}\r\n");
+            h.Append(".catrow{display:flex;gap:10px;align-items:flex-start;background:var(--card);border:1px solid var(--line);border-radius:9px;padding:9px 12px;margin-bottom:8px;cursor:pointer}\r\n");
+            h.Append(".catrow:hover{border-color:var(--ok)}\r\n");
+            h.Append(".catrow.on{border-color:var(--ok);background:#17231f}\r\n");
+            h.Append(".catrow .n{min-width:36px;text-align:right;font-weight:700;color:var(--ok);font-family:Consolas,monospace}\r\n");
+            h.Append(".catrow .tt{flex:1;font-size:13px}\r\n");
+            h.Append(".catrow .tt em{display:block;color:var(--sub);font-style:normal;font-size:12px;margin-top:2px}\r\n");
+            h.Append("tbody tr{cursor:pointer}\r\n");
+            h.Append("tbody tr:hover{background:#1a242b}\r\n");
+            h.Append("tbody tr.sel{background:#1d2b33}\r\n");
+            h.Append(".hint{color:var(--sub);font-size:12px}\r\n");
+            h.Append(".mask{position:fixed;inset:0;background:rgba(0,0,0,.55);opacity:0;pointer-events:none;transition:opacity .16s;z-index:40}\r\n");
+            h.Append(".mask.on{opacity:1;pointer-events:auto}\r\n");
+            h.Append(".drawer{position:fixed;top:0;right:0;bottom:0;width:480px;max-width:94vw;background:#131b21;border-left:1px solid var(--line);transform:translateX(102%);transition:transform .2s ease;z-index:50;display:flex;flex-direction:column;box-shadow:-16px 0 40px rgba(0,0,0,.5)}\r\n");
+            h.Append(".drawer.on{transform:none}\r\n");
+            h.Append(".dhead{padding:16px;border-bottom:1px solid var(--line)}\r\n");
+            h.Append(".dhead .t{font-size:15px;font-weight:700;line-height:1.45}\r\n");
+            h.Append(".dbody{flex:1;overflow:auto;padding:16px}\r\n");
+            h.Append(".dfoot{padding:12px 16px;border-top:1px solid var(--line);display:flex;flex-wrap:wrap;gap:8px}\r\n");
+            h.Append(".kv{display:grid;grid-template-columns:56px 1fr;gap:5px 10px;font-size:13px;margin-bottom:14px}\r\n");
+            h.Append(".kv .k{color:var(--sub)}.kv .v{word-break:break-all}\r\n");
+            h.Append(".cause{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:10px 12px;font-size:13px}\r\n");
+            h.Append("ol.steps{margin:0;padding-left:20px;font-size:13px}\r\n");
+            h.Append("ol.steps li{margin-bottom:5px}\r\n");
+            h.Append("pre.raw{background:#0e1216;border:1px solid var(--line);border-radius:8px;padding:10px;white-space:pre-wrap;word-break:break-word;font:12px/1.6 Consolas,monospace;max-height:220px;overflow:auto;margin:0}\r\n");
+            h.Append(".btn{background:#1b2831;border:1px solid var(--line);color:var(--text);border-radius:7px;padding:6px 11px;font:inherit;font-size:13px;cursor:pointer}\r\n");
+            h.Append(".btn:hover{border-color:var(--ok)}\r\n");
+            h.Append(".btn.primary{background:var(--ok);border-color:var(--ok);color:#06231d;font-weight:600}\r\n");
+            h.Append(".toast{position:fixed;left:50%;bottom:26px;transform:translateX(-50%);background:#1b2831;border:1px solid var(--ok);color:var(--text);padding:8px 16px;border-radius:8px;opacity:0;transition:opacity .16s;z-index:60;pointer-events:none;font-size:13px}\r\n");
+            h.Append(".toast.on{opacity:1}\r\n");
+            h.Append("@media print{.bar,.mask,.drawer,.toast{display:none}tbody tr{cursor:default}}\r\n");
             h.Append("</style>\r\n</head>\r\n<body>\r\n<div class='wrap'>\r\n");
 
             h.Append("<h1>日志哨兵 LogSentry · 系统日志完整报告</h1>\r\n<div class='sub'>");
@@ -2289,29 +2426,193 @@ namespace Fusion
             }
             h.Append("</tbody></table>\r\n");
 
-            // 最近 200 条事件
-            h.Append("<h2>最近 200 条事件（新 → 旧）</h2>\r\n");
-            AppendHeads(h, new string[] { "时间", "级别", "来源", "事件 ID", "类别", "摘要" });
+            // ── 事件 + 诊断建议（双击行查看详情与解决方案）──
             object[] evs = LogJson.Arr(data.ContainsKey("events") ? data["events"] : null);
-            if (evs == null || evs.Length == 0) AppendEmpty(h, 6);
-            else
+            List<LogItem> list = new List<LogItem>();
+            if (evs != null)
             {
                 int en = evs.Length > 200 ? 200 : evs.Length;
                 for (int i = 0; i < en; i++)
                 {
                     object e = evs[i];
-                    string lv = LogJson.Str(e, "lvName");
-                    string msg = LogJson.Str(e, "msg");
-                    if (msg.Length > 300) msg = msg.Substring(0, 300) + "…";
-                    h.Append("<tr><td>").Append(Esc(LogJson.Str(e, "t"))).Append("</td>");
-                    h.Append("<td class='").Append(LvCls(lv)).Append("'>").Append(Esc(lv)).Append("</td>");
-                    h.Append("<td>").Append(Esc(LogJson.Str(e, "p"))).Append("</td>");
-                    h.Append("<td class='num'>").Append(Esc(LogJson.Str(e, "id"))).Append("</td>");
-                    h.Append("<td>").Append(Esc(LogJson.Str(e, "catName"))).Append("</td>");
-                    h.Append("<td>").Append(Esc(msg)).Append("</td></tr>\r\n");
+                    LogItem it = new LogItem();
+                    it.T = LogJson.Str(e, "t");
+                    it.P = LogJson.Str(e, "p");
+                    it.Id = LogJson.Int(e, "id");
+                    it.Msg = LogJson.Str(e, "msg");
+                    it.Cat = LogJson.Str(e, "catName");
+                    it.Log = LogJson.Str(e, "log");
+                    string lv0 = LogJson.Str(e, "lv");
+                    it.Lv = lv0.Length > 0 ? lv0 : "error";
+                    list.Add(it);
                 }
             }
+
+            List<LogAdvice.Advice> advs = new List<LogAdvice.Advice>();
+            List<bool> advMatched = new List<bool>();
+            Dictionary<string, int> advMap = new Dictionary<string, int>();
+            int[] aidOf = new int[list.Count];
+            for (int i = 0; i < list.Count; i++)
+            {
+                LogAdvice.Advice a = LogAdvice.For(list[i]);
+                string t = a.Title == null ? "" : a.Title;
+                int idx;
+                if (!advMap.TryGetValue(t, out idx))
+                {
+                    idx = advs.Count;
+                    advMap[t] = idx;
+                    advs.Add(a);
+                    advMatched.Add(!t.StartsWith("通用排查"));
+                }
+                aidOf[i] = idx;
+            }
+
+            List<string> catTitle = new List<string>();
+            List<int> catCnt = new List<int>();
+            List<string> catLv = new List<string>();
+            for (int i = 0; i < advs.Count; i++)
+            {
+                catTitle.Add(advs[i].Title == null ? "" : advs[i].Title);
+                catCnt.Add(0);
+                catLv.Add("");
+            }
+            for (int i = 0; i < list.Count; i++)
+            {
+                int a = aidOf[i];
+                catCnt[a] = catCnt[a] + 1;
+                if (LvRank(list[i].LvName) > LvRank(catLv[a])) catLv[a] = list[i].LvName;
+            }
+            List<int> order = new List<int>();
+            for (int i = 0; i < advs.Count; i++) order.Add(i);
+            order.Sort(delegate(int x, int y)
+            {
+                int c = advMatched[y].CompareTo(advMatched[x]);
+                if (c != 0) return c;
+                return catCnt[y].CompareTo(catCnt[x]);
+            });
+
+            int hitCount = 0;
+            for (int i = 0; i < advs.Count; i++) if (advMatched[i]) hitCount++;
+
+            // 诊断分析
+            h.Append("<h2>诊断分析（按内置知识库归类）</h2>\r\n");
+            h.Append("<div class='sub' style='margin-bottom:10px'>命中 ").Append(hitCount).Append(" 类问题；点击任一类别可筛选下方事件，双击事件行查看完整诊断与解决方案。</div>\r\n");
+            h.Append("<div id='catbox'>\r\n");
+            h.Append("<div class='catrow' data-cat=''><div class='n'>").Append(list.Count).Append("</div><div class='tt'>全部事件<em>不做归类，显示最近 200 条</em></div></div>\r\n");
+            foreach (int i in order)
+            {
+                h.Append("<div class='catrow' data-cat=\"").Append(Esc(catTitle[i])).Append("\"><div class='n'>").Append(catCnt[i]).Append("</div><div class='tt'>");
+                h.Append(Esc(catTitle[i]));
+                h.Append("<em>").Append(advMatched[i] ? "最高级别：" + Esc(catLv[i]) : "未命中知识库 · 通用排查").Append("</em></div></div>\r\n");
+            }
+            h.Append("</div>\r\n");
+
+            // 最近 200 条事件（可筛选 + 双击详情）
+            h.Append("<h2>最近 200 条事件（新 → 旧，双击查看诊断）</h2>\r\n");
+            h.Append("<div class='bar'>\r\n");
+            h.Append("<select id='fLv'><option value=''>全部级别</option><option value='严重'>仅严重</option><option value='错误'>仅错误</option><option value='警告'>仅警告</option></select>\r\n");
+            h.Append("<label class='chk'><input type='checkbox' id='fHit'> 只看命中知识库</label>\r\n");
+            h.Append("<input id='fTxt' placeholder='搜索来源、事件 ID、消息…'>\r\n");
+            h.Append("<span class='hint' id='cnt'></span>\r\n");
+            h.Append("</div>\r\n");
+            h.Append("<table><thead><tr><th>时间</th><th>级别</th><th>来源</th><th>事件 ID</th><th>类别</th><th>诊断</th><th>摘要</th></tr></thead><tbody id='evs'>\r\n");
+            for (int i = 0; i < list.Count; i++)
+            {
+                LogItem it = list[i];
+                string msg = it.Msg == null ? "" : it.Msg;
+                if (msg.Length > 300) msg = msg.Substring(0, 300) + "…";
+                string diag = catTitle[aidOf[i]];
+                if (!advMatched[aidOf[i]]) diag = "通用排查建议";
+                if (diag.Length > 22) diag = diag.Substring(0, 22) + "…";
+                h.Append("<tr data-i='").Append(i).Append("'><td>").Append(Esc(it.T)).Append("</td>");
+                h.Append("<td class='").Append(LvCls(it.LvName)).Append("'>").Append(Esc(it.LvName)).Append("</td>");
+                h.Append("<td>").Append(Esc(it.P)).Append("</td>");
+                h.Append("<td class='num'>").Append(it.Id).Append("</td>");
+                h.Append("<td>").Append(Esc(it.Cat)).Append("</td>");
+                h.Append("<td>").Append(Esc(diag)).Append("</td>");
+                h.Append("<td>").Append(Esc(msg)).Append("</td></tr>\r\n");
+            }
             h.Append("</tbody></table>\r\n");
+
+            // 内嵌数据 + 交互（筛选 / 双击抽屉 / 复制诊断与命令）
+            StringBuilder js = new StringBuilder();
+            js.Append("<script>\r\nvar DATA={items:[");
+            for (int i = 0; i < list.Count; i++)
+            {
+                LogItem it = list[i];
+                if (i > 0) js.Append(",");
+                js.Append("{t:").Append(J(it.T)).Append(",lv:").Append(J(it.LvName)).Append(",p:").Append(J(it.P))
+                    .Append(",id:").Append(it.Id).Append(",cat:").Append(J(it.Cat)).Append(",log:").Append(J(it.Log))
+                    .Append(",msg:").Append(J(it.Msg)).Append(",aid:").Append(aidOf[i]).Append("}");
+            }
+            js.Append("],advs:[");
+            for (int i = 0; i < advs.Count; i++)
+            {
+                LogAdvice.Advice a = advs[i];
+                if (i > 0) js.Append(",");
+                js.Append("{title:").Append(J(a.Title)).Append(",cause:").Append(J(a.Cause))
+                    .Append(",matched:").Append(advMatched[i] ? "true" : "false").Append(",steps:[");
+                for (int s = 0; s < a.Steps.Count; s++)
+                {
+                    if (s > 0) js.Append(",");
+                    js.Append(J(a.Steps[s]));
+                }
+                js.Append("],cmds:[");
+                for (int s = 0; s < a.Actions.Count; s++)
+                {
+                    if (s > 0) js.Append(",");
+                    LogAdvice.FixAction fa = a.Actions[s];
+                    string cmd = fa.File + (string.IsNullOrEmpty(fa.Args) ? "" : " " + fa.Args);
+                    js.Append(J(cmd));
+                }
+                js.Append("]}");
+            }
+            js.Append("],cats:[");
+            for (int i = 0; i < advs.Count; i++)
+            {
+                if (i > 0) js.Append(",");
+                js.Append("{title:").Append(J(catTitle[i])).Append(",count:").Append(catCnt[i])
+                    .Append(",lv:").Append(J(catLv[i])).Append(",matched:").Append(advMatched[i] ? "true" : "false").Append("}");
+            }
+            js.Append("]};\r\n");
+            js.Append("(function(){\r\n");
+            js.Append("var items=DATA.items,advs=DATA.advs,fLv='',fHit=false,fTxt='',fCat='',sel=-1,shown=[];\r\n");
+            js.Append("function $(id){return document.getElementById(id);}\r\n");
+            js.Append("function esc(s){return String(s==null?'':s).replace(/[&<>\"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','\"':'&quot;',\"'\":'&#39;'}[c];});}\r\n");
+            js.Append("function cls(lv){return (lv==='严重'||lv==='错误')?'crit':(lv==='警告'?'warn':'ok');}\r\n");
+            js.Append("function pass(r){if(fLv&&r.lv!==fLv)return false;if(fHit&&!advs[r.aid].matched)return false;if(fCat&&advs[r.aid].title!==fCat)return false;if(fTxt){var s=(r.p+' '+r.id+' '+r.msg).toLowerCase();if(s.indexOf(fTxt)<0)return false;}return true;}\r\n");
+            js.Append("function draw(){var tb=$('evs'),html=[];shown=[];\r\n");
+            js.Append("for(var i=0;i<items.length;i++){var r=items[i];if(!pass(r))continue;shown.push(i);var a=advs[r.aid],d=a.matched?a.title:'通用排查建议';if(d.length>22)d=d.slice(0,22)+'…';var one=String(r.msg||'').split('\\n')[0];if(one.length>120)one=one.slice(0,120)+'…';\r\n");
+            js.Append("html.push('<tr data-i=\"'+i+'\"'+(i===sel?' class=\"sel\"':'')+'><td>'+esc(r.t)+'</td><td class=\"'+cls(r.lv)+'\">'+esc(r.lv)+'</td><td>'+esc(r.p)+'</td><td class=\"num\">'+esc(r.id)+'</td><td>'+esc(r.cat)+'</td><td>'+esc(d)+'</td><td>'+esc(one)+'</td></tr>');}\r\n");
+            js.Append("tb.innerHTML=html.length?html.join(''):'<tr><td colspan=\"7\" class=\"sub\">当前筛选条件下没有事件</td></tr>';\r\n");
+            js.Append("$('cnt').textContent='显示 '+shown.length+' / '+items.length+' 条';}\r\n");
+            js.Append("var mask=$('mask'),drawer=$('drawer'),toastEl=$('toast'),tt=null;\r\n");
+            js.Append("function toast(m){toastEl.textContent=m;toastEl.className='toast on';clearTimeout(tt);tt=setTimeout(function(){toastEl.className='toast';},2400);}\r\n");
+            js.Append("function closeD(){drawer.className='drawer';mask.className='mask';}\r\n");
+            js.Append("function copy(t){var ta=document.createElement('textarea');ta.value=t;document.body.appendChild(ta);ta.select();try{document.execCommand('copy');toast('已复制');}catch(e){toast('复制失败，请手动选择');}document.body.removeChild(ta);}\r\n");
+            js.Append("function openD(i){var r=items[i];if(!r)return;sel=i;draw();var a=advs[r.aid]||{};drawer.setAttribute('data-i',i);\r\n");
+            js.Append("var btns=(a.cmds||[]).map(function(c,k){return '<button class=\"btn\" data-cmd=\"'+k+'\">复制命令 '+(k+1)+'</button>';}).join('');\r\n");
+            js.Append("drawer.innerHTML='<div class=\"dhead\"><div class=\"t\">'+esc(a.title||'通用排查建议')+'</div><div class=\"hint\" style=\"margin-top:6px\">'+(a.matched?'命中内置诊断知识库':'未命中内置知识库 · 通用排查')+'</div></div>'\r\n");
+            js.Append("+'<div class=\"dbody\"><div class=\"kv\"><div class=\"k\">时间</div><div class=\"v\">'+esc(r.t)+'</div><div class=\"k\">级别</div><div class=\"v\">'+esc(r.lv)+'</div><div class=\"k\">来源</div><div class=\"v\">'+esc(r.p)+'</div><div class=\"k\">事件 ID</div><div class=\"v\">'+esc(r.id)+'</div><div class=\"k\">类别</div><div class=\"v\">'+esc(r.cat)+'</div></div>'\r\n");
+            js.Append("+'<div class=\"sub\" style=\"margin-bottom:5px\">可能原因</div><div class=\"cause\">'+esc(a.cause||'')+'</div>'\r\n");
+            js.Append("+'<div class=\"sub\" style=\"margin:14px 0 5px\">处理步骤（按顺序）</div><ol class=\"steps\">'+(a.steps||[]).map(function(s){return '<li>'+esc(s)+'</li>';}).join('')+'</ol>'\r\n");
+            js.Append("+'<div class=\"sub\" style=\"margin:14px 0 5px\">原始事件消息</div><pre class=\"raw\">'+esc(r.msg||'（无消息内容）')+'</pre></div>'\r\n");
+            js.Append("+'<div class=\"dfoot\"><button class=\"btn primary\" data-cmd=\"c\">复制诊断信息</button>'+btns+'<button class=\"btn\" data-cmd=\"x\">关闭</button></div>';\r\n");
+            js.Append("drawer.className='drawer on';mask.className='mask on';}\r\n");
+            js.Append("drawer.addEventListener('click',function(e){var b=e.target.closest('[data-cmd]');if(!b)return;var k=b.getAttribute('data-cmd'),i=Number(drawer.getAttribute('data-i')),r=items[i],a=advs[r.aid]||{};\r\n");
+            js.Append("if(k==='x'){closeD();return;}\r\n");
+            js.Append("if(k==='c'){var L=['问题：'+(a.title||''),'时间：'+r.t+'  级别：'+r.lv+'  来源：'+r.p+'  事件ID：'+r.id,'可能原因：'+(a.cause||''),'处理步骤：'];var st=a.steps||[];for(var s=0;s<st.length;s++)L.push((s+1)+'. '+st[s]);L.push('原始消息：');L.push(r.msg||'');copy(L.join('\\r\\n'));return;}\r\n");
+            js.Append("var cmds=a.cmds||[];if(cmds[k])copy(cmds[k]);});\r\n");
+            js.Append("document.getElementById('evs').addEventListener('dblclick',function(e){var tr=e.target.closest('tr[data-i]');if(tr)openD(Number(tr.getAttribute('data-i')));});\r\n");
+            js.Append("document.getElementById('evs').addEventListener('click',function(e){var tr=e.target.closest('tr[data-i]');if(!tr)return;var i=Number(tr.getAttribute('data-i'));sel=i;var all=document.querySelectorAll('#evs tr');for(var n=0;n<all.length;n++)all[n].className='';tr.className='sel';});\r\n");
+            js.Append("$('fLv').addEventListener('change',function(e){fLv=e.target.value;draw();});\r\n");
+            js.Append("$('fHit').addEventListener('change',function(e){fHit=e.target.checked;draw();});\r\n");
+            js.Append("$('fTxt').addEventListener('input',function(e){fTxt=e.target.value.trim().toLowerCase();draw();});\r\n");
+            js.Append("$('catbox').addEventListener('click',function(e){var n=e.target.closest('.catrow');if(!n)return;fCat=n.getAttribute('data-cat')||'';var all=document.querySelectorAll('.catrow');for(var i=0;i<all.length;i++)all[i].className='catrow'+(all[i]===n?' on':'');draw();window.scrollTo(0,document.getElementById('evs').getBoundingClientRect().top+window.pageYOffset-160);});\r\n");
+            js.Append("mask.addEventListener('click',closeD);document.addEventListener('keydown',function(e){if(e.key==='Escape')closeD();});\r\n");
+            js.Append("draw();\r\n})();\r\n</script>\r\n");
+            h.Append("<div class='mask' id='mask'></div><aside class='drawer' id='drawer'></aside><div class='toast' id='toast'></div>\r\n");
+            h.Append(js.ToString());
 
             h.Append("<footer>由「运维总管 · 日志哨兵」内置生成　").Append(DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss")).Append("　·　本页不依赖任何外部资源</footer>\r\n");
             h.Append("</div>\r\n</body>\r\n</html>\r\n");
@@ -2349,6 +2650,31 @@ namespace Fusion
         {
             if (string.IsNullOrEmpty(s)) return "";
             return s.Replace("&", "&amp;").Replace("<", "&lt;").Replace(">", "&gt;").Replace("\"", "&quot;").Replace("'", "&#39;");
+        }
+
+        // 生成 JSON 字符串字面量（含引号），并防止 </script> 提前闭合
+        static string J(string s)
+        {
+            if (s == null) return "\"\"";
+            StringBuilder b = new StringBuilder("\"");
+            for (int i = 0; i < s.Length; i++)
+            {
+                char c = s[i];
+                switch (c)
+                {
+                    case '"': b.Append("\\\""); break;
+                    case '\\': b.Append("\\\\"); break;
+                    case '\r': b.Append("\\r"); break;
+                    case '\n': b.Append("\\n"); break;
+                    case '\t': b.Append("\\t"); break;
+                    default:
+                        if (c < ' ') b.Append("\\u").Append(((int)c).ToString("x4"));
+                        else b.Append(c);
+                        break;
+                }
+            }
+            b.Append("\"");
+            return b.ToString().Replace("</", "<\\/");
         }
     }
 

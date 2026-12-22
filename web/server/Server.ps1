@@ -18,15 +18,23 @@ $script:Utf8 = New-Object System.Text.UTF8Encoding($false)
 $script:ServerLogPath = Join-Path $script:LogDir 'server.log'
 $script:PidPath = Join-Path $script:LogDir 'server.pid'
 $script:StartedAt = Get-Date
-$script:Version = '6.3'
+$script:Version = '6.9'
 
 foreach ($d in @($script:DataDir, $script:LogDir, $script:TaskDir)) {
     if (-not (Test-Path $d)) { New-Item -ItemType Directory -Force -Path $d | Out-Null }
 }
 
+# ── 本机会话令牌 ─────────────────────────────────────
+# 每次启动生成随机 32 位 key，写入 logs\web\session.key
+# /api/* 必须带 key，静态资源放行，用于挡住跨站/外部调用
+$script:SessionKeyPath = Join-Path $script:LogDir 'session.key'
+$script:SessionKey = ([guid]::NewGuid().ToString('N'))
+try { [IO.File]::WriteAllText($script:SessionKeyPath, $script:SessionKey + "`r`n", $script:Utf8) } catch { }
+
 . (Join-Path $PSScriptRoot 'Common.ps1')
 foreach ($api in @('Api.Common.ps1', 'Api.Share.ps1', 'Api.Scan.ps1', 'Api.Printer.ps1', 'Api.Usb.ps1',
-        'Api.Net.ps1', 'Api.Log.ps1', 'Api.Repair.ps1', 'Api.Driver.ps1', 'Api.Registry.ps1')) {
+        'Api.Net.ps1', 'Api.Log.ps1', 'Api.Repair.ps1', 'Api.Driver.ps1', 'Api.Registry.ps1',
+        'Api.Tools.ps1', 'Api.Extra.ps1')) {
     $p = Join-Path $PSScriptRoot $api
     if (Test-Path $p) { . $p }
 }
@@ -75,6 +83,104 @@ function Write-JsonResponse($obj, [int]$status = 200) {
 
 function Write-HtmlResponse([string]$text) {
     Write-Response ([Text.Encoding]::UTF8.GetBytes($text)) 'text/html; charset=utf-8' 200
+}
+
+# ── 会话令牌校验 ─────────────────────────────────────
+function Get-RequestKey($ctx) {
+    $k = ''
+    if ($ctx.Query -and $ctx.Query.ContainsKey('key')) { $k = [string]$ctx.Query['key'] }
+    if ([string]::IsNullOrWhiteSpace($k) -and $ctx.Headers.ContainsKey('x-ops-key')) { $k = [string]$ctx.Headers['x-ops-key'] }
+    if ([string]::IsNullOrWhiteSpace($k) -and $ctx.Headers.ContainsKey('cookie')) {
+        foreach ($part in ([string]$ctx.Headers['cookie']).Split(';')) {
+            $kv = $part.Trim().Split('=', 2)
+            if ($kv.Count -eq 2 -and $kv[0] -eq 'ops_key') { $k = [Uri]::UnescapeDataString($kv[1]); break }
+        }
+    }
+    return $k
+}
+
+function Test-SessionKey([string]$k) {
+    if ([string]::IsNullOrWhiteSpace($k)) { return $false }
+    return [string]::Equals($k.Trim(), $script:SessionKey, [StringComparison]::Ordinal)
+}
+
+function Write-Redirect([string]$location, [string]$cookie) {
+    $resp = $script:ActiveResponse
+    if ($null -eq $resp) { return }
+    try {
+        $resp.StatusCode = 302
+        $resp.RedirectLocation = $location
+        if (-not [string]::IsNullOrWhiteSpace($cookie)) { $resp.AppendHeader('Set-Cookie', $cookie) }
+        $resp.Headers['Cache-Control'] = 'no-store'
+        $resp.ContentLength64 = 0
+        $resp.OutputStream.Flush()
+    } catch {
+        Write-SrvLog ("重定向失败：" + $_.Exception.Message) 'WARN'
+    } finally {
+        try { $resp.Close() } catch { }
+    }
+}
+
+function Write-TokenPage {
+    $key = $script:SessionKey
+    $tpl = @'
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>运维总管 OpsMaster · 本机会话令牌</title>
+<style>
+  :root { --bg:#f5f6f8; --card:#fff; --line:#e5e7ec; --text:#181a20; --sub:#80848e;
+          --primary:#e8a33d; --primary-l:#f3be69; --field-bg:#fffbf3; --field-line:#e7ba76; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#16181d; --card:#1e2128; --line:#2e323b; --text:#e8eaf0; --sub:#9aa0ac;
+            --field-bg:#211f19; --field-line:#8a6a34; }
+  }
+  * { box-sizing:border-box; }
+  body { margin:0; min-height:100vh; display:flex; align-items:center; justify-content:center;
+         background:var(--bg); color:var(--text);
+         font-family:"Microsoft YaHei UI","Microsoft YaHei","Segoe UI",sans-serif; font-size:13px; }
+  .box { width:520px; max-width:calc(100vw - 40px); background:var(--card); border:1px solid var(--line);
+         border-radius:14px; padding:26px 26px 22px; box-shadow:0 24px 60px rgba(0,0,0,.18); }
+  .logo { width:30px; height:30px; border-radius:9px; background:linear-gradient(180deg,var(--primary-l),var(--primary));
+          display:flex; flex-direction:column; justify-content:center; gap:2.6px; padding-left:8px; margin-bottom:14px; }
+  .logo i { display:block; height:1.8px; border-radius:1px; background:rgba(255,255,255,.96); }
+  .logo i:nth-child(1), .logo i:nth-child(3) { width:13px; }
+  .logo i:nth-child(2) { width:10px; }
+  h1 { font-size:16px; margin:0 0 8px; letter-spacing:.2px; }
+  p { margin:0 0 10px; font-size:12.5px; line-height:1.8; color:var(--sub); }
+  .key { font-family:Consolas,"Cascadia Mono",monospace; font-size:13px; letter-spacing:.5px;
+         background:var(--field-bg); border:1.3px solid var(--field-line); border-radius:8px;
+         padding:10px 12px; word-break:break-all; color:var(--text); user-select:all; margin:12px 0 16px; }
+  .row { display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
+  .btn { display:inline-flex; align-items:center; height:32px; padding:0 16px; border-radius:8px;
+         border:1px solid var(--line); background:var(--card); color:var(--text);
+         font-size:12.5px; text-decoration:none; }
+  .btn.primary { background:linear-gradient(180deg,var(--primary-l),var(--primary)); border-color:#d99c37;
+                 color:#fff; font-weight:600; }
+  .tip { margin-top:16px; font-size:11px; color:var(--sub); line-height:1.7; }
+</style>
+</head>
+<body>
+  <div class="box">
+    <div class="logo"><i></i><i></i><i></i></div>
+    <h1>已启用本机会话令牌</h1>
+    <p>为挡住跨站与外部调用，运维总管网页版的接口需要本机会话令牌。请用桌面上的
+       <b>「启动网页版.exe」</b> 打开，或点击下面的按钮带上当前令牌进入。</p>
+    <div class="key" title="当前会话令牌">__KEY__</div>
+    <div class="row">
+      <a class="btn primary" href="/?key=__KEY__">带上令牌打开</a>
+      <span class="tip" style="margin:0">令牌每次启动服务都会重新生成</span>
+    </div>
+    <div class="tip">令牌文件：运维总管\logs\web\session.key</div>
+  </div>
+</body>
+</html>
+'@
+    $html = $tpl.Replace('__KEY__', $key)
+    Write-HtmlResponse $html
 }
 
 function Serve-Static([string]$urlPath) {
@@ -126,11 +232,40 @@ function Handle-Request($context) {
     $ctx = New-Context (ConvertFrom-HttpListenerRequest $context.Request)
 
     if ($ctx.Path -eq '/favicon.ico') {
-        Write-Response (New-Object byte[] 0) 'image/x-icon' 204
+        # Edge 应用窗口的标题栏图标取自这里：直接输出程序图标，避免显示成灰色地球
+        $ico = Join-Path $script:Root 'assets\icons\app.ico'
+        if (Test-Path -LiteralPath $ico) {
+            Write-Response ([IO.File]::ReadAllBytes($ico)) 'image/x-icon' 200
+        } else {
+            Write-Response (New-Object byte[] 0) 'image/x-icon' 404
+        }
         return
     }
 
     $isApi = $ctx.Path.StartsWith('/api/')
+    $reqKey = Get-RequestKey $ctx
+
+    # 页面入口：带有效令牌才放行，否则给出令牌提示页（静态资源不加校验）
+    if ($ctx.Method -eq 'GET' -and ($ctx.Path -eq '/' -or $ctx.Path -eq '/index.html')) {
+        if (Test-SessionKey $reqKey) {
+            if ($ctx.Query.ContainsKey('key')) {
+                # 地址栏带令牌访问：写 Cookie 后 302 去掉 query，令牌不留在地址栏/历史里
+                Write-Redirect '/' ("ops_key=" + $reqKey.Trim() + "; Path=/; SameSite=Strict")
+                return
+            }
+            Serve-Static '/index.html'
+            return
+        }
+        Write-TokenPage
+        return
+    }
+
+    # 接口一律要令牌
+    if ($isApi -and -not (Test-SessionKey $reqKey)) {
+        Write-JsonResponse (ErrJson '会话令牌无效，请通过「启动网页版.exe」打开' '缺少有效 key（query ?key= / 请求头 X-Ops-Key / Cookie ops_key）') 401
+        return
+    }
+
     $route = $(if ($isApi -or $ctx.Method -eq 'GET') { Find-Route $ctx.Method $ctx.Path } else { $null })
 
     if ($null -ne $route) {
@@ -180,10 +315,11 @@ try {
 }
 
 try { [IO.File]::WriteAllText($script:PidPath, $PID.ToString(), $script:Utf8) } catch { }
-Write-SrvLog "服务启动 · $prefix · PID $PID · 管理员=$(Test-Admin)"
+Write-SrvLog "服务启动 · $prefix · PID $PID · 管理员=$(Test-Admin) · 会话令牌=$($script:SessionKey)"
 Write-Host ""
 Write-Host "  运维总管 OpsMaster 网页版服务已启动" -ForegroundColor Green
 Write-Host "  地址：$prefix" -ForegroundColor Cyan
+Write-Host "  会话令牌：$($script:SessionKey)（已写入 logs\web\session.key）" -ForegroundColor DarkGray
 Write-Host "  关闭本窗口即停止服务" -ForegroundColor DarkGray
 Write-Host ""
 

@@ -1,8 +1,8 @@
-﻿# 运维总管 OpsMaster v6.3
+﻿# 运维总管 OpsMaster v6.9
 
-[![GitHub](https://img.shields.io/badge/GitHub-HHD8311%2FOpsMaster-181A20?logo=github)](https://github.com/HHD8311/OpsMaster) [![Release](https://img.shields.io/badge/release-v6.3-E8A33D)](https://github.com/HHD8311/OpsMaster/releases/tag/v6.3)
+[![GitHub](https://img.shields.io/badge/GitHub-HHD8311%2FOpsMaster-181A20?logo=github)](https://github.com/HHD8311/OpsMaster) [![Release](https://img.shields.io/badge/release-v6.9-E8A33D)](https://github.com/HHD8311/OpsMaster/releases/tag/v6.9)
 
-仓库地址：https://github.com/HHD8311/OpsMaster ｜ 下载：[OpsMaster-v6.3.exe](https://github.com/HHD8311/OpsMaster/releases/download/v6.3/OpsMaster-v6.3.exe)
+仓库地址：https://github.com/HHD8311/OpsMaster ｜ 下载：[OpsMaster-v6.9.exe](https://github.com/HHD8311/OpsMaster/releases/download/v6.9/OpsMaster-v6.9.exe)
 
 九合一 Windows 桌面运维工具箱：**单文件 exe、免安装、绿色、无第三方运行库**。
 面向电脑桌面运维工程师，把日常现场最常用的九件事收进一个窗口。
@@ -46,7 +46,7 @@
 powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1
 ```
 
-产物：`运维总管 OpsMaster v6.3.exe`。也可以双击 `编译.bat`；
+产物：`运维总管 OpsMaster v6.9.exe`。也可以双击 `编译.bat`；
 `启动自动更新.vbs` 会在后台守护 `src` 下的源码，改完保存自动重编。
 
 ## 目录结构
@@ -55,14 +55,17 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1
 运维总管\
   src\Shell.cs              外壳：图标栏 / 白色顶栏 / 卡片式首页 / 图标库
   src\Fusion.cs             外壳底座：调色板 / 弹窗 / 模块嵌入 / 自检
+  src\PsEngine.cs           进程内 PowerShell 引擎（不启动 powershell.exe，避开杀软拦截）
   src\LogView.cs            日志哨兵页
   src\modules\<模块>\*.cs   九个模块的源码
   src\app.ico, app.manifest 图标与清单（含 DPI 设置）
   web\                      网页版（HTML + 本地 PowerShell 服务，与 exe 并行）
-    启动网页版.bat          启动本地服务并用 Edge 应用窗口打开
-    停止网页版.bat          停止本地服务
-    server\                 本地服务、九个模块接口与后台任务
-    assets\                 前端外壳、样式与九个模块页面
+    server\                 本地服务、九个模块接口与后台任务（Launcher.cs 为启动器源码）
+    assets\                 前端外壳、样式、九个模块页面与图标（icons\start.ico、stop.ico、app.ico）
+  启动网页版.exe            网页版入口：启动服务并打开 Edge 应用窗口（琥珀播放图标）
+  停止网页版.exe            网页版入口：停止本地服务（珊瑚停止图标）
+  启动网页版.bat            同上的命令行入口（已设为隐藏，备用）
+  停止网页版.bat            同上的命令行入口（已设为隐藏，备用）
   usb.ids                   USB 值守的型号库
   build.ps1                 一键编译脚本
   auto_build.ps1            改动自动重编守护
@@ -79,6 +82,13 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1
 
 ## 版本历史
 
+- **v6.9**（2026-12-22）解决被杀毒软件拦截 PowerShell：新增进程内 PowerShell 引擎 `src\PsEngine.cs`，共享管家（SMB 权限 / 会话）、网络管家（无线开关与状态）、日志哨兵（事件日志采集）、系统修复（SFC / DISM / 还原点等脚本）、打印雷达（驱动安装与检测脚本，改由本程序 `--ps-run` 管理员宿主执行）全部改为在 exe 进程内直接运行脚本，不再启动 `powershell.exe`、不再出现「隐藏窗口 + ExecutionPolicy Bypass」的高危命令行；引擎装不起来时自动回落到原子进程方式，功能不受影响
+- **v6.8**（2026-12-22）第三批 / 第四批改进落地（exe 与网页版同步）：深色 / 浅色主题切换（顶栏月亮/太阳按钮，`data\设置.json` 与网页 localStorage 记住选择，模块页调色板全部改为动态引用）；表格列宽与排序状态按模块记忆；快捷键 F1 面板、Ctrl+F 搜索、Ctrl+R 刷新、Esc 返回；托盘常驻（最小化到托盘、右键菜单、USB 接入气泡提醒）；弹窗复选框文字截断修复；`--selfcheck` 覆盖九模块只读接口并输出通过率；崩溃日志 `logs\crash_*.txt` 与上次异常退出提示；一键体检改为后台执行；网页版新增本机会话令牌（`/api/*` 需 key，`启动网页版.exe` 自动带上）
+- **v6.7**（2026-12-22）网页版补上应用图标：新增 `web\assets\icons\app.ico`（复用 exe 的多尺寸图标）与 `index.html` 的 favicon 声明，本地服务把 `/favicon.ico` 由原来的 204 空响应改为直接输出图标字节，Edge 应用窗口标题栏不再是灰色地球，改为与 exe 一致的品牌图标
+- **v6.6**（2026-12-22）第一批 / 第二批改进落地（exe 与网页版同步）：共享管家「批量删除」、用户组管理（移出成员 / 删除自建组）、扫描搭档「卸载配置」、USB 白名单管理（清空白名单 / 清空历史）、日志哨兵「清理数据」、驱动备份「备份包管理」、注册表「清理备份」、打印雷达「删除并卸驱动 / 清理孤立驱动」、系统修复「修复记录」；首页新增「运维工具」四块入口——一键体检（生成 HTML 体检报告）、任务中心（长任务进度与历史）、操作审计（高风险操作留痕、筛选与导出 CSV）、配置导入导出（收藏 / IP 台账 / 白名单 / hosts 方案打包为 .opsconfig）
+
+- **v6.6**（2026-12-22）共享管家 · 用户管理新增用户组：可新建本地用户组，新建 / 编辑用户时选择「用户组」自动加入（默认 Users），用户详情可随时加入其它组；扫描搭档的 STC 账户创建时确保归属 Users 组（exe 与网页版同步）
+- **v6.4**（2026-12-22）日志哨兵「完整报告」重做（网页版与 exe 版同步）：新增诊断分析归类（命中知识库的问题类别与条数）、双击事件行弹出「可能原因 / 处理步骤 / 原始消息」详情抽屉、抽屉内可复制诊断信息与修复命令（网页版可直接执行一键修复）、按级别 / 关键词 / 命中知识库筛选、打印或另存 PDF
 - **v6.3**（2026-12-22）系统修复新增「桌面 / 快捷方式 / 图标」三项（desktop.ini、失效快捷方式归档、图标丢失重指）；全站输入框统一淡金底琥珀描边；映射驱动器可选管理员 / 当前用户运行方式
 - **v6.2**（2026-12-21）悬停反馈：表头列宽边界靠近时琥珀高亮、可拖分隔条染色、按钮悬停四周各扩 1px；首页权限胶囊在管理员下改绿色高光
 - **v6.1**（2026-12-21）九个模块页统一成共享管家页视觉：白圆角卡片分块、表头 / 行高 / 斑马纹统一、主按钮琥珀色；修好系统修复页底部按钮被裁切、共享列表右侧留白、图标栏悬停气泡遮挡标题

@@ -668,6 +668,14 @@ namespace ScanToPc
             bOneKey.Click += delegate { OneClickCreateShare(); };
             card2.Controls.Add(bOneKey);
 
+            // 一键卸载：删除 Scan 共享 + STC 账号 + 防火墙规则，可选连扫描文件夹一起删
+            FlatBtn bUninstall = new FlatBtn("卸载配置");
+            bUninstall.Bounds = new Rectangle(306, 212, 120, 34);
+            bUninstall.Fill = Th.Card; bUninstall.Border = Th.Line; bUninstall.TextColor = Th.Danger;
+            bUninstall.Font = new Font("Microsoft YaHei", 9.5F);
+            bUninstall.Click += delegate { UninstallFlow(); };
+            card2.Controls.Add(bUninstall);
+
             card2.Controls.Add(Note("一键建：共享 Scan → 本机「扫描文件夹」＋ 账号 STC，建好自动回填", 20, 258, 412, 20));
 
             chkHostName = new CheckBox();
@@ -939,6 +947,46 @@ namespace ScanToPc
                 panel.Log("一键建共享失败：" + r.Summary);
                 UiMsg.Show(this, r.Text, r.Title, MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
+        }
+
+        /* ---------- 卸载配置：删 Scan 共享 + STC 账号 + 防火墙规则，可选删扫描文件夹 ---------- */
+
+        private void UninstallFlow()
+        {
+            string shareName = txtShare.Text.Trim();
+            if (shareName.Length == 0) shareName = OneClickShare.DefaultShare;
+
+            if (UiMsg.Show(this,
+                "将卸载本机的扫描到 PC 配置：\r\n\r\n" +
+                "· 删除共享 \\\\" + Environment.MachineName + "\\" + shareName + "\r\n" +
+                "· 删除扫描账号 " + OneClickShare.Account + "\r\n" +
+                "· 清理本程序添加的防火墙放行规则\r\n\r\n" +
+                "不会删除扫描文件夹里的文件（下一步可选）。是否继续？",
+                "卸载扫描配置", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
+
+            bool delFolder = false;
+            if (UiMsg.Show(this,
+                "是否一并删除「扫描文件夹」？\r\n\r\n" +
+                "选择「是」会把文件夹连同里面已扫描的文件一起删除（不可恢复）；\r\n" +
+                "选择「否」只删配置，扫描件全部保留。",
+                "是否删除扫描件", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) == DialogResult.Yes)
+                delFolder = true;
+
+            lblState.Text = "正在卸载扫描配置…";
+            panel.Log("=== 卸载扫描配置：共享=" + shareName + "，账号=" + OneClickShare.Account + "，删除文件夹=" + (delFolder ? "是" : "否") + " ===");
+            Application.DoEvents();
+            Cursor prev = Cursor;
+            Cursor = Cursors.WaitCursor;
+            OneClickShare.Result r;
+            try { r = OneClickShare.Remove(shareName, delFolder); }
+            finally { Cursor = prev; }
+
+            for (int i = 0; i < r.Steps.Count; i++) panel.Log("  " + r.Steps[i]);
+            Fusion.OpsAudit.Write("扫描", "卸载扫描配置", "\\\\" + Environment.MachineName + "\\" + shareName, r.Ok,
+                delFolder ? "含删除扫描文件夹" : "保留扫描文件夹");
+            lblState.Text = r.Ok ? "扫描配置已卸载" : "卸载完成，部分项目失败";
+            UiMsg.Show(this, r.Text, r.Title, MessageBoxButtons.OK,
+                r.Ok ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
         }
 
         private void Go()

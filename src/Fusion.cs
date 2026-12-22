@@ -1,5 +1,5 @@
 ﻿// ============================================================
-//  运维总管 OpsMaster v6.3  九个模块：共享管家 / 扫描搭档 / 打印雷达 / USB 值守 / 网络管家 / 日志哨兵 / 系统修复 / 驱动备份 / 注册表管理
+//  运维总管 OpsMaster v6.9  九个模块：共享管家 / 扫描搭档 / 打印雷达 / USB 值守 / 网络管家 / 日志哨兵 / 系统修复 / 驱动备份 / 注册表管理
 //  UI：工具箱风格（对照图一 / 图二）
 //      · 最左一条极窄图标栏（彩色模块图标 + 底部齿轮），浅灰底 + 右侧发丝线
 //      · 顶部白色工具栏（应用标识 / 当前模块 / 搜索框 / 窗口按钮）
@@ -14,14 +14,14 @@ using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
 
-// 版本资源：让 exe 的「属性 → 详细信息」里也显示 6.0（文件名同样是 运维总管 OpsMaster v6.3.exe）
+// 版本资源：让 exe 的「属性 → 详细信息」里也显示 6.0（文件名同样是 运维总管 OpsMaster v6.9.exe）
 [assembly: AssemblyTitle("运维总管 OpsMaster")]
 [assembly: AssemblyProduct("运维总管 OpsMaster")]
 [assembly: AssemblyDescription("OpsMaster 九合一运维工具箱：共享管家 · 扫描搭档 · 打印雷达 · USB 值守 · 网络管家 · 日志哨兵 · 系统修复 · 驱动备份 · 注册表管理")]
 [assembly: AssemblyCompany("运维总管")]
-[assembly: AssemblyVersion("6.3.0.0")]
-[assembly: AssemblyFileVersion("6.3.0.0")]
-[assembly: AssemblyInformationalVersion("6.3")]
+[assembly: AssemblyVersion("6.9.0.0")]
+[assembly: AssemblyFileVersion("6.9.0.0")]
+[assembly: AssemblyInformationalVersion("6.9")]
 
 namespace Fusion
 {
@@ -29,56 +29,157 @@ namespace Fusion
     //    取色思路（对照图一 / 图二）：浅灰白底 + 纯白卡片 + 琥珀金黄强调 + 近黑文字
     public static class Pal
     {
+        // v6.8：调色板改为可切换（浅色 / 深色）。切换时整体重建界面，所有自绘代码都读这里的字段。
+        public static bool IsDark = false;
+
         // 底色 / 卡片
-        public static readonly Color Bg = Color.FromArgb(245, 246, 248);        // #F5F6F8 页面浅灰底
-        public static readonly Color BgDeep = Color.FromArgb(237, 239, 243);
-        public static readonly Color Card = Color.FromArgb(255, 255, 255);      // 纯白卡片
-        public static readonly Color Card2 = Color.FromArgb(252, 252, 253);
-        public static readonly Color CardAlt = Color.FromArgb(247, 248, 250);   // 表头 / 斑马纹
-        public static readonly Color Input = Color.FromArgb(255, 255, 255);
-        // 线条（中性浅灰）
-        public static readonly Color Line = Color.FromArgb(229, 231, 236);      // #E5E7EC
-        public static readonly Color LineSoft = Color.FromArgb(240, 241, 244);
-        // 文字（近黑 + 中灰）
-        public static readonly Color Text = Color.FromArgb(24, 26, 32);         // #181A20
-        public static readonly Color Sub = Color.FromArgb(128, 132, 142);       // #80848E
+        public static Color Bg;
+        public static Color BgDeep;
+        public static Color Card;
+        public static Color Card2;
+        public static Color CardAlt;
+        public static Color Input;
+        // 线条
+        public static Color Line;
+        public static Color LineSoft;
+        // 文字
+        public static Color Text;
+        public static Color Sub;
         // 主色（琥珀金黄，唯一的强调色）
-        public static readonly Color Primary = Color.FromArgb(232, 163, 61);    // #E8A33D
-        public static readonly Color PrimaryDeep = Color.FromArgb(198, 131, 32);
-        public static readonly Color PrimaryLight = Color.FromArgb(243, 190, 105);
-        public static readonly Color Violet = Color.FromArgb(232, 163, 61);
-        public static readonly Color Accent = Color.FromArgb(232, 163, 61);
-        public static readonly Color Sel = Color.FromArgb(253, 244, 228);       // #FDF4E4 选中淡金
-        public static readonly Color Hover = Color.FromArgb(246, 247, 249);
+        public static Color Primary;
+        public static Color PrimaryDeep;
+        public static Color PrimaryLight;
+        public static Color Violet;
+        public static Color Accent;
+        public static Color Sel;
+        public static Color Hover;
         // 模块色（统一成同一枚琥珀，不按模块分色）
-        public static readonly Color Mod1 = Color.FromArgb(232, 163, 61);
-        public static readonly Color Mod2 = Color.FromArgb(232, 163, 61);
-        public static readonly Color Mod3 = Color.FromArgb(232, 163, 61);
+        public static Color Mod1;
+        public static Color Mod2;
+        public static Color Mod3;
         // 状态色
-        public static readonly Color Ok = Color.FromArgb(22, 150, 110);
-        public static readonly Color Warn = Color.FromArgb(211, 138, 26);
-        public static readonly Color Danger = Color.FromArgb(211, 75, 75);
-        public static readonly Color DangerSoft = Color.FromArgb(253, 243, 243);
-        public static readonly Color DangerLine = Color.FromArgb(240, 205, 205);
-        public static readonly Color DangerText = Color.FromArgb(178, 52, 52);
+        public static Color Ok;
+        public static Color Warn;
+        public static Color Danger;
+        public static Color DangerSoft;
+        public static Color DangerLine;
+        public static Color DangerText;
         // 派生（各模块沿用同一组名字）
-        public static readonly Color Btn = Color.FromArgb(255, 255, 255);
-        public static readonly Color Header = Color.FromArgb(250, 250, 251);
-        public static readonly Color RowAlt = Color.FromArgb(250, 251, 252);
-        public static readonly Color RowSel = Color.FromArgb(253, 244, 228);
-        public static readonly Color Dark = Color.FromArgb(247, 248, 250);
-        public static readonly Color DarkText = Color.FromArgb(90, 94, 104);
-        public static readonly Color Lime = Color.FromArgb(232, 163, 61);
+        public static Color Btn;
+        public static Color Header;
+        public static Color RowAlt;
+        public static Color RowSel;
+        public static Color Dark;
+        public static Color DarkText;
+        public static Color Lime;
         // 信息条（模块顶部淡金横幅）
-        public static readonly Color Info = Color.FromArgb(252, 248, 240);
-        public static readonly Color InfoLine = Color.FromArgb(240, 228, 206);
+        public static Color Info;
+        public static Color InfoLine;
         // 外壳：左侧图标栏 / 顶部工具栏 / 卡片描边
-        public static readonly Color Rail = Color.FromArgb(246, 247, 249);
-        public static readonly Color RailHover = Color.FromArgb(236, 238, 242);
-        public static readonly Color Star = Color.FromArgb(240, 176, 60);
+        public static Color Rail;
+        public static Color RailHover;
+        public static Color Star;
         // 兼容旧名字（仍被个别模块引用）
-        public static readonly Color SideText = Color.FromArgb(40, 44, 52);
-        public static readonly Color SideSub = Color.FromArgb(128, 132, 142);
+        public static Color SideText;
+        public static Color SideSub;
+
+        static Pal() { ApplyLight(); }
+
+        public static void ApplyLight()
+        {
+            IsDark = false;
+            Bg = Color.FromArgb(245, 246, 248);        // #F5F6F8 页面浅灰底
+            BgDeep = Color.FromArgb(237, 239, 243);
+            Card = Color.FromArgb(255, 255, 255);      // 纯白卡片
+            Card2 = Color.FromArgb(252, 252, 253);
+            CardAlt = Color.FromArgb(247, 248, 250);   // 表头 / 斑马纹
+            Input = Color.FromArgb(255, 255, 255);
+            Line = Color.FromArgb(229, 231, 236);      // #E5E7EC
+            LineSoft = Color.FromArgb(240, 241, 244);
+            Text = Color.FromArgb(24, 26, 32);         // #181A20
+            Sub = Color.FromArgb(128, 132, 142);       // #80848E
+            Primary = Color.FromArgb(232, 163, 61);    // #E8A33D
+            PrimaryDeep = Color.FromArgb(198, 131, 32);
+            PrimaryLight = Color.FromArgb(243, 190, 105);
+            Violet = Color.FromArgb(232, 163, 61);
+            Accent = Color.FromArgb(232, 163, 61);
+            Sel = Color.FromArgb(253, 244, 228);       // #FDF4E4 选中淡金
+            Hover = Color.FromArgb(246, 247, 249);
+            Mod1 = Color.FromArgb(232, 163, 61);
+            Mod2 = Color.FromArgb(232, 163, 61);
+            Mod3 = Color.FromArgb(232, 163, 61);
+            Ok = Color.FromArgb(22, 150, 110);
+            Warn = Color.FromArgb(211, 138, 26);
+            Danger = Color.FromArgb(211, 75, 75);
+            DangerSoft = Color.FromArgb(253, 243, 243);
+            DangerLine = Color.FromArgb(240, 205, 205);
+            DangerText = Color.FromArgb(178, 52, 52);
+            Btn = Color.FromArgb(255, 255, 255);
+            Header = Color.FromArgb(250, 250, 251);
+            RowAlt = Color.FromArgb(250, 251, 252);
+            RowSel = Color.FromArgb(253, 244, 228);
+            Dark = Color.FromArgb(247, 248, 250);
+            DarkText = Color.FromArgb(90, 94, 104);
+            Lime = Color.FromArgb(232, 163, 61);
+            Info = Color.FromArgb(252, 248, 240);
+            InfoLine = Color.FromArgb(240, 228, 206);
+            Rail = Color.FromArgb(246, 247, 249);
+            RailHover = Color.FromArgb(236, 238, 242);
+            Star = Color.FromArgb(240, 176, 60);
+            SideText = Color.FromArgb(40, 44, 52);
+            SideSub = Color.FromArgb(128, 132, 142);
+        }
+
+        // 深色调色板：底色压暗、文字提亮，琥珀金主色保持品牌一致
+        public static void ApplyDark()
+        {
+            IsDark = true;
+            Bg = Color.FromArgb(22, 24, 29);           // #16181D 页面底
+            BgDeep = Color.FromArgb(17, 19, 24);
+            Card = Color.FromArgb(30, 33, 40);         // #1E2128 卡片
+            Card2 = Color.FromArgb(36, 39, 47);
+            CardAlt = Color.FromArgb(36, 39, 47);
+            Input = Color.FromArgb(35, 38, 46);
+            Line = Color.FromArgb(46, 50, 59);         // #2E323B
+            LineSoft = Color.FromArgb(38, 42, 50);
+            Text = Color.FromArgb(232, 234, 240);      // #E8EAF0
+            Sub = Color.FromArgb(154, 160, 172);       // #9AA0AC
+            Primary = Color.FromArgb(232, 163, 61);    // 主色不变
+            PrimaryDeep = Color.FromArgb(240, 183, 91);
+            PrimaryLight = Color.FromArgb(246, 200, 125);
+            Violet = Color.FromArgb(232, 163, 61);
+            Accent = Color.FromArgb(232, 163, 61);
+            Sel = Color.FromArgb(58, 50, 38);          // 选中淡金（深底版）
+            Hover = Color.FromArgb(42, 46, 55);
+            Mod1 = Color.FromArgb(232, 163, 61);
+            Mod2 = Color.FromArgb(232, 163, 61);
+            Mod3 = Color.FromArgb(232, 163, 61);
+            Ok = Color.FromArgb(63, 191, 143);
+            Warn = Color.FromArgb(224, 169, 74);
+            Danger = Color.FromArgb(228, 112, 112);
+            DangerSoft = Color.FromArgb(58, 38, 38);
+            DangerLine = Color.FromArgb(90, 54, 54);
+            DangerText = Color.FromArgb(240, 138, 138);
+            Btn = Color.FromArgb(38, 42, 51);
+            Header = Color.FromArgb(36, 40, 48);
+            RowAlt = Color.FromArgb(34, 37, 44);
+            RowSel = Color.FromArgb(58, 50, 38);
+            Dark = Color.FromArgb(36, 39, 47);
+            DarkText = Color.FromArgb(185, 191, 203);
+            Lime = Color.FromArgb(232, 163, 61);
+            Info = Color.FromArgb(38, 35, 32);
+            InfoLine = Color.FromArgb(59, 52, 39);
+            Rail = Color.FromArgb(26, 29, 35);
+            RailHover = Color.FromArgb(38, 42, 50);
+            Star = Color.FromArgb(240, 176, 60);
+            SideText = Color.FromArgb(221, 225, 233);
+            SideSub = Color.FromArgb(154, 160, 172);
+        }
+
+        public static void Apply(bool dark)
+        {
+            if (dark) ApplyDark(); else ApplyLight();
+        }
 
         // 模块图标色（卡片 / 图标栏用的彩色小图标，对照图一的彩色图标）
         public static readonly Color[] ModColors = new Color[] {
@@ -567,7 +668,7 @@ namespace Fusion
                 return;
             }
 
-            Color fill = state == 2 ? Color.FromArgb(240, 241, 244) : (state == 1 ? Color.FromArgb(248, 249, 251) : Color.White);
+            Color fill = state == 2 ? Pal.LineSoft : (state == 1 ? Pal.CardAlt : Pal.Card);
             using (GraphicsPath p = Gfx.Round(rr, radius))
             {
                 using (SolidBrush b = new SolidBrush(fill)) g.FillPath(b, p);
@@ -582,7 +683,7 @@ namespace Fusion
     static class Chrome
     {
         public const int BarH = 46;
-        public static readonly Color Edge = Pal.Line;
+        public static Color Edge { get { return Pal.Line; } }
         static readonly System.Collections.Generic.HashSet<IntPtr> done = new System.Collections.Generic.HashSet<IntPtr>();
 
         // 程序启动时挂上：任何后来弹出来的窗口都会被自动套壳
@@ -613,6 +714,8 @@ namespace Fusion
                     IntPtr h = f.Handle;
                     if (done.Contains(h)) continue;
                     done.Add(h);
+                    // v6.8：顺手恢复该窗口里所有表格的列宽 / 排序（按模块记忆）
+                    try { UiState.Attach(f); } catch { }
                     if (!f.TopLevel || f is FusionShell) continue;
                     if (f.FormBorderStyle == FormBorderStyle.None) continue;
                     Attach(f);
@@ -854,7 +957,7 @@ namespace Fusion
     {
         public SoftCard()
         {
-            BackColor = Color.White;
+            BackColor = Pal.Card;
             SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint |
                      ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
         }
@@ -1124,7 +1227,7 @@ namespace Fusion
             txtPath = new TextBox();
             txtPath.SetBounds(66, 46, 440, 26);
             txtPath.BorderStyle = BorderStyle.FixedSingle;
-            txtPath.BackColor = Color.White;
+            txtPath.BackColor = Pal.Card;
             txtPath.ForeColor = Pal.Text;
             txtPath.Font = Pal.FontUI(9F, FontStyle.Regular);
             txtPath.KeyDown += delegate (object s, KeyEventArgs e)
@@ -1150,7 +1253,7 @@ namespace Fusion
             lv.MultiSelect = false;
             lv.HideSelection = false;
             lv.BorderStyle = BorderStyle.None;
-            lv.BackColor = Color.White;
+            lv.BackColor = Pal.Card;
             lv.ForeColor = Pal.Text;
             lv.Font = Pal.FontUI(9.5F, FontStyle.Regular);
             lv.Columns.Add("名称", 540, HorizontalAlignment.Left);
@@ -1337,7 +1440,7 @@ namespace Fusion
             txt = new TextBox();
             txt.SetBounds(24, 46, 382, 26);
             txt.BorderStyle = BorderStyle.FixedSingle;
-            txt.BackColor = Color.White;
+            txt.BackColor = Pal.Card;
             txt.ForeColor = Pal.Text;
             txt.Font = Pal.FontUI(10F, FontStyle.Regular);
             txt.Text = value ?? "";
@@ -1408,7 +1511,7 @@ namespace Fusion
 
         public FusionShell(int startPage)
         {
-            Text = "运维总管 OpsMaster v6.3 —— 共享管家 · 扫描搭档 · 打印雷达 · USB 值守 · 网络管家 · 日志哨兵 · 系统修复 · 驱动备份 · 注册表管理";
+            Text = "运维总管 OpsMaster v6.9 —— 共享管家 · 扫描搭档 · 打印雷达 · USB 值守 · 网络管家 · 日志哨兵 · 系统修复 · 驱动备份 · 注册表管理";
             FormBorderStyle = FormBorderStyle.None;
             StartPosition = FormStartPosition.CenterScreen;
             ClientSize = new Size(1440, 900);
@@ -1429,6 +1532,13 @@ namespace Fusion
             home = new HomePage();
             home.Init(Names, Descs, Tags, System.IO.Path.Combine(dataDir, "收藏模块.txt"));
             home.OpenModule = delegate(int i) { Select(i); };
+            home.QuickAction = delegate(int i)
+            {
+                if (i == 0) Checkup.Run(this);
+                else if (i == 1) { using (TaskCenterForm f = new TaskCenterForm()) f.ShowDialog(this); }
+                else if (i == 2) { using (AuditForm f = new AuditForm(null)) f.ShowDialog(this); }
+                else { using (ConfigHubForm f = new ConfigHubForm()) f.ShowDialog(this); }
+            };
             home.Dock = DockStyle.Fill;
             host.Controls.Add(home);
 
@@ -1441,6 +1551,7 @@ namespace Fusion
 
             top = new TopBar(this);
             top.Crumb = "首页";
+            top.ThemeRequested += delegate { Theme2.Toggle(this, current); };
             top.SearchTextChanged += delegate
             {
                 string q = top.SearchText;
@@ -1456,6 +1567,10 @@ namespace Fusion
             Resize += delegate { LayoutChrome(); ApplyCorner(); };
             KeyDown += delegate(object s, KeyEventArgs e)
             {
+                if (e.KeyCode == Keys.F1) { ShowShortcuts(); e.Handled = true; return; }
+                if (e.Control && e.KeyCode == Keys.F) { top.FocusSearch(); e.Handled = true; return; }
+                if (e.Control && e.KeyCode == Keys.R) { RefreshCurrent(); e.Handled = true; return; }
+                if (e.Control && e.KeyCode == Keys.T) { Theme2.Toggle(this, current); e.Handled = true; return; }
                 if (e.Control && e.KeyCode == Keys.D0) Select(-1);
                 else if (e.KeyCode == Keys.Escape && current != -1) Select(-1);
                 else if (e.Control && e.KeyCode == Keys.D1) Select(0);
@@ -1469,14 +1584,49 @@ namespace Fusion
                 else if (e.Control && e.KeyCode == Keys.D9) Select(8);
             };
 
-            Shown += delegate { Select(Math.Max(-1, Math.Min(Names.Length - 1, startPage))); };
+            Shown += delegate
+            {
+                Select(Math.Max(-1, Math.Min(Names.Length - 1, startPage)));
+                Tray2.Init(this);
+                if (Program.PrevCrash)
+                {
+                    Program.PrevCrash = false;
+                    Crash.PromptPrevious(this, null);
+                }
+            };
+        }
+
+        // F1：快捷键面板
+        public void ShowShortcuts()
+        {
+            using (ShortcutForm f = new ShortcutForm()) f.ShowDialog(this);
+        }
+
+        // Ctrl+R：刷新当前页（模块页销毁重建；首页只重绘）
+        public void RefreshCurrent()
+        {
+            if (current < 0) { home.Invalidate(); return; }
+            int idx = current;
+            try
+            {
+                if (mods[idx] != null) { mods[idx].Dispose(); mods[idx] = null; }
+            }
+            catch { }
+            current = -2;
+            Select(idx);
+        }
+
+        // 供托盘菜单调用：切到指定模块
+        public void GotoPage(int idx)
+        {
+            Select(idx);
         }
 
         void ShowAbout()
         {
             string dataDir = System.IO.Path.Combine(System.IO.Path.GetDirectoryName(Application.ExecutablePath), "data");
             Dlg.Show(this,
-                "运维总管 OpsMaster  v6.3\r\n"
+                "运维总管 OpsMaster  v6.9\r\n"
                 + "九合一桌面运维工具箱：共享管家 · 扫描搭档 · 打印雷达 · USB 值守 ·\r\n"
                 + "网络管家 · 日志哨兵 · 系统修复 · 驱动备份 · 注册表管理\r\n\r\n"
                 + "快捷键：Ctrl+1~9 切换模块，Ctrl+0 或 Esc 回首页\r\n"
@@ -1743,7 +1893,7 @@ namespace Fusion
     }
 
     // ── 弹窗自检：把各类弹窗依次显示 → 自身 PrintWindow 截图 → 关闭 ──
-    //    仅用于 UI 核对（运维总管 OpsMaster v6.3.exe --dlgshot <目录>），不参与正常使用流程
+    //    仅用于 UI 核对（运维总管 OpsMaster v6.9.exe --dlgshot <目录>），不参与正常使用流程
     static class DlgShot
     {
         [DllImport("user32.dll")] static extern bool PrintWindow(IntPtr h, IntPtr hdc, uint flags);
@@ -1861,7 +2011,7 @@ namespace Fusion
     }
 
     // ── 兼容性自检：在任意一台 Windows 上跑一遍，输出系统/运行库/各模块依赖是否可用 ──
-    //    用法：运维总管 OpsMaster v6.3.exe --compat <报告文件> [--silent]
+    //    用法：运维总管 OpsMaster v6.9.exe --compat <报告文件> [--silent]
     static class Compat
     {
         static System.Text.StringBuilder sb;
@@ -1872,7 +2022,7 @@ namespace Fusion
             sb = new System.Text.StringBuilder();
             pass = fail = skip = 0;
 
-            Line("运维总管 OpsMaster v6.3  兼容性自检报告");
+            Line("运维总管 OpsMaster v6.9  兼容性自检报告");
             Line("生成时间：" + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"));
             Line(new string('=', 64));
 
@@ -1999,12 +2149,10 @@ namespace Fusion
                 string dataDir = System.IO.Path.Combine(exeDir, "data");
                 try { if (!System.IO.Directory.Exists(dataDir)) System.IO.Directory.CreateDirectory(dataDir); }
                 catch { throw new Exception("数据目录无法创建：" + dataDir); }
-                bool ps = System.IO.File.Exists(System.IO.Path.Combine(
-                    Environment.GetFolderPath(Environment.SpecialFolder.System),
-                    @"WindowsPowerShell\v1.0\powershell.exe"));
+                bool ps = Fusion.Ps.Available;
                 return ps
-                    ? "内置采集可用（PowerShell + Get-WinEvent），数据目录 " + dataDir
-                    : "找不到 powershell.exe，采集不可用（其余模块不受影响）";
+                    ? "内置采集可用（进程内 PowerShell 引擎，不启动 powershell.exe），数据目录 " + dataDir
+                    : "内置 PowerShell 引擎不可用（" + Fusion.Ps.ProbeError + "），采集会改用 powershell.exe";
             });
             Probe("pnputil 驱动枚举（驱动备份依赖）", delegate
             {
@@ -2101,6 +2249,11 @@ namespace Fusion
 
         static string RunPS(string script)
         {
+            // 优先在进程内执行（不产生 powershell.exe 进程，避免被杀软拦截）
+            string err;
+            int code;
+            string outp = Ps.Run(script, 15000, out err, out code);
+            if (outp != null) return outp;
             return Run("powershell.exe", "-NoProfile -ExecutionPolicy Bypass -Command \"" +
                 script.Replace("\"", "\\\"") + "\"");
         }
@@ -2125,10 +2278,12 @@ namespace Fusion
 
     static class Program
     {
+        public static bool PrevCrash;   // v6.8：上次是否异常退出（运行标记残留）
+
         [STAThread]
         static void Main(string[] args)
         {
-            // USB 模块的安全移除会以管理员身份重新拉起本程序：运维总管 OpsMaster v6.3.exe --eject "<实例ID>"
+            // USB 模块的安全移除会以管理员身份重新拉起本程序：运维总管 OpsMaster v6.9.exe --eject "<实例ID>"
             // 这个子进程只做移除并弹结果框，不进主界面；--certdiag 则直接进 USB 模块做证书诊断。
             int page = -1;  // --page N：启动时直接进第 N 个模块（1~9），0 = 首页卡片（截图自检用）
             if (args != null)
@@ -2146,6 +2301,27 @@ namespace Fusion
                     {
                         int n;
                         if (int.TryParse((args[i + 1] ?? "").Trim(), out n) && n >= 1 && n <= 4) LogPage.StartTab = n - 1;
+                    }
+                    // --ps-run <脚本.ps1>：脚本宿主。打印雷达的驱动安装等以管理员身份运行这里，
+                    // 由本程序在进程内跑脚本，不再启动 powershell.exe（避免被杀毒软件拦截）
+                    if (a.Equals("--ps-run", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length)
+                    {
+                        string scriptPath = (args[i + 1] ?? "").Trim();
+                        string psErr;
+                        int psCode;
+                        Ps.RunFile(scriptPath, 1800000, out psErr, out psCode);
+                        try
+                        {
+                            string lg = System.IO.Path.Combine(System.IO.Path.GetDirectoryName(Application.ExecutablePath), "logs");
+                            System.IO.Directory.CreateDirectory(lg);
+                            System.IO.File.AppendAllText(System.IO.Path.Combine(lg, "脚本宿主.log"),
+                                DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + "  " + scriptPath + "  退出码 " + psCode +
+                                (string.IsNullOrEmpty(psErr) ? "" : "  错误：" + psErr) + Environment.NewLine,
+                                new System.Text.UTF8Encoding(true));
+                        }
+                        catch { }
+                        Environment.Exit(psCode < 0 ? 1 : psCode);
+                        return;
                     }
                     // --compat <报告文件>：在任意 Windows 上跑一遍兼容性自检
                     if (a.Equals("--compat", StringComparison.OrdinalIgnoreCase))
@@ -2238,7 +2414,55 @@ namespace Fusion
             catch { }
 
             Chrome.AutoHook();          // 二级窗口统一套玻璃外壳
-            Application.Run(new FusionShell(page));
+            // v6.8：崩溃日志 + 上次异常退出提示（运行标记写在 logs\运行标记.txt，正常退出时删除）
+            string markPath = System.IO.Path.Combine(OpsEnv.LogDir, "运行标记.txt");
+            try
+            {
+                OpsEnv.Ensure(OpsEnv.LogDir);
+                if (System.IO.File.Exists(markPath)) Program.PrevCrash = true;
+                System.IO.File.WriteAllText(markPath, DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"));
+            }
+            catch { }
+            try
+            {
+                Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
+                Application.ThreadException += delegate(object s, System.Threading.ThreadExceptionEventArgs e)
+                {
+                    Crash.Write(e.Exception, "界面线程");
+                };
+                AppDomain.CurrentDomain.UnhandledException += delegate(object s, UnhandledExceptionEventArgs e)
+                {
+                    Crash.Write(e.ExceptionObject as Exception, "后台线程");
+                };
+                Application.ApplicationExit += delegate
+                {
+                    try { if (System.IO.File.Exists(markPath)) System.IO.File.Delete(markPath); } catch { }
+                };
+            }
+            catch { }
+            Theme2.Init();              // v6.8：套用上次保存的深色 / 浅色主题
+
+            // --dark / --light：临时覆盖主题（截图自检、命令行调试用，不写设置）
+            if (args != null)
+            {
+                for (int i = 0; i < args.Length; i++)
+                {
+                    string a = args[i] == null ? "" : args[i].Trim();
+                    if (a.Equals("--dark", StringComparison.OrdinalIgnoreCase)) Pal.Apply(true);
+                    else if (a.Equals("--light", StringComparison.OrdinalIgnoreCase)) Pal.Apply(false);
+                }
+            }
+
+            // 消息循环：切换主题时重建整个界面（保留当前模块），不需要重启进程
+            while (true)
+            {
+                FusionShell shell = new FusionShell(page);
+                Application.Run(shell);
+                if (!Theme2.RestartRequested) break;
+                Theme2.RestartRequested = false;
+                page = Theme2.RestartPage;
+            }
+            Tray2.Dispose();
         }
     }
 }

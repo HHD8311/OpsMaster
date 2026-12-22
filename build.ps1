@@ -1,5 +1,5 @@
 ﻿# ============================================================
-#  运维总管 OpsMaster v6.3（目录：运维总管）—— 一键编译脚本
+#  运维总管 OpsMaster v6.9（目录：运维总管）—— 一键编译脚本
 #  九模块：共享管家 + 扫描搭档 + 打印雷达 + USB 值守 + 网络管家 + 日志哨兵 + 系统修复 + 驱动备份 + 注册表管理
 #  用法：双击同目录下的「编译.bat」，或在本目录执行 powershell -File build.ps1
 #
@@ -18,10 +18,10 @@ $ErrorActionPreference = 'Stop'
 
 $root = Split-Path -Parent $MyInvocation.MyCommand.Path
 $src  = Join-Path $root 'src'
-$out  = Join-Path $root '运维总管 OpsMaster v6.3.exe'
+$out  = Join-Path $root '运维总管 OpsMaster v6.9.exe'
 
 Write-Host '========================================' -ForegroundColor DarkCyan
-Write-Host '  运维总管 OpsMaster v6.3 编译工具' -ForegroundColor Cyan
+Write-Host '  运维总管 OpsMaster v6.9 编译工具' -ForegroundColor Cyan
 Write-Host '========================================' -ForegroundColor DarkCyan
 Write-Host ''
 
@@ -42,6 +42,9 @@ $files = @()
 $files += (Join-Path $src 'Fusion.cs')
 $files += (Join-Path $src 'Shell.cs')      # 外壳：图标栏 + 顶栏 + 卡片首页
 $files += (Join-Path $src 'LogView.cs')     # 第六模块：日志哨兵页
+$files += (Join-Path $src 'OpsTools.cs')
+    $files += (Join-Path $src 'Ui2.cs')    # 公共运维工具：操作审计 / 任务中心 / 一键体检 / 配置包
+$files += (Join-Path $src 'PsEngine.cs')   # 进程内 PowerShell 引擎（不启动 powershell.exe，避开杀软拦截）
 foreach ($m in @('share', 'scan', 'printer', 'usb', 'host', 'repair', 'driver', 'registry')) {
     $dir = Join-Path $src ('modules\' + $m)
     if (-not (Test-Path -LiteralPath $dir)) {
@@ -60,12 +63,30 @@ foreach ($p in @('app.ico', 'app.manifest', 'modules\scan\engine.js')) {
 
 # 3. 结束正在运行的旧程序（否则 exe 被占用，编译会失败）
 if (-not $NoKill) {
-    Get-Process -Name '运维总管 OpsMaster v6.3','运维总管 v4.0','运维总管','SysKit v3.1','SysKit' -ErrorAction SilentlyContinue | ForEach-Object {
+    Get-Process -Name '运维总管 OpsMaster v6.9','运维总管 v4.0','运维总管','SysKit v3.1','SysKit' -ErrorAction SilentlyContinue | ForEach-Object {
         try { $_.Kill(); $_.WaitForExit(2000) } catch { }
     }
 }
 
 Write-Host ('  源文件：{0} 个' -f $files.Count) -ForegroundColor Gray
+
+# 2.5 进程内 PowerShell 引擎：引用系统自带的 System.Management.Automation.dll（PowerShell 3.0+，Win8 起标配）
+$sma = $null
+$smaCandidates = @(
+    'C:\Windows\Microsoft.NET\assembly\GAC_MSIL\System.Management.Automation\v4.0_3.0.0.0__31bf3856ad364e35\System.Management.Automation.dll',
+    'C:\Windows\Microsoft.NET\assembly\GAC_MSIL\System.Management.Automation\v4.0_*__31bf3856ad364e35\System.Management.Automation.dll',
+    'C:\Windows\assembly\GAC_MSIL\System.Management.Automation\1.0.0.0__31bf3856ad364e35\System.Management.Automation.dll'
+)
+foreach ($c in $smaCandidates) {
+    $hit = Get-Item -Path $c -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($hit) { $sma = $hit; break }
+}
+if (-not $sma) {
+    Write-Host '  [错误] 没找到 System.Management.Automation.dll（Windows 自带的 PowerShell 引擎），无法编译' -ForegroundColor Red
+    Write-Host '         本程序需要 Windows 8 及以上系统（自带 PowerShell 3.0+）' -ForegroundColor Red
+    exit 1
+}
+Write-Host ("  PowerShell 引擎：" + $sma.FullName) -ForegroundColor Gray
 Write-Host ''
 Write-Host '  正在编译……' -ForegroundColor Yellow
 
@@ -89,6 +110,7 @@ $cargs = @(
     '/r:System.Web.Extensions.dll',
     '/r:System.IO.Compression.dll',
     '/r:System.IO.Compression.FileSystem.dll',
+    ("/r:" + $sma.FullName),
     "/out:$out"
 ) + $files
 
@@ -101,7 +123,7 @@ if ($LASTEXITCODE -ne 0) {
 
 $item = Get-Item -LiteralPath $out
 Write-Host ''
-Write-Host '  [成功] 已生成 运维总管 OpsMaster v6.3.exe' -ForegroundColor Green
+Write-Host '  [成功] 已生成 运维总管 OpsMaster v6.9.exe' -ForegroundColor Green
 Write-Host ("    路径：{0}" -f $item.FullName) -ForegroundColor Gray
 Write-Host ("    大小：{0:N0} 字节" -f $item.Length) -ForegroundColor Gray
 Write-Host ("    时间：{0:yyyy-MM-dd HH:mm:ss}" -f $item.LastWriteTime) -ForegroundColor Gray

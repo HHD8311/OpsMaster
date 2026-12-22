@@ -108,6 +108,23 @@ Register-Route 'POST' '/api/scan/apply' {
         throw "配置本机用户失败：$($_.Exception.Message)"
     }
 
+    # 2.1 确保账户归属 Users 组（新建或已存在都补一次）
+    try {
+        $inUsers = $false
+        try {
+            $pat = '\\' + [regex]::Escape($userName) + '$'
+            $inUsers = [bool](@(Get-LocalGroupMember -Group 'Users' -ErrorAction Stop | Where-Object { $_.Name -match $pat }).Count)
+        } catch { $inUsers = $false }
+        if (-not $inUsers) {
+            Add-LocalGroupMember -Group 'Users' -Member $userName -ErrorAction Stop | Out-Null
+            Step '用户组 Users' 'ok' "已将 $userName 加入 Users 组"
+        } else {
+            Step '用户组 Users' 'ok' "$userName 已在 Users 组中"
+        }
+    } catch {
+        Step '用户组 Users' 'warn' $_.Exception.Message
+    }
+
     # 3. 共享
     try {
         $s = Get-SmbShare -Name $shareName -ErrorAction SilentlyContinue

@@ -4,9 +4,9 @@
    ═══════════════════════════════════════════════════════════ */
 const App = (function () {
     const modules = [];
-    const state = { env: null, current: null, home: true, query: '', favOnly: false, fav: [], timers: [], clockTimer: null };
+    const state = { env: null, current: null, home: true, query: '', favOnly: false, fav: [], timers: [], clockTimer: null, theme: 'light', keyWarned: false };
 
-    const VERSION = 'v6.3';
+    const VERSION = 'v6.9';
 
     // 模块卡片信息（与 exe 首页一致）
     const MOD_INFO = {
@@ -76,7 +76,9 @@ const App = (function () {
         arrow: '<path d="M5 12h14M13 6l6 6-6 6"/>',
         settings: '<circle cx="12" cy="12" r="3"/><path d="M19 12a7 7 0 0 0-.1-1.2l2-1.6-2-3.4-2.4 1a7 7 0 0 0-2-1.2L14 3h-4l-.5 2.6a7 7 0 0 0-2 1.2l-2.4-1-2 3.4 2 1.6A7 7 0 0 0 5 12c0 .4 0 .8.1 1.2l-2 1.6 2 3.4 2.4-1a7 7 0 0 0 2 1.2L10 21h4l.5-2.6a7 7 0 0 0 2-1.2l2.4 1 2-3.4-2-1.6c.1-.4.1-.8.1-1.2z"/>',
         list: '<path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/>',
-        chart: '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>'
+        chart: '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',
+        sun: '<circle cx="12" cy="12" r="4.2"/><path d="M12 2.4v2.2M12 19.4v2.2M2.4 12h2.2M19.4 12h2.2M5.2 5.2l1.6 1.6M17.2 17.2l1.6 1.6M18.8 5.2l-1.6 1.6M6.8 17.2l-1.6 1.6"/>',
+        moon: '<path d="M20 14.4A8.4 8.4 0 0 1 9.6 4 8.5 8.5 0 1 0 20 14.4z"/>'
     };
 
     function icon(name, size) {
@@ -85,16 +87,71 @@ const App = (function () {
         return `<svg viewBox="0 0 24 24" width="${s}" height="${s}" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">${p}</svg>`;
     }
 
+    /* ── 本机会话令牌 ─────────────────────────────── */
+    // 服务端为 /api/* 启用了会话令牌：来源 query ?key= / Cookie ops_key
+    function sessionKey() {
+        try {
+            const m = /[?&]key=([0-9a-zA-Z]+)/.exec(location.search || '');
+            if (m) return m[1];
+        } catch (e) { }
+        try {
+            const m2 = /(?:^|;\s*)ops_key=([^;]+)/.exec(document.cookie || '');
+            if (m2) return decodeURIComponent(m2[1]);
+        } catch (e) { }
+        return '';
+    }
+
+    // 给本地接口/下载地址补上令牌（window.open、a[download] 等无法带请求头的场景）
+    function withKey(url) {
+        const k = sessionKey();
+        if (!k || typeof url !== 'string') return url;
+        if (/^https?:\/\//i.test(url) && url.indexOf('127.0.0.1') < 0 && url.indexOf('localhost') < 0) return url;
+        if (/[?&]key=/.test(url)) return url;
+        return url + (url.indexOf('?') >= 0 ? '&' : '?') + 'key=' + encodeURIComponent(k);
+    }
+
+    /* ── 主题（浅色 / 深色） ─────────────────────── */
+    function currentTheme() {
+        return document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light';
+    }
+
+    function applyTheme(t) {
+        const theme = t === 'dark' ? 'dark' : 'light';
+        document.documentElement.dataset.theme = theme;
+        state.theme = theme;
+        try { localStorage.setItem('ops_theme', theme); } catch (e) { }
+        const btn = $('#themeBtn');
+        if (btn) {
+            btn.innerHTML = icon(theme === 'dark' ? 'sun' : 'moon', 15);
+            btn.title = theme === 'dark' ? '切换到浅色主题' : '切换到深色主题';
+        }
+        return theme;
+    }
+
+    function initTheme() {
+        let t = 'light';
+        try { t = localStorage.getItem('ops_theme') || 'light'; } catch (e) { t = 'light'; }
+        applyTheme(t);
+    }
+
+    function toggleTheme() {
+        const next = currentTheme() === 'dark' ? 'light' : 'dark';
+        applyTheme(next);
+        toast(next === 'dark' ? '已切换到深色主题' : '已切换到浅色主题', 'ok');
+    }
+
     /* ── API ──────────────────────────────────────── */
     async function api(path, body, method) {
         const opt = { method: method || (body === undefined || body === null ? 'GET' : 'POST'), headers: {} };
+        const key = sessionKey();
+        if (key) opt.headers['X-Ops-Key'] = key;
         if (body !== undefined && body !== null) {
             opt.headers['Content-Type'] = 'application/json';
             opt.body = JSON.stringify(body);
         }
         let res;
         try {
-            res = await fetch(path, opt);
+            res = await fetch(withKey(path), opt);
         } catch (e) {
             throw new Error('无法连接本地服务，请确认「启动网页版.bat」正在运行');
         }
@@ -103,6 +160,14 @@ const App = (function () {
         if (!json || json.ok !== true) {
             const err = new Error((json && json.error) || ('请求失败（HTTP ' + res.status + '）'));
             err.detail = json && json.detail;
+            err.status = res.status;
+            if (res.status === 401) {
+                err.message = (json && json.error) || '会话令牌无效，请通过「启动网页版.exe」打开';
+                if (!state.keyWarned) {
+                    state.keyWarned = true;
+                    toast(err.message + '（令牌：' + (sessionKey() || '无') + '）', 'err');
+                }
+            }
             throw err;
         }
         return json.data;
@@ -278,8 +343,18 @@ const App = (function () {
         opts = opts || {};
         const columns = (opts.columns || []).map(c => Object.assign({ sortable: true }, c));
         const storeKey = 'ops.grid.' + (opts.id || 'default');
+        const sortStoreKey = storeKey + '.sort';
         const st = { rows: [], sortKey: opts.sortKey || null, dir: opts.sortDir || 1, widths: {}, sel: null };
+        // 列宽：沿用旧结构 {列key: 宽度}，向后兼容
         try { st.widths = JSON.parse(localStorage.getItem(storeKey) || '{}') || {}; } catch (e) { st.widths = {}; }
+        // 排序：单独一个 key，避免污染列宽 JSON
+        try {
+            const saved = JSON.parse(localStorage.getItem(sortStoreKey) || 'null');
+            if (saved && typeof saved === 'object' && typeof saved.key === 'string' && columns.some(c => c.key === saved.key)) {
+                st.sortKey = saved.key;
+                st.dir = (saved.dir === -1 || saved.dir === '-1') ? -1 : 1;
+            }
+        } catch (e) { }
 
         const wrap = h(`<div class="grid-wrap${opts.flex ? ' flex' : ''}"></div>`);
         if (opts.maxHeight) wrap.style.maxHeight = opts.maxHeight;
@@ -355,6 +430,7 @@ const App = (function () {
                 if (col && col.sortable !== false) {
                     if (st.sortKey === key) st.dir = -st.dir;
                     else { st.sortKey = key; st.dir = 1; }
+                    try { localStorage.setItem(sortStoreKey, JSON.stringify({ key: st.sortKey, dir: st.dir })); } catch (err) { }
                     paint();
                     if (opts.onSort) opts.onSort(st.sortKey, st.dir);
                 }
@@ -498,11 +574,33 @@ const App = (function () {
         let current = opts.start || '';
         return new Promise(resolve => {
             let chosen = null;
+            let sel = null;
+            const isFileMode = mode === 'file';
             const body = h(`<div>
-                <div class="crumbs" id="pickerPath" style="margin-bottom:8px"></div>
+                <div style="display:flex;align-items:center;gap:8px;margin-bottom:8px">
+                    <button class="btn sm" id="pickerUp" disabled>↑ 上一级</button>
+                    <div class="crumbs" id="pickerPath" style="flex:1;min-width:0"></div>
+                </div>
                 <div class="fs-list" id="pickerList"></div>
-                <div class="hint" style="margin-top:8px">单击进入文件夹；文件可直接双击选中。</div>
+                <div class="hint" id="pickerMeta" style="margin-top:8px">正在读取目录…</div>
             </div>`);
+            const okBtn = {
+                text: opts.okText || (isFileMode ? '选择此文件' : '选择此文件夹'),
+                kind: 'primary',
+                onClick: close => {
+                    const target = sel || null;
+                    if (target && (target.type === 'dir' || target.type === 'drive')) {
+                        if (!isFileMode) { chosen = target.path; close(); return; }
+                        load(target.path);
+                        return;
+                    }
+                    if (target && target.type === 'file') { chosen = target.path; close(); return; }
+                    if (isFileMode) { toast('请先单击选中一个文件', 'err'); return; }
+                    if (!current) { toast('请先进入一个磁盘或文件夹', 'err'); return; }
+                    chosen = current;
+                    close();
+                }
+            };
             const m = modal({
                 title: opts.title || '选择路径',
                 icon: 'folder',
@@ -510,43 +608,51 @@ const App = (function () {
                 body: body,
                 buttons: [
                     { text: '取消', kind: '', onClick: close => close() },
-                    {
-                        text: opts.okText || '选择此文件夹', kind: 'primary', onClick: close => {
-                            if (mode === 'file') { toast('请双击选择文件', 'err'); return; }
-                            chosen = current;
-                            close();
-                        }
-                    }
+                    okBtn
                 ],
                 onClose: () => resolve(chosen)
             });
             const listEl = $('#pickerList', m.el);
             const pathEl = $('#pickerPath', m.el);
+            const metaEl = $('#pickerMeta', m.el);
+            const upBtn = $('#pickerUp', m.el);
+            upBtn.addEventListener('click', () => { if (upBtn.dataset.parent !== undefined && !upBtn.disabled) load(upBtn.dataset.parent); });
 
             async function load(p) {
+                sel = null;
+                metaEl.textContent = '正在读取目录…';
                 try {
-                    const data = await api('/api/fs/list?path=' + encodeURIComponent(p) + '&mode=' + (mode === 'dir' ? 'dir' : 'all'));
+                    const data = await api('/api/fs/list?path=' + encodeURIComponent(p) + '&mode=' + (isFileMode ? 'all' : 'dir'));
                     current = data.path;
+                    upBtn.disabled = !current;
+                    upBtn.dataset.parent = current ? (data.parent || '') : '';
                     pathEl.innerHTML = `<span class="c" data-p="">此电脑</span>` + (current ? `<span class="sep">/</span><span style="color:var(--text)">${esc(current)}</span>` : '');
                     $('.c', pathEl).addEventListener('click', () => load(''));
-                    const items = (data.items || []).slice().sort((a, b) => (a.type === b.type ? a.name.localeCompare(b.name, 'zh-CN') : (a.type === 'dir' ? -1 : 1)));
-                    listEl.innerHTML = items.length ? items.map(it => `<div class="fs-row" data-path="${esc(it.path)}" data-type="${it.type}">
-                        <span class="ic" style="color:${it.type === 'dir' ? 'var(--primary-d)' : 'var(--sub)'}">${icon(it.type === 'dir' ? 'folder' : 'list', 15)}</span>
+                    const dir = (t) => t === 'dir' || t === 'drive';
+                    const items = (data.items || []).slice().sort((a, b) => (dir(a.type) === dir(b.type) ? a.name.localeCompare(b.name, 'zh-CN') : (dir(a.type) ? -1 : 1)));
+                    const nDir = items.filter(it => dir(it.type)).length;
+                    const nFile = items.length - nDir;
+                    metaEl.textContent = (current ? `共 ${nDir} 个文件夹` + (isFileMode ? `、${nFile} 个文件` : '') : `共 ${nDir} 个磁盘`)
+                        + ' · 双击文件夹进入' + (isFileMode ? '，双击文件选中' : '，点右下按钮确认当前目录');
+                    listEl.innerHTML = items.length ? items.map(it => `<div class="fs-row" data-path="${esc(it.path)}" data-type="${esc(it.type)}">
+                        <span class="ic" style="color:${dir(it.type) ? 'var(--primary-d)' : 'var(--sub)'}">${icon(dir(it.type) ? 'folder' : 'list', 15)}</span>
                         <span class="nm">${esc(it.name)}</span>
-                        <span class="meta">${it.type === 'dir' ? '文件夹' : fmtBytes(it.size)}</span>
+                        <span class="meta">${it.type === 'drive' ? '磁盘' : (it.type === 'dir' ? '文件夹' : fmtBytes(it.size))}</span>
                     </div>`).join('') : '<div class="empty">此目录为空</div>';
                     $$('.fs-row', listEl).forEach(row => {
                         row.addEventListener('click', () => {
                             $$('.fs-row', listEl).forEach(x => x.classList.remove('sel'));
                             row.classList.add('sel');
+                            sel = { path: row.dataset.path, type: row.dataset.type, name: row.querySelector('.nm').textContent };
                         });
                         row.addEventListener('dblclick', () => {
-                            if (row.dataset.type === 'dir') load(row.dataset.path);
-                            else if (mode === 'file' || mode === 'all') { chosen = row.dataset.path; m.close(); }
+                            if (dir(row.dataset.type)) load(row.dataset.path);
+                            else if (isFileMode || mode === 'all') { chosen = row.dataset.path; m.close(); }
                         });
                     });
                 } catch (e) {
                     listEl.innerHTML = `<div class="empty">${esc(e.message)}</div>`;
+                    metaEl.textContent = '读取目录失败：' + e.message;
                 }
             }
             load(current);
@@ -712,6 +818,50 @@ const App = (function () {
         });
     }
 
+    /* ── 快捷键 ───────────────────────────────────── */
+    function showShortcuts() {
+        const rows = [
+            ['Ctrl + 1 ~ 9', '切换到左侧第 1~9 个模块'],
+            ['Ctrl + 0', '回到首页'],
+            ['Ctrl + F', '聚焦顶栏搜索框'],
+            ['Ctrl + R', '刷新当前页（重新加载模块数据）'],
+            ['Esc', '关闭最上层弹窗；无弹窗时回首页'],
+            ['F1', '显示本快捷键说明']
+        ];
+        modal({
+            title: '快捷键', sub: 'OpsMaster ' + VERSION, icon: 'key', width: 500,
+            body: `<div class="kb-list">${rows.map(r => `<div class="kb-row">
+                    <span class="kb-key">${esc(r[0])}</span>
+                    <span class="kb-desc">${esc(r[1])}</span>
+                </div>`).join('')}</div>
+                <div class="hint" style="margin-top:10px">提示：${esc('顶栏右侧圆形按钮可在浅色 / 深色主题之间切换，选择会被记住。')}</div>`,
+            buttons: [{ text: '知道了', kind: 'primary', onClick: c => c() }]
+        });
+    }
+
+    function focusSearch() {
+        const input = $('#qInput');
+        if (input) {
+            input.focus();
+            try { input.select(); } catch (e) { }
+        }
+        return !!input;
+    }
+
+    function refreshCurrent() {
+        clearTimers();
+        if (state.current) {
+            const name = state.current.name;
+            goto(state.current.id);
+            toast('已刷新：' + name, 'ok');
+        } else {
+            renderTopbar();
+            renderHome();
+            toast('首页已刷新', 'ok');
+        }
+        refreshEnv();
+    }
+
     function renderTopbar() {
         const bar = $('#topbar');
         const cur = state.current;
@@ -722,7 +872,10 @@ const App = (function () {
             <span class="crumb">${icon(cur ? (cur.icon || 'home') : 'home', 13)}${esc(cur ? cur.name : '首页')}</span>
             <span class="tb-hint" id="tbHint"></span>
             <label class="tb-search" id="tbSearch">${icon('search', 15)}<input id="qInput" placeholder="搜索模块…" autocomplete="off"></label>
-            <div class="tb-right"><span class="tb-clock" id="clockChip">${icon('clock', 13)} ${new Date().toTimeString().slice(0, 5)}</span></div>`;
+            <div class="tb-right"><button class="tb-icon-btn" id="themeBtn" type="button" title="切换主题"></button><span class="tb-clock" id="clockChip">${icon('clock', 13)} ${new Date().toTimeString().slice(0, 5)}</span></div>`;
+        const themeBtn = $('#themeBtn');
+        if (themeBtn) themeBtn.addEventListener('click', toggleTheme);
+        applyTheme(currentTheme());
         const search = $('#tbSearch');
         const input = $('#qInput');
         input.value = state.query || '';
@@ -767,12 +920,6 @@ const App = (function () {
         }
     }
 
-    function markRail(id) {
-        $$('.rail-item[data-id]').forEach(el => el.classList.toggle('active', el.dataset.id === id));
-        const hb = $('#railHome');
-        if (hb) hb.classList.toggle('active', !id);
-    }
-
     function matchMod(m) {
         const q = (state.query || '').toLowerCase();
         if (!q) return true;
@@ -805,6 +952,28 @@ const App = (function () {
                 <span>点击卡片进入模块 · 星标收藏 · Ctrl+1~9 快速切换</span>
             </div>
             <div class="mod-grid" id="modGrid"></div>
+            <div class="sec-head" style="margin-top:18px">
+                <b>运维工具</b>
+                <span>体检 · 任务 · 审计 · 配置包</span>
+            </div>
+            <div class="tool-grid" id="toolGrid">
+                <button class="tool-card" data-tool="checkup">
+                    <span class="ti">${icon('shield', 16)}</span>
+                    <b>一键体检</b><em>共享 / 打印 / USB / 网络 / 日志 串行自检</em>
+                </button>
+                <button class="tool-card" data-tool="tasks">
+                    <span class="ti">${icon('list', 16)}</span>
+                    <b>任务中心</b><em>长任务进度与历史记录</em>
+                </button>
+                <button class="tool-card" data-tool="audit">
+                    <span class="ti">${icon('log', 16)}</span>
+                    <b>操作审计</b><em>删除等高风险操作留痕与导出</em>
+                </button>
+                <button class="tool-card" data-tool="config">
+                    <span class="ti">${icon('save', 16)}</span>
+                    <b>配置导入导出</b><em>收藏 / 白名单 / hosts 方案打包</em>
+                </button>
+            </div>
         </div>`);
         stage.appendChild(wrap);
 
@@ -831,6 +1000,12 @@ const App = (function () {
         $$('.seg-btn', wrap).forEach(b => b.addEventListener('click', () => {
             state.favOnly = b.dataset.fav === '1';
             renderHome();
+        }));
+
+        $$('.tool-card', wrap).forEach(b => b.addEventListener('click', () => {
+            const act = b.dataset.tool;
+            if (!App.tools || !App.tools[act]) { toast('运维工具模块未加载', 'err'); return; }
+            App.tools[act]();
         }));
     }
 
@@ -871,6 +1046,7 @@ const App = (function () {
     }
 
     async function start() {
+        initTheme();
         state.env = null;
         try { state.env = await api('/api/env'); } catch (e) { }
         loadFav();
@@ -878,7 +1054,12 @@ const App = (function () {
         renderTopbar();
         state.clockTimer = setInterval(updateClock, 20000);
         document.addEventListener('keydown', e => {
+            // F1：快捷键说明
+            if (e.key === 'F1') { e.preventDefault(); showShortcuts(); return; }
             if (e.ctrlKey && !e.shiftKey && !e.altKey) {
+                const k = String(e.key || '').toLowerCase();
+                if (k === 'f') { e.preventDefault(); focusSearch(); return; }
+                if (k === 'r') { e.preventDefault(); refreshCurrent(); return; }
                 if (e.key === '0') { e.preventDefault(); home(); return; }
                 const n = Number(e.key);
                 if (n >= 1 && n <= modules.length) {
@@ -910,6 +1091,7 @@ const App = (function () {
         api, toast, modal, confirm: confirmBox, formDialog, formHTML, readForm,
         table, kpis, tabs, page, pickPath, logBox, watchTask, setTimer, clearTimers,
         esc, icon, h, $, $$, fmtBytes, fmtDuration, fmtTime, downloadText, copyText,
-        refreshEnv
+        refreshEnv,
+        withKey, sessionKey, applyTheme, toggleTheme, currentTheme, showShortcuts, refreshCurrent
     };
 })();

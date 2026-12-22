@@ -26,9 +26,54 @@
                     { text: '新建子项', icon: 'plus', onClick: () => newKey() },
                     { text: '新建值', icon: 'plus', kind: 'primary', onClick: () => editValue(null) },
                     { text: '搜索', icon: 'search', onClick: () => openSearch() },
-                    { text: '导入 / 导出', icon: 'upload', onClick: () => importExport() }
+                    { text: '导入 / 导出', icon: 'upload', onClick: () => importExport() },
+                    { text: '清理备份', icon: 'trash', onClick: () => cleanBackups() }
                 ]
             });
+
+            /* 清理注册表备份：列出 data\regbackup\*.reg，勾选删除 */
+            async function cleanBackups() {
+                let d;
+                try { d = await A.api('/api/registry/backups'); } catch (e) { A.toast(e.message, 'err'); return; }
+                const items = d.items || [];
+                if (!items.length) {
+                    A.toast('还没有注册表备份', 'err');
+                    return;
+                }
+                const body = A.h(`<div style="display:flex;flex-direction:column;gap:8px">
+                    <div class="hint">修改注册表前会自动备份整个键；这里可以删除过期备份。目录：<span class="mono">${A.esc(d.dir || '')}</span></div>
+                    <div id="regList" style="max-height:360px;overflow:auto;border:1px solid var(--line);border-radius:8px;padding:8px 10px"></div>
+                </div>`);
+                const list = A.$('#regList', body);
+                items.forEach(f => {
+                    list.appendChild(A.h(`<label class="check" style="display:flex;gap:8px;align-items:center;padding:5px 0;border-bottom:1px solid var(--line)">
+                        <input type="checkbox" data-name="${A.esc(f.name)}">
+                        <span class="mono" style="flex:1;min-width:0;font-size:12px">${A.esc(f.name)}</span>
+                        <span class="hint">${A.fmtBytes(f.size)}</span>
+                        <span class="hint">${A.esc(f.time)}</span>
+                    </label>`));
+                });
+                A.modal({
+                    title: '清理注册表备份', sub: '删除旧备份，保留最近需要的回滚点', icon: 'trash', width: 760, tone: 'warn',
+                    body: body,
+                    buttons: [
+                        { text: '取消', onClick: c => c() },
+                        {
+                            text: '删除选中', kind: 'danger', onClick: async (close, btn, dlg) => {
+                                const names = A.$$('input[type=checkbox]', dlg).filter(x => x.checked).map(x => x.dataset.name);
+                                if (!names.length) { A.toast('请至少勾选一个备份', 'err'); return; }
+                                const ok = await A.confirm('删除注册表备份', `确定删除 ${names.length} 个备份文件吗？删除后对应回滚点失效。`, { okText: '删除', danger: true });
+                                if (!ok) return;
+                                try {
+                                    const r = await A.api('/api/registry/backup/delete', { names });
+                                    A.toast('已删除 ' + r.deleted + ' 个备份', 'ok');
+                                    close();
+                                } catch (e) { A.toast(e.message, 'err'); }
+                            }
+                        }
+                    ]
+                });
+            }
 
             const pathBar = A.h(`<div class="card" style="padding:8px 12px;display:flex;align-items:center;gap:8px;flex-wrap:wrap">
                 <span class="hint">地址</span>

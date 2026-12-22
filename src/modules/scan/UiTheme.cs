@@ -8,23 +8,23 @@ namespace ScanToPc
 {
     internal static class Th
     {
-        public static readonly Color Bg = Fusion.Pal.Bg;      // #F3F7FE 整窗底（淡蓝）
-        public static readonly Color BgDeep = Fusion.Pal.Card;  // 日志区底色
-        public static readonly Color Card = Fusion.Pal.Card;    // 纯白卡片
-        public static readonly Color Card2 = Fusion.Pal.Card2;
-        public static readonly Color Line = Fusion.Pal.Line;    // #E1E9F7 描边
-        public static readonly Color LineSoft = Fusion.Pal.LineSoft;
-        public static readonly Color TextMain = Fusion.Pal.Text;   // #161920
-        public static readonly Color TextSub = Fusion.Pal.Sub; // #6B7280
-        public static readonly Color LogText = Fusion.Pal.DarkText;    // #3C424E 日志文字
-        public static readonly Color Primary = Fusion.Pal.Primary;  // #2F6BFF 主蓝
-        public static readonly Color PrimaryDeep = Fusion.Pal.PrimaryDeep;
-        public static readonly Color Input = Fusion.Pal.Input;
-        public static readonly Color Hover = Fusion.Pal.Hover;   // #EDF2FF
-        public static readonly Color Accent = Fusion.Pal.Accent;
-        public static readonly Color Ok = Fusion.Pal.Ok;
-        public static readonly Color Warn = Fusion.Pal.Warn;
-        public static readonly Color Danger = Fusion.Pal.Danger;
+        public static Color Bg { get { return Fusion.Pal.Bg; } }      // #F3F7FE 整窗底（淡蓝）
+        public static Color BgDeep { get { return Fusion.Pal.Card; } }  // 日志区底色
+        public static Color Card { get { return Fusion.Pal.Card; } }    // 纯白卡片
+        public static Color Card2 { get { return Fusion.Pal.Card2; } }
+        public static Color Line { get { return Fusion.Pal.Line; } }    // #E1E9F7 描边
+        public static Color LineSoft { get { return Fusion.Pal.LineSoft; } }
+        public static Color TextMain { get { return Fusion.Pal.Text; } }   // #161920
+        public static Color TextSub { get { return Fusion.Pal.Sub; } } // #6B7280
+        public static Color LogText { get { return Fusion.Pal.DarkText; } }    // #3C424E 日志文字
+        public static Color Primary { get { return Fusion.Pal.Primary; } }  // #2F6BFF 主蓝
+        public static Color PrimaryDeep { get { return Fusion.Pal.PrimaryDeep; } }
+        public static Color Input { get { return Fusion.Pal.Input; } }
+        public static Color Hover { get { return Fusion.Pal.Hover; } }   // #EDF2FF
+        public static Color Accent { get { return Fusion.Pal.Accent; } }
+        public static Color Ok { get { return Fusion.Pal.Ok; } }
+        public static Color Warn { get { return Fusion.Pal.Warn; } }
+        public static Color Danger { get { return Fusion.Pal.Danger; } }
 
         /// <summary>圆角路径；radius=0 时就是直角矩形</summary>
         public static GraphicsPath Round(Rectangle r, int radius)

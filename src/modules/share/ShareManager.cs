@@ -17,26 +17,26 @@ namespace ShareManager
     static class Theme
     {
         // ── 浅色配色（白底 + 浅灰分隔 + 品牌蓝）──
-        public static readonly Color Bg = Fusion.Pal.Bg;      // #F5F6F8 整窗底
-        public static readonly Color Card = Fusion.Pal.Card;    // #FFFFFF 卡片
-        public static readonly Color Line = Fusion.Pal.Line;    // #E4E7EC 卡片描边
-        public static readonly Color TextMain = Fusion.Pal.Text;   // #1D2129 主文字
-        public static readonly Color TextSub = Fusion.Pal.Sub;// #737A85 次要文字
-        public static readonly Color Primary = Fusion.Pal.Primary;  // #2B6BF0 主色
-        public static readonly Color Danger = Fusion.Pal.Danger;
-        public static readonly Color Ok = Fusion.Pal.Ok;
-        public static readonly Color Warn = Fusion.Pal.Warn;
+        public static Color Bg { get { return Fusion.Pal.Bg; } }      // #F5F6F8 整窗底
+        public static Color Card { get { return Fusion.Pal.Card; } }    // #FFFFFF 卡片
+        public static Color Line { get { return Fusion.Pal.Line; } }    // #E4E7EC 卡片描边
+        public static Color TextMain { get { return Fusion.Pal.Text; } }   // #1D2129 主文字
+        public static Color TextSub { get { return Fusion.Pal.Sub; } }// #737A85 次要文字
+        public static Color Primary { get { return Fusion.Pal.Primary; } }  // #2B6BF0 主色
+        public static Color Danger { get { return Fusion.Pal.Danger; } }
+        public static Color Ok { get { return Fusion.Pal.Ok; } }
+        public static Color Warn { get { return Fusion.Pal.Warn; } }
 
         // 浅色专用衍生色
-        public static readonly Color CardAlt = Fusion.Pal.CardAlt; // 内嵌区块（比卡片略灰）
-        public static readonly Color Input = Fusion.Pal.Input;   // 输入框底
-        public static readonly Color Hover = Fusion.Pal.Hover;    // 悬停
-        public static readonly Color Accent = Fusion.Pal.Accent;   // 亮一档的主色（焦点边/箭头）
-        public static readonly Color LineSoft = Fusion.Pal.LineSoft; // 极淡分割线
-        public static readonly Color BgDeep = Fusion.Pal.Card;   // 日志区/更深底
-        public static readonly Color SoftFill = Fusion.Pal.Info;// 主色浅底（选中/主按钮浅版）
-        public static readonly Color DangerFill = Fusion.Pal.DangerSoft;// 危险浅底
-        public static readonly Color DangerLine = Fusion.Pal.DangerLine;// 危险浅边
+        public static Color CardAlt { get { return Fusion.Pal.CardAlt; } } // 内嵌区块（比卡片略灰）
+        public static Color Input { get { return Fusion.Pal.Input; } }   // 输入框底
+        public static Color Hover { get { return Fusion.Pal.Hover; } }    // 悬停
+        public static Color Accent { get { return Fusion.Pal.Accent; } }   // 亮一档的主色（焦点边/箭头）
+        public static Color LineSoft { get { return Fusion.Pal.LineSoft; } } // 极淡分割线
+        public static Color BgDeep { get { return Fusion.Pal.Card; } }   // 日志区/更深底
+        public static Color SoftFill { get { return Fusion.Pal.Info; } }// 主色浅底（选中/主按钮浅版）
+        public static Color DangerFill { get { return Fusion.Pal.DangerSoft; } }// 危险浅底
+        public static Color DangerLine { get { return Fusion.Pal.DangerLine; } }// 危险浅边
     }
 
     // 系统版本信息（已移除 Windows 7 兼容分支；支持 Windows 8 / 8.1 / 10 / 11）
@@ -1433,6 +1433,16 @@ namespace ShareManager
 
         public static string RunPS(string script)
         {
+            // 优先进程内执行：不启动 powershell.exe，避免被杀毒软件按隐藏窗口拦截
+            string psErr;
+            int psCode;
+            string psOut = Fusion.Ps.Run(script, 120000, out psErr, out psCode);
+            if (psOut != null)
+            {
+                if (psCode != 0 && !string.IsNullOrEmpty(psErr)) return psOut + "\r\n" + psErr;
+                return psOut;
+            }
+
             string prefix = "[Console]::OutputEncoding=[Text.Encoding]::UTF8;\r\n" +
                 "$ProgressPreference='SilentlyContinue';\r\n$ErrorActionPreference='Continue';\r\n";
             string b64 = Convert.ToBase64String(Encoding.Unicode.GetBytes(prefix + script));
@@ -2382,6 +2392,14 @@ namespace ShareManager
             bDel.TextColor = Color.FromArgb(200, 42, 36);
             bDel.Click += delegate { DeleteSelected(); };
 
+            // 批量删除：勾选多条共享一次删除（删除前统一列出影响）
+            FlatButton bBatch = MakeBtn("批量删除", 84, false);
+            bBatch.Location = new Point(872, 12);
+            bBatch.Fill = Theme.DangerFill;
+            bBatch.Border = Theme.DangerLine;
+            bBatch.TextColor = Color.FromArgb(200, 42, 36);
+            bBatch.Click += delegate { DeleteBatch(); };
+
             FlatButton bOpen = MakeBtn("打开", 52, false);
             bOpen.Location = new Point(232, 12);
             bOpen.Click += delegate { OpenSelected(); };
@@ -2420,11 +2438,18 @@ namespace ShareManager
             FlatButton bFix = MakeBtn("系统体检", 76, false);
             bFix.Location = new Point(920, 12);
             bFix.Click += delegate { OpenHealth(); };
-            p.Resize += delegate { bFix.Left = p.Width - bFix.Width - 18; };
+            p.Resize += delegate
+            {
+                bFix.Left = p.Width - bFix.Width - 18;
+                // 窄窗口下把批量删除收到「系统体检」左侧，避免与统计胶囊重叠
+                int room = bFix.Left - 8 - bBatch.Width;
+                bBatch.Left = Math.Max(872, Math.Min(bBatch.Left, room));
+            };
 
             p.Controls.Add(bNew);
             p.Controls.Add(bEdit);
             p.Controls.Add(bDel);
+            p.Controls.Add(bBatch);
             p.Controls.Add(bOpen);
             p.Controls.Add(bRef);
             p.Controls.Add(bUsers);
@@ -2457,7 +2482,7 @@ namespace ShareManager
             list.View = View.Details;
             list.FullRowSelect = true;
             list.HideSelection = false;
-            list.MultiSelect = false;
+            list.MultiSelect = true;
             list.BorderStyle = BorderStyle.None;
             list.BackColor = Theme.Card;
             list.ForeColor = Theme.TextMain;
@@ -3026,8 +3051,75 @@ namespace ShareManager
             {
                 ShareService.DeleteShare(s.Name);
                 AddLog("已删除共享：" + s.Name);
+                Fusion.OpsAudit.Write("共享", "删除共享", s.Name, true, s.Path);
                 shares = ShareService.EnumShares();
                 Populate();
+            });
+        }
+
+        // 批量删除：多选共享后一次停止，删除前列出影响（正在被访问 / 系统默认共享）
+        void DeleteBatch()
+        {
+            List<ShareInfo> sel = new List<ShareInfo>();
+            foreach (ListViewItem it in list.SelectedItems)
+            {
+                ShareInfo s = it.Tag as ShareInfo;
+                if (s != null && s.Name.Length > 0) sel.Add(s);
+            }
+            if (sel.Count == 0)
+            {
+                Fusion.Dlg.Show("要批量删除，请先在列表里按住 Ctrl 或 Shift 多选几条共享，再点「批量删除」。",
+                    "批量删除", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+
+            StringBuilder sb = new StringBuilder();
+            sb.AppendLine("即将停止以下 " + sel.Count + " 个共享：");
+            sb.AppendLine();
+            int inUse = 0, sys = 0;
+            foreach (ShareInfo s in sel)
+            {
+                sb.Append("· ").Append(s.Name);
+                if (s.Path.Length > 0) sb.Append("  →  ").Append(s.Path);
+                if (s.CurrentUses > 0) { sb.Append("（正在被 ").Append(s.CurrentUses).Append(" 个会话访问）"); inUse++; }
+                else if (s.IsSpecial || s.Name.EndsWith("$")) { sb.Append("（系统默认共享）"); sys++; }
+                sb.AppendLine();
+            }
+            sb.AppendLine();
+            sb.AppendLine("只删除共享，不会删除本地文件和文件夹。");
+            if (inUse > 0) sb.AppendLine("\r\n注意：" + inUse + " 个共享正在被访问，删除后对方会立即断开。");
+            if (sys > 0) sb.AppendLine("\r\n注意：" + sys + " 个是系统默认共享，删除可能影响远程管理与打印驱动分发，重启后通常会自动恢复。");
+
+            if (UiMsg.Show(sb.ToString(), "批量删除共享", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
+
+            RunBusy(delegate
+            {
+                List<string> okNames = new List<string>();
+                List<string> fails = new List<string>();
+                foreach (ShareInfo s in sel)
+                {
+                    try
+                    {
+                        ShareService.DeleteShare(s.Name);
+                        okNames.Add(s.Name);
+                        AddLog("已删除共享：" + s.Name);
+                        Fusion.OpsAudit.Write("共享", "批量删除共享", s.Name, true, s.Path);
+                    }
+                    catch (Exception ex)
+                    {
+                        fails.Add(s.Name + "（" + ex.Message + "）");
+                        AddLog("删除 " + s.Name + " 失败：" + ex.Message, true);
+                        Fusion.OpsAudit.Write("共享", "批量删除共享", s.Name, false, ex.Message);
+                    }
+                }
+                shares = ShareService.EnumShares();
+                Populate();
+
+                string msg = "已停止 " + okNames.Count + " 个共享";
+                if (okNames.Count > 0) msg += "：" + string.Join("、", okNames.ToArray());
+                if (fails.Count > 0) msg += "\r\n\r\n以下未能删除：\r\n· " + string.Join("\r\n· ", fails.ToArray());
+                UiMsg.Show(msg, "批量删除完成", MessageBoxButtons.OK,
+                    fails.Count > 0 ? MessageBoxIcon.Warning : MessageBoxIcon.Information);
             });
         }
 

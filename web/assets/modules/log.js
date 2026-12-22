@@ -210,9 +210,54 @@
                     },
                     { text: '解析 EVTX', icon: 'folder', onClick: () => parseEvtx() },
                     { text: '完整报告', icon: 'external', onClick: () => openReport() },
-                    { text: '导出 CSV', icon: 'download', onClick: () => exportCsv() }
+                    { text: '导出 CSV', icon: 'download', onClick: () => exportCsv() },
+                    { text: '清理数据', icon: 'trash', onClick: () => cleanData() }
                 ]
             });
+
+            /* 清理采集数据：列出 latest.js / 历史报告 / CSV / 体检报告，勾选删除 */
+            async function cleanData() {
+                let d;
+                try { d = await A.api('/api/log/data-files'); } catch (e) { A.toast(e.message, 'err'); return; }
+                const items = d.items || [];
+                if (!items.length) { A.toast('数据目录里没有可清理的采集数据', 'err'); return; }
+                const body = A.h(`<div style="display:flex;flex-direction:column;gap:8px">
+                    <div class="hint">共 ${items.length} 个文件，合计 ${A.fmtBytes(d.total || 0)}；取消勾选要保留的文件后点「删除选中」。</div>
+                    <div id="cleanList" style="max-height:360px;overflow:auto;border:1px solid var(--line);border-radius:8px;padding:8px 10px"></div>
+                </div>`);
+                const list = A.$('#cleanList', body);
+                items.forEach(f => {
+                    const row = A.h(`<label class="check" style="display:flex;gap:8px;align-items:center;padding:5px 0;border-bottom:1px solid var(--line)">
+                        <input type="checkbox" data-name="${A.esc(f.name)}" checked>
+                        <span class="mono" style="flex:1;min-width:0;font-size:12px">${A.esc(f.name)}</span>
+                        <span class="hint">${A.fmtBytes(f.size)}</span>
+                        <span class="hint">${A.esc(f.time)}</span>
+                    </label>`);
+                    list.appendChild(row);
+                });
+                A.modal({
+                    title: '清理日志数据', sub: '删除前请确认报告已导出或不再需要', icon: 'trash', width: 760, tone: 'warn',
+                    body: body,
+                    buttons: [
+                        { text: '取消', onClick: c => c() },
+                        {
+                            text: '删除选中', kind: 'danger', onClick: async (close, btn, dlg) => {
+                                const names = A.$$('input[type=checkbox]', dlg).filter(x => x.checked).map(x => x.dataset.name);
+                                if (!names.length) { A.toast('请至少勾选一个文件', 'err'); return; }
+                                const ok = await A.confirm('清理日志数据', `将删除 ${names.length} 个文件，删除后不可恢复。`, { okText: '删除', danger: true });
+                                if (!ok) return;
+                                try {
+                                    const r = await A.api('/api/log/clean', { names });
+                                    A.toast('已删除 ' + r.deleted + ' 个文件' +
+                                        (r.failed && r.failed.length ? '，' + r.failed.length + ' 个失败' : ''), 'ok');
+                                    close();
+                                    loadLatest();
+                                } catch (e) { A.toast(e.message, 'err'); }
+                            }
+                        }
+                    ]
+                });
+            }
 
             const kpiHost = A.h('<div></div>');
             p.body.appendChild(kpiHost);
@@ -470,7 +515,7 @@
             async function openReport() {
                 try {
                     const d = await A.api('/api/log/report', {});
-                    window.open(d.url, '_blank');
+                    window.open(A.withKey(d.url), '_blank');
                 } catch (e) { A.toast(e.message, 'err'); }
             }
 

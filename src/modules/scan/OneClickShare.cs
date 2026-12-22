@@ -152,6 +152,83 @@ namespace ScanToPc
             return r;
         }
 
+        /* ---------------- 一键卸载：删共享 / 删 STC / 可选删文件夹 ---------------- */
+
+        /// <summary>卸载扫描配置：删除 Scan 共享、删除 STC 账号、清理防火墙规则，可选一并删除「扫描文件夹」。</summary>
+        public static Result Remove(string shareName, bool deleteFolder)
+        {
+            Result r = new Result();
+            if (string.IsNullOrEmpty(shareName) || shareName.Trim().Length == 0) shareName = DefaultShare;
+            shareName = shareName.Trim();
+            r.Share = shareName;
+            r.User = Account;
+
+            string folder = SharePathOf(shareName);
+            if (string.IsNullOrEmpty(folder))
+            {
+                string root = Directory.Exists("D:\\") ? "D:\\" : Path.GetPathRoot(Application.StartupPath);
+                folder = Path.Combine(root, DefaultFolderName).TrimEnd('\\');
+            }
+            r.Folder = folder;
+
+            bool ok = true;
+            string outp;
+
+            // ① 删除共享
+            int rc = NetShareDel(null, shareName, 0);
+            if (rc == 0) r.Steps.Add("已删除共享 \\\\" + Environment.MachineName + "\\" + shareName);
+            else if (rc == 2310 || rc == 2318) r.Steps.Add("共享不存在，跳过");
+            else { ok = false; r.Steps.Add("！删除共享失败：" + ShareErrText(rc)); }
+
+            // ② 清理防火墙规则
+            string[] rules = new string[] { "ScanMate-SMB-445", "ScanMate-SMB-139", "ScanMate-NetBIOS-137", "ScanMate-NetBIOS-138" };
+            foreach (string n in rules)
+                RunQuiet("netsh.exe", "advfirewall firewall delete rule name=\"" + n + "\"", out outp);
+            r.Steps.Add("已清理扫描用的防火墙放行规则");
+
+            // ③ 删除 STC 账号
+            bool exists = false;
+            try
+            {
+                foreach (ShareManager.UserAccount a in ShareManager.UserService.EnumUsers())
+                    if (string.Equals(a.Name, Account, StringComparison.OrdinalIgnoreCase)) { exists = true; break; }
+            }
+            catch (Exception ex) { r.Steps.Add("！读取本地用户失败：" + ex.Message); ok = false; }
+            if (exists)
+            {
+                try
+                {
+                    ShareManager.UserService.DeleteUser(Account);
+                    try { ShareManager.PasswordBook.Remove(Account); } catch { }
+                    r.Steps.Add("已删除扫描账号 " + Account);
+                }
+                catch (Exception ex) { ok = false; r.Steps.Add("！删除账号 " + Account + " 失败：" + ex.Message); }
+            }
+            else r.Steps.Add("账号 " + Account + " 不存在，跳过");
+
+            // ④ 可选删除文件夹
+            if (deleteFolder)
+            {
+                if (Directory.Exists(folder))
+                {
+                    try
+                    {
+                        Directory.Delete(folder, true);
+                        r.Steps.Add("已删除文件夹 " + folder + "（含其中扫描件）");
+                    }
+                    catch (Exception ex) { ok = false; r.Steps.Add("！删除文件夹失败（可能被占用）：" + ex.Message); }
+                }
+                else r.Steps.Add("文件夹 " + folder + " 不存在，跳过");
+            }
+            else if (Directory.Exists(folder)) r.Steps.Add("已保留文件夹 " + folder + "（扫描件不删除）");
+
+            r.Ok = ok;
+            r.Title = ok ? "扫描配置已卸载" : "卸载完成，但有失败项";
+            r.Summary = ok ? "共享、账号与防火墙规则已清理" : "部分项目未能清理，请查看操作日志";
+            r.Text = "卸载结果：\r\n\r\n" + string.Join("\r\n", r.Steps.ToArray());
+            return r;
+        }
+
         /* ---------------- ① 账号 ---------------- */
 
         static void EnsureAccount(Result r)

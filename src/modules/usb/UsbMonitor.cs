@@ -563,7 +563,7 @@ namespace UsbPortMonitor
         private RichTextBox detail;
         private Label banner;
         private Button btnToggle, btnRefresh, btnClearLog, btnExportLog, btnLogDir, btnDataDir, btnCertDiag;
-        private Button btnWlAdd, btnWlRemove, btnBind, btnUnbind, btnEject, btnLedger;
+        private Button btnWlAdd, btnWlRemove, btnBind, btnUnbind, btnEject, btnLedger, btnWlMgr;
         private SplitContainer split;
         private ToolStripStatusLabel lblState, lblCount, lblLogPath;
         private System.Windows.Forms.Timer uiTimer, bannerTimer;
@@ -769,7 +769,8 @@ namespace UsbPortMonitor
             btnEject.ForeColor = Fusion.Pal.Danger;                       // 危险按钮统一 #D34B4B
             btnEject.FlatAppearance.BorderColor = Fusion.Pal.DangerLine;
             btnLedger = MakeSmall("导出台账 CSV", 100);
-            ops.Controls.AddRange(new Control[] { btnWlAdd, btnWlRemove, btnBind, btnUnbind, btnEject, btnLedger });
+            btnWlMgr = MakeSmall("白名单管理", 100);
+            ops.Controls.AddRange(new Control[] { btnWlAdd, btnWlRemove, btnBind, btnUnbind, btnEject, btnWlMgr, btnLedger });
 
             // ③ 设备详情卡片
             Panel detailCard = new Panel();
@@ -1038,6 +1039,7 @@ namespace UsbPortMonitor
 
             btnWlAdd.Click += delegate { AddWhitelist(); };
             btnWlRemove.Click += delegate { RemoveWhitelist(); };
+            btnWlMgr.Click += delegate { ManageWhitelist(); };
             btnBind.Click += delegate { BindPort(); };
             btnUnbind.Click += delegate { UnbindPort(); };
             btnEject.Click += delegate { EjectSelected(); };
@@ -1450,6 +1452,13 @@ namespace UsbPortMonitor
                 {
                     PostUi(delegate { CheckUnstableAfterAdd(dev); });
                     PostUi(delegate { HighlightAddedFromEvent(dev); });
+                    // v6.8：托盘气泡提醒（窗口最小化到托盘时也能知道有设备接入）
+                    try
+                    {
+                        string nm = dev.Name == null ? "USB 设备" : dev.Name;
+                        Fusion.Tray2.Tip("有 USB 设备接入", nm);
+                    }
+                    catch { }
                 }
             }
             catch { }
@@ -2242,6 +2251,17 @@ namespace UsbPortMonitor
             else AppendLog("该设备不在白名单中", CAmber);
         }
 
+        private void ManageWhitelist()
+        {
+            using (WhitelistManagerForm f = new WhitelistManagerForm(cfg))
+            {
+                f.ShowDialog(this);
+            }
+            RenderGrid(currentList);
+            if (selected != null) UpdateDetail(selected);
+            AppendLog("白名单已更新：当前 " + cfg.Whitelist.Count + " 条", CGray);
+        }
+
         private void BindPort()
         {
             UsbDevice d = selected;
@@ -2603,6 +2623,164 @@ namespace UsbPortMonitor
             CancelButton = cancel;
 
             ok.Click += delegate { Strict = rbStrict.Checked; };
+        }
+    }
+
+    // ================================================================
+    //  白名单管理：移除单条 / 清空白名单 / 清空 USB 历史
+    // ================================================================
+    internal sealed class WhitelistManagerForm : Fusion.OpsForm
+    {
+        private ConfigStore cfg;
+        private ListView lv;
+        private Label lblInfo;
+        private List<string> entries = new List<string>();
+
+        public WhitelistManagerForm(ConfigStore store)
+            : base("白名单管理", "移除单条授权 / 清空白名单 / 清空 USB 历史记录",
+                   new Size(760, 540))
+        {
+            cfg = store;
+
+            Panel wrap = new Panel();
+            wrap.Dock = DockStyle.Fill;
+            wrap.Padding = new Padding(18, 8, 18, 0);
+            wrap.BackColor = Fusion.Pal.Bg;
+
+            Panel card = MakeCard(new Padding(1, 1, 1, 1));
+            card.Dock = DockStyle.Fill;
+
+            lv = MakeList();
+            lv.MultiSelect = true;
+            lv.Columns.Add("白名单条目", 300);
+            lv.Columns.Add("类型", 120);
+            lv.Columns.Add("说明", 220);
+            card.Controls.Add(lv);
+
+            lblInfo = new Label();
+            lblInfo.Dock = DockStyle.Top;
+            lblInfo.Height = 32;
+            lblInfo.TextAlign = ContentAlignment.MiddleLeft;
+            lblInfo.Padding = new Padding(12, 0, 0, 0);
+            lblInfo.Font = Fusion.Pal.FontUI(9F, FontStyle.Regular);
+            lblInfo.ForeColor = Fusion.Pal.Sub;
+            lblInfo.BackColor = Fusion.Pal.Card;
+            card.Controls.Add(lblInfo);
+
+            wrap.Controls.Add(card);
+
+            Panel foot = new Panel();
+            foot.Dock = DockStyle.Bottom;
+            foot.Height = 58;
+            foot.BackColor = Fusion.Pal.Bg;
+
+            Fusion.GButton bDel = MakeBtn("移除选中", false);
+            bDel.SetBounds(18, 13, 100, 32);
+            bDel.Click += delegate { RemoveSelected(); };
+
+            Fusion.GButton bClear = MakeBtn("清空白名单", false);
+            bClear.Kind = 2;
+            bClear.SetBounds(126, 13, 108, 32);
+            bClear.Click += delegate
+            {
+                if (cfg.Whitelist.Count == 0) { Fusion.Dlg.Show(this, "白名单已经是空的。", "提示"); return; }
+                if (Fusion.Dlg.Show(this, "清空白名单后，所有 USB 存储设备都不再被检查（也不会告警）。\r\n确定清空 " + cfg.Whitelist.Count + " 条记录吗？",
+                    "清空白名单", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
+                cfg.Whitelist.Clear();
+                cfg.SaveWhitelist();
+                Fusion.OpsAudit.Write("USB", "清空白名单", cfg.WhitelistFile, true, "清空全部条目");
+                Load2();
+            };
+
+            Fusion.GButton bHist = MakeBtn("清空历史记录", false);
+            bHist.Kind = 2;
+            bHist.SetBounds(242, 13, 124, 32);
+            bHist.Click += delegate
+            {
+                if (Fusion.Dlg.Show(this, "确定清空 USB 历史记录（data\\history.csv）吗？\r\n\r\n历史用于统计插拔次数与未授权告警，清空后不可恢复。",
+                    "清空历史记录", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
+                try
+                {
+                    File.WriteAllText(cfg.HistoryFile,
+                        "# 时间,动作,设备名称,制造商,VID,PID,序列号,类别,端口,主机\\用户,备注\r\n",
+                        new UTF8Encoding(true));
+                    Fusion.OpsAudit.Write("USB", "清空历史记录", cfg.HistoryFile, true, "");
+                    Load2();
+                }
+                catch (Exception ex)
+                {
+                    Fusion.Dlg.Show(this, "清空失败：" + ex.Message, "提示", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                }
+            };
+
+            Fusion.GButton bFile = MakeBtn("打开数据目录", false);
+            bFile.SetBounds(374, 13, 108, 32);
+            bFile.Click += delegate { Fusion.OpsEnv.OpenInShell(cfg.DataDir); };
+
+            Fusion.GButton bClose = MakeBtn("关闭", false);
+            bClose.SetBounds(ClientSize.Width - 102, 13, 84, 32);
+            bClose.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+            bClose.Click += delegate { Close(); };
+
+            foot.Controls.Add(bDel);
+            foot.Controls.Add(bClear);
+            foot.Controls.Add(bHist);
+            foot.Controls.Add(bFile);
+            foot.Controls.Add(bClose);
+
+            Controls.Add(wrap);
+            Controls.Add(foot);
+            Load += delegate { Load2(); };
+        }
+
+        private void Load2()
+        {
+            entries = new List<string>(cfg.Whitelist);
+            List<string[]> rows = new List<string[]>();
+            foreach (string e in entries)
+            {
+                int n = e.Split(':').Length;
+                rows.Add(new string[] { e, n >= 3 ? "单支设备（按序列号）" : "型号（同型号全部）", n >= 3 ? "只授权这一支 U 盘" : "该型号的所有设备都放行" });
+            }
+            FillRows(lv, rows);
+
+            long hsize = 0;
+            int hcount = 0;
+            try
+            {
+                if (File.Exists(cfg.HistoryFile))
+                {
+                    FileInfo fi = new FileInfo(cfg.HistoryFile);
+                    hsize = fi.Length;
+                    string[] lines = File.ReadAllLines(cfg.HistoryFile);
+                    hcount = Math.Max(0, lines.Length - 1);
+                }
+            }
+            catch { }
+            lblInfo.Text = "白名单 " + entries.Count + " 条 · 历史记录 " + hcount + " 条（" +
+                           Fusion.OpsEnv.SizeText(hsize) + "）" + (entries.Count == 0 ? " · 白名单为空时不产生告警" : "");
+        }
+
+        private void RemoveSelected()
+        {
+            if (lv.SelectedItems.Count == 0)
+            {
+                Fusion.Dlg.Show(this, "请先在列表里选择要移除的条目（可按住 Ctrl 多选）。", "移除选中",
+                    MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+            List<string> del = new List<string>();
+            foreach (ListViewItem it in lv.SelectedItems) del.Add(it.Text);
+            if (Fusion.Dlg.Show(this, "确定移除以下 " + del.Count + " 条白名单？\r\n\r\n· " + string.Join("\r\n· ", del.ToArray()),
+                "移除白名单", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+
+            foreach (string d in del)
+            {
+                cfg.Whitelist.RemoveAll(x => string.Equals(x, d, StringComparison.OrdinalIgnoreCase));
+                Fusion.OpsAudit.Write("USB", "移除白名单条目", d, true, "");
+            }
+            cfg.SaveWhitelist();
+            Load2();
         }
     }
 }

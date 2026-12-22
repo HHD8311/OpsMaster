@@ -1454,24 +1454,24 @@ namespace PrinterFinder
     internal static class Ui
     {
         // 浅色扁平配色：浅灰蓝底 + 白卡片 + 主蓝操作色 + 浅红危险色
-        public static readonly Color Bg = Fusion.Pal.Bg;      // 页面底色 #EEF1F5
-        public static readonly Color Card = Fusion.Pal.Card;    // 卡片
-        public static readonly Color Card2 = Fusion.Pal.Card2;   // 输入框 / 表头
-        public static readonly Color Btn = Fusion.Pal.Btn;     // 普通按钮
-        public static readonly Color Border = Fusion.Pal.Line;  // 描边 #DBE1E9
-        public static readonly Color Text = Fusion.Pal.Text;       // 主文字 #2A2F36
-        public static readonly Color SubText = Fusion.Pal.Sub;// 次要文字 #6B7785
-        public static readonly Color Primary = Fusion.Pal.Primary;  // #2B6BE4 主蓝
-        public static readonly Color Accent = Fusion.Pal.Accent;   // #F08A3C 橙
-        public static readonly Color Ok = Fusion.Pal.Ok;        // #2E9E5B 绿
-        public static readonly Color Lime = Fusion.Pal.Lime;     // #5AA9F0 浅蓝
-        public static readonly Color Danger = Fusion.Pal.Danger;    // #D84A4A 危险红
-        public static readonly Color DangerBg = Fusion.Pal.DangerSoft;
-        public static readonly Color RowAlt = Fusion.Pal.RowAlt;
-        public static readonly Color RowSel = Fusion.Pal.RowSel;  // #E8F1FD 选中行
-        public static readonly Color Header = Fusion.Pal.Header;
-        public static readonly Color Dark = Fusion.Pal.Dark;    // 日志区底
-        public static readonly Color DarkText = Fusion.Pal.DarkText;
+        public static Color Bg { get { return Fusion.Pal.Bg; } }      // 页面底色 #EEF1F5
+        public static Color Card { get { return Fusion.Pal.Card; } }    // 卡片
+        public static Color Card2 { get { return Fusion.Pal.Card2; } }   // 输入框 / 表头
+        public static Color Btn { get { return Fusion.Pal.Btn; } }     // 普通按钮
+        public static Color Border { get { return Fusion.Pal.Line; } }  // 描边 #DBE1E9
+        public static Color Text { get { return Fusion.Pal.Text; } }       // 主文字 #2A2F36
+        public static Color SubText { get { return Fusion.Pal.Sub; } }// 次要文字 #6B7785
+        public static Color Primary { get { return Fusion.Pal.Primary; } }  // #2B6BE4 主蓝
+        public static Color Accent { get { return Fusion.Pal.Accent; } }   // #F08A3C 橙
+        public static Color Ok { get { return Fusion.Pal.Ok; } }        // #2E9E5B 绿
+        public static Color Lime { get { return Fusion.Pal.Lime; } }     // #5AA9F0 浅蓝
+        public static Color Danger { get { return Fusion.Pal.Danger; } }    // #D84A4A 危险红
+        public static Color DangerBg { get { return Fusion.Pal.DangerSoft; } }
+        public static Color RowAlt { get { return Fusion.Pal.RowAlt; } }
+        public static Color RowSel { get { return Fusion.Pal.RowSel; } }  // #E8F1FD 选中行
+        public static Color Header { get { return Fusion.Pal.Header; } }
+        public static Color Dark { get { return Fusion.Pal.Dark; } }    // 日志区底
+        public static Color DarkText { get { return Fusion.Pal.DarkText; } }
 
         // ---------- 字体：统一用 Microsoft YaHei UI（Win8 及以上系统自带） ----------
         public const string UiFamily = "Microsoft YaHei UI";
@@ -2859,6 +2859,8 @@ namespace PrinterFinder
             _menuLocal.Items.Add(new ToolStripSeparator());
             _menuLocal.Items.Add(MenuItem("导出驱动", delegate { ExportLocalDriver(); }));
             _menuLocal.Items.Add(MenuItem("删除打印机…", delegate { DeleteLocalPrinter(); }));
+            _menuLocal.Items.Add(MenuItem("删除打印机并卸载驱动…", delegate { DeleteLocalPrinterWithDriver(); }));
+            _menuLocal.Items.Add(MenuItem("清理打印机驱动…", delegate { CleanPrinterDrivers(); }));
             _menuLocal.Items.Add(new ToolStripSeparator());
             _menuLocal.Items.Add(MenuItem("查看打印队列任务", delegate
             {
@@ -3391,6 +3393,176 @@ namespace PrinterFinder
                     Msg.Show(this, "已删除：" + p.Name + "\r\n\r\n端口 " + p.Port + " 的处理结果见日志。",
                         "删除完成", MessageBoxButtons.OK, MessageBoxIcon.Information);
             });
+        }
+
+        // ════════════════ 删除打印机 + 联动卸载驱动 / 清理孤立驱动 ════════════════
+
+        /// <summary>删除打印队列并同时卸载它在系统驱动库里的驱动包（pnputil /delete-driver）。</summary>
+        private void DeleteLocalPrinterWithDriver()
+        {
+            LocalPrinter p = RequireLocal();
+            if (p == null) return;
+
+            string tip = "删除打印队列并卸载驱动？\r\n\r\n打印机：" + p.Name + "\r\n驱动：" + p.Driver + "\r\n端口：" + p.Port +
+                "\r\n\r\n· 队列与端口会被移除\r\n· 该驱动包也会从系统驱动库卸载（其他打印机若共用这个驱动会一起失效）\r\n" +
+                "\r\n需要管理员权限，会弹 UAC。";
+            if (Msg.Show(this, tip, "删除打印机并卸载驱动", MessageBoxButtons.YesNo, MessageBoxIcon.Warning,
+                    MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+
+            string log = Path.Combine(Path.GetTempPath(), "printer_install", "uninstall_driver.log");
+            StringBuilder s = new StringBuilder();
+            s.AppendLine("$ErrorActionPreference = 'Continue'");
+            s.AppendLine("$logPath = " + Ps(log));
+            s.AppendLine("function W([string]$s){ Add-Content -LiteralPath $logPath -Value $s -Encoding UTF8 }");
+            s.AppendLine("try {");
+            s.AppendLine("  [System.IO.File]::WriteAllText($logPath, '')");
+            s.AppendLine("  $queue = " + Ps(p.Name));
+            s.AppendLine("  $q = Get-Printer -Name $queue -ErrorAction Stop");
+            s.AppendLine("  $drvName = $q.DriverName");
+            s.AppendLine("  $port = $q.PortName");
+            s.AppendLine("  W ('打印队列：' + $queue)");
+            s.AppendLine("  W ('驱动：' + $drvName + '　端口：' + $port)");
+            s.AppendLine("  $inf = $null");
+            s.AppendLine("  try { $d = Get-PrinterDriver -Name $drvName -ErrorAction Stop; $inf = $d.InfPath } catch { W ('读取驱动信息失败：' + $_.Exception.Message) }");
+            s.AppendLine("  Remove-Printer -Name $queue -ErrorAction SilentlyContinue");
+            s.AppendLine("  W '打印队列已删除'");
+            s.AppendLine("  $left = @(Get-WmiObject Win32_Printer -ErrorAction SilentlyContinue | Where-Object { $_.PortName -eq $port })");
+            s.AppendLine("  if ($left.Count -eq 0 -and -not ($port -match '^(COM|LPT)\\d+$' -or $port -match '^USB\\d+$' -or $port -like 'DOT4*' -or $port -eq 'PORTPROMPT:' -or $port -eq 'FILE:' -or $port -eq 'SHRFAX:' -or $port -like '*\\*')) {");
+            s.AppendLine("    if (Get-PrinterPort -Name $port -ErrorAction SilentlyContinue) { Remove-PrinterPort -Name $port -ErrorAction SilentlyContinue; W ('端口已删除：' + $port) }");
+            s.AppendLine("  }");
+            s.AppendLine("  if (Get-PrinterDriver -Name $drvName -ErrorAction SilentlyContinue) {");
+            s.AppendLine("    try { Remove-PrinterDriver -Name $drvName -ErrorAction Stop; W ('已移除驱动记录：' + $drvName) } catch { W ('驱动仍被引用，跳过移除记录：' + $_.Exception.Message) }");
+            s.AppendLine("  }");
+            s.AppendLine("  $base = $null");
+            s.AppendLine("  if ($inf) { $base = [System.IO.Path]::GetFileName($inf); W ('驱动 INF：' + $inf) }");
+            s.AppendLine("  $pub = $null; $orig = $null; $hit = $false");
+            s.AppendLine("  $out = & pnputil.exe /enum-drivers 2>&1");
+            s.AppendLine("  foreach ($ln in $out) {");
+            s.AppendLine("    $t = [string]$ln");
+            s.AppendLine("    if ($t -match '^(发布名称|Published Name)\\s*[:：]\\s*(\\S+)') { $pub = $matches[2] }");
+            s.AppendLine("    elseif ($t -match '^(原始名称|Original Name)\\s*[:：]\\s*(\\S+)') {");
+            s.AppendLine("      $orig = $matches[2]");
+            s.AppendLine("      if ($base -and $orig -and ($orig -ieq $base) -and $pub) {");
+            s.AppendLine("        W ('卸载驱动包：' + $pub + '（' + $orig + '）')");
+            s.AppendLine("        & pnputil.exe /delete-driver $pub /uninstall /force 2>&1 | ForEach-Object { W ([string]$_) }");
+            s.AppendLine("        $hit = $true");
+            s.AppendLine("      }");
+            s.AppendLine("    }");
+            s.AppendLine("  }");
+            s.AppendLine("  if (-not $hit) { W '驱动库里没有找到该驱动的 oem 包（可能是 Windows 内置驱动），已跳过卸载' }");
+            s.AppendLine("  W 'RESULT=OK'");
+            s.AppendLine("} catch { W ('RESULT=FAIL:' + $_.Exception.Message) }");
+
+            RunElevatedTask("删除打印机并卸载驱动 — " + p.Name, s.ToString(), "uninstall", delegate(bool ok, string text)
+            {
+                RefreshLocalAsync();
+                Fusion.OpsAudit.Write("打印", "删除打印机并卸载驱动", p.Name, ok, "驱动 " + p.Driver);
+                if (ok)
+                    Msg.Show(this, "已处理：" + p.Name + "\r\n\r\n驱动 " + p.Driver + " 的卸载结果见日志。",
+                        "完成", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            });
+        }
+
+        /// <summary>列出系统驱动库里的打印机类第三方驱动（oemNN.inf），勾选后批量卸载。</summary>
+        private void CleanPrinterDrivers()
+        {
+            string outp = RunCapture("pnputil.exe", "/enum-drivers");
+            List<string[]> rows = new List<string[]>();
+            List<string> pubs = new List<string>();
+
+            string pub = null, orig = null, provider = null, cls = null;
+            foreach (string raw in outp.Split(new string[] { "\r\n", "\n" }, StringSplitOptions.None))
+            {
+                string t = raw.Trim();
+                if (t.Length == 0)
+                {
+                    pub = null; orig = null; provider = null; cls = null;
+                    continue;
+                }
+                int idx = t.IndexOf(':');
+                if (idx <= 0 && t.IndexOf('：') > 0) idx = t.IndexOf('：');
+                if (idx <= 0) continue;
+                string key = t.Substring(0, idx).Trim();
+                string val = t.Substring(idx + 1).Trim();
+                if (key == "发布名称" || key == "Published Name") pub = val;
+                else if (key == "原始名称" || key == "Original Name") orig = val;
+                else if (key == "提供程序名称" || key == "Provider Name") provider = val;
+                else if (key == "类名称" || key == "Class Name")
+                {
+                    cls = val;
+                    bool isPrinter = cls.IndexOf("打印机", StringComparison.Ordinal) >= 0 ||
+                                     cls.IndexOf("Printer", StringComparison.OrdinalIgnoreCase) >= 0;
+                    if (isPrinter && pub != null)
+                    {
+                        pubs.Add(pub);
+                        rows.Add(new string[] { pub, orig == null ? "" : orig, provider == null ? "" : provider, cls });
+                    }
+                }
+            }
+
+            if (rows.Count == 0)
+            {
+                Msg.Show(this, "驱动库里没有第三方打印机驱动包（全部是 Windows 内置驱动），无需清理。", "清理打印机驱动");
+                return;
+            }
+
+            List<int> pick;
+            using (Fusion.OpsPickForm f = new Fusion.OpsPickForm("清理打印机驱动",
+                "系统驱动库里共有 " + rows.Count + " 个第三方打印机驱动包；卸载后对应机型的打印机需要重新安装驱动",
+                "卸载选中",
+                new string[] { "发布名称", "原始 INF", "提供程序", "类别" },
+                new int[] { 120, 200, 220, 120 }, rows))
+            {
+                if (f.ShowDialog(this) != DialogResult.OK) return;
+                pick = f.CheckedIndexes;
+            }
+
+            if (Msg.Show(this, "确定卸载选中的 " + pick.Count + " 个驱动包吗？\r\n\r\n卸载后正在使用这些驱动的打印机将无法打印，需要重新安装驱动。",
+                "卸载打印机驱动", MessageBoxButtons.YesNo, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return;
+
+            string log2 = Path.Combine(Path.GetTempPath(), "printer_install", "clean_driver.log");
+            StringBuilder s2 = new StringBuilder();
+            s2.AppendLine("$ErrorActionPreference = 'Continue'");
+            s2.AppendLine("$logPath = " + Ps(log2));
+            s2.AppendLine("function W([string]$s){ Add-Content -LiteralPath $logPath -Value $s -Encoding UTF8 }");
+            s2.AppendLine("[System.IO.File]::WriteAllText($logPath, '')");
+            s2.AppendLine("$fail = 0");
+            foreach (int i in pick)
+            {
+                s2.AppendLine("W ('== 卸载 ' + " + Ps(pubs[i]) + ")");
+                s2.AppendLine("& pnputil.exe /delete-driver " + pubs[i] + " /uninstall /force 2>&1 | ForEach-Object { W ([string]$_) }");
+                s2.AppendLine("if ($LASTEXITCODE -ne 0) { $fail++ }");
+            }
+            s2.AppendLine("if ($fail -eq 0) { W 'RESULT=OK' } else { W ('RESULT=FAIL:' + $fail + ' 个驱动未能卸载') }");
+
+            RunElevatedTask("清理打印机驱动", s2.ToString(), "uninstall", delegate(bool ok, string text)
+            {
+                RefreshLocalAsync();
+                Fusion.OpsAudit.Write("打印", "批量卸载打印机驱动", pick.Count + " 个", ok, "");
+                if (ok) Msg.Show(this, "已卸载 " + pick.Count + " 个驱动包。\r\n\r\n若还有打印机依赖它们，请重新安装驱动。",
+                    "清理完成", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            });
+        }
+
+        static string RunCapture(string file, string args)
+        {
+            try
+            {
+                System.Diagnostics.ProcessStartInfo psi = new System.Diagnostics.ProcessStartInfo(file, args);
+                psi.UseShellExecute = false;
+                psi.CreateNoWindow = true;
+                psi.RedirectStandardOutput = true;
+                psi.RedirectStandardError = true;
+                try { psi.StandardOutputEncoding = Encoding.GetEncoding(936); } catch { }
+                using (System.Diagnostics.Process p = System.Diagnostics.Process.Start(psi))
+                {
+                    string o = p.StandardOutput.ReadToEnd();
+                    string e = p.StandardError.ReadToEnd();
+                    p.WaitForExit(30000);
+                    return o + "\r\n" + e;
+                }
+            }
+            catch (Exception ex) { return "读取失败：" + ex.Message; }
         }
 
         private void ExportLocalDriver()
@@ -4807,10 +4979,11 @@ namespace PrinterFinder
             AppendLog("正在请求管理员权限，请在弹窗中点【是】...\r\n");
 
             System.Diagnostics.ProcessStartInfo psi = new System.Diagnostics.ProcessStartInfo(
-                "powershell.exe",
-                "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \"" + _scriptPath + "\"");
+                Application.ExecutablePath,
+                "--ps-run \"" + _scriptPath + "\"");
             psi.UseShellExecute = true;
             psi.Verb = "runas";
+            psi.WindowStyle = System.Diagnostics.ProcessWindowStyle.Hidden;
             psi.WorkingDirectory = temp;
 
             try { _proc = System.Diagnostics.Process.Start(psi); }
@@ -5458,10 +5631,11 @@ W ('RESULT=OK:' + $created)
             AppendLog("正在请求管理员权限，请在弹窗中点【是】...\r\n");
 
             System.Diagnostics.ProcessStartInfo psi = new System.Diagnostics.ProcessStartInfo(
-                "powershell.exe",
-                "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \"" + _scriptPath + "\"");
+                Application.ExecutablePath,
+                "--ps-run \"" + _scriptPath + "\"");
             psi.UseShellExecute = true;
             psi.Verb = "runas";
+            psi.WindowStyle = System.Diagnostics.ProcessWindowStyle.Hidden;
             psi.WorkingDirectory = temp;
 
             try
@@ -5821,10 +5995,11 @@ W ('RESULT=OK:' + $queue)
             Append("正在请求管理员权限，请在弹窗中点【是】...\r\n\r\n");
 
             System.Diagnostics.ProcessStartInfo psi = new System.Diagnostics.ProcessStartInfo(
-                "powershell.exe",
-                "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \"" + _scriptPath + "\"");
+                Application.ExecutablePath,
+                "--ps-run \"" + _scriptPath + "\"");
             psi.UseShellExecute = true;
             psi.Verb = "runas";
+            psi.WindowStyle = System.Diagnostics.ProcessWindowStyle.Hidden;
             try { psi.WorkingDirectory = Path.GetDirectoryName(_scriptPath); } catch { }
 
             try

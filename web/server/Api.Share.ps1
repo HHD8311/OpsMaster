@@ -249,6 +249,42 @@ Register-Route 'GET' '/api/share/printers' {
     return OkJson ([pscustomobject]@{ items = @($items) })
 }
 
+# ── 本地用户组 ───────────────────────────────────────
+Register-Route 'GET' '/api/groups' {
+    param($ctx)
+    $items = @()
+    foreach ($g in (Get-LocalGroup -ErrorAction Stop | Sort-Object Name)) {
+        $cnt = 0
+        try { $cnt = @(Get-LocalGroupMember -Group $g.Name -ErrorAction Stop).Count } catch { $cnt = 0 }
+        $items += [pscustomobject]@{ name = $g.Name; description = $g.Description; members = $cnt }
+    }
+    return OkJson ([pscustomobject]@{ items = @($items) })
+}
+
+Register-Route 'POST' '/api/groups/create' {
+    param($ctx)
+    $name = ([string](B $ctx 'name' '')).Trim()
+    $desc = [string](B $ctx 'description' '')
+    if ([string]::IsNullOrWhiteSpace($name)) { throw '用户组名称不能为空' }
+    if (Get-LocalGroup -Name $name -ErrorAction SilentlyContinue) { throw "用户组已存在：$name" }
+    if ($desc) { New-LocalGroup -Name $name -Description $desc -ErrorAction Stop | Out-Null }
+    else { New-LocalGroup -Name $name -ErrorAction Stop | Out-Null }
+    return OkJson ([pscustomobject]@{ name = $name; created = $true })
+}
+
+Register-Route 'POST' '/api/users/group' {
+    param($ctx)
+    $name = [string](B $ctx 'name' '')
+    $group = [string](B $ctx 'group' '')
+    if ([string]::IsNullOrWhiteSpace($name)) { throw '请指定用户' }
+    if ([string]::IsNullOrWhiteSpace($group)) { throw '请指定用户组' }
+    if (-not (Get-LocalUser -Name $name -ErrorAction SilentlyContinue)) { throw "用户不存在：$name" }
+    if (-not (Get-LocalGroup -Name $group -ErrorAction SilentlyContinue)) { throw "用户组不存在：$group" }
+    try { Add-LocalGroupMember -Group $group -Member $name -ErrorAction Stop | Out-Null }
+    catch { if ($_.Exception.Message -notmatch '已存在|already') { throw } }
+    return OkJson ([pscustomobject]@{ name = $name; group = $group; added = $true })
+}
+
 # ── 本地用户 ─────────────────────────────────────────
 Register-Route 'GET' '/api/users' {
     param($ctx)
@@ -273,6 +309,7 @@ Register-Route 'POST' '/api/users/create' {
     $pwd = [string](B $ctx 'password' '')
     $full = [string](B $ctx 'fullName' '')
     $desc = [string](B $ctx 'description' '')
+    $group = ([string](B $ctx 'group' 'Users')).Trim()
     if ([string]::IsNullOrWhiteSpace($name)) { throw '用户名不能为空' }
     if ($pwd.Length -lt 4) { throw '密码至少 4 位' }
     if (Get-LocalUser -Name $name -ErrorAction SilentlyContinue) { throw "用户已存在：$name" }
@@ -281,7 +318,16 @@ Register-Route 'POST' '/api/users/create' {
     if ($full) { $p['FullName'] = $full }
     if ($desc) { $p['Description'] = $desc }
     New-LocalUser @p -ErrorAction Stop | Out-Null
-    return OkJson ([pscustomobject]@{ name = $name; created = $true })
+    $grpErr = ''
+    if ($group) {
+        try {
+            if (-not (Get-LocalGroup -Name $group -ErrorAction SilentlyContinue)) { throw "用户组不存在：$group" }
+            Add-LocalGroupMember -Group $group -Member $name -ErrorAction Stop | Out-Null
+        } catch {
+            if ($_.Exception.Message -notmatch '已存在|already') { $grpErr = $_.Exception.Message }
+        }
+    }
+    return OkJson ([pscustomobject]@{ name = $name; group = $group; groupError = $grpErr; created = $true })
 }
 
 Register-Route 'POST' '/api/users/password' {

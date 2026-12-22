@@ -216,6 +216,17 @@ namespace WinSysRepair
             _btnExclude.Click += delegate { ApplyDefenderExclusion(); };
             rowSub.Controls.Add(_btnExclude);
 
+            Button btnHistory = MakeButton("修复记录", Color.White, Fusion.Pal.Text, 0, 0, 96, 34);
+            btnHistory.Margin = new Padding(8, 0, 0, 0);
+            btnHistory.Click += delegate
+            {
+                using (Fusion.AuditForm f = new Fusion.AuditForm("系统修复"))
+                {
+                    f.ShowDialog(this);
+                }
+            };
+            rowSub.Controls.Add(btnHistory);
+
             bottomCard.Controls.Add(info);
             bottomCard.Controls.Add(btnCol);
             info.BringToFront();
@@ -727,6 +738,9 @@ namespace WinSysRepair
                 }
 
                 LogResultLine("----- " + r.Status + "（退出码 " + rc + "，耗时 " + FormatDuration(r.Duration) + "） -----", r.Status);
+                // 修复记录：每项写一条审计（时间 / 项目 / 结果 / 耗时），可在「修复记录」里查看与清理
+                Fusion.OpsAudit.Write("系统修复", "执行修复项", r.Name, rc == 0,
+                    r.Status + " · 耗时 " + FormatDuration(r.Duration) + " · 退出码 " + rc);
                 _ctx.Current = null;
                 _doneCount++;
                 UpdateStatus("已完成 (" + _doneCount + "/" + _totalCount + ")，当前：" + r.Name + " - " + r.Status,

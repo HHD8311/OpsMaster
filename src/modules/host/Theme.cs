@@ -13,33 +13,33 @@ namespace NetPilot
     // ================================================================
     internal static class Theme
     {
-        public static readonly Color Bg = Fusion.Pal.Bg;        // #F5F6F8 整窗底
-        public static readonly Color Card = Color.White;                        // 卡片 / 标题栏
-        public static readonly Color CardAlt = Fusion.Pal.CardAlt;   // 内嵌浅底 / 斑马纹
-        public static readonly Color Line = Fusion.Pal.Line;      // #E4E7EC 描边
-        public static readonly Color LineSoft = Fusion.Pal.LineSoft;  // 极淡分割线
-        public static readonly Color LineInput = Fusion.Pal.Line; // 输入框边
-        public static readonly Color TextMain = Fusion.Pal.Text;     // #1D2129
-        public static readonly Color TextSub = Fusion.Pal.Sub;   // #737A85
-        public static readonly Color TextMuted = Fusion.Pal.Sub; // #9AA1AB
-        public static readonly Color Primary = Fusion.Pal.Primary;    // #2B6BF0
-        public static readonly Color PrimaryHover = Fusion.Pal.PrimaryDeep;
-        public static readonly Color PrimaryPress = Fusion.Pal.PrimaryDeep;
-        public static readonly Color PrimarySoft = Fusion.Pal.Sel; // 选中浅蓝底
-        public static readonly Color PrimaryBorder = Fusion.Pal.Accent;
-        public static readonly Color Hover = Fusion.Pal.Hover;
-        public static readonly Color Press = Fusion.Pal.CardAlt;
-        public static readonly Color RowSel = Fusion.Pal.RowSel;
-        public static readonly Color Danger = Fusion.Pal.Danger;
-        public static readonly Color DangerHover = Fusion.Pal.DangerText;
-        public static readonly Color DangerSoft = Fusion.Pal.DangerSoft;
-        public static readonly Color DangerBorder = Fusion.Pal.DangerLine;
-        public static readonly Color Ok = Fusion.Pal.Ok;
-        public static readonly Color OkSoft = Fusion.Pal.Info;
-        public static readonly Color OkBorder = Fusion.Pal.InfoLine;
-        public static readonly Color Warn = Fusion.Pal.Warn;
-        public static readonly Color WarnSoft = Fusion.Pal.Info;
-        public static readonly Color WarnBorder = Fusion.Pal.InfoLine;
+        public static Color Bg { get { return Fusion.Pal.Bg; } }        // #F5F6F8 整窗底
+        public static Color Card { get { return Fusion.Pal.Card; } }                        // 卡片 / 标题栏
+        public static Color CardAlt { get { return Fusion.Pal.CardAlt; } }   // 内嵌浅底 / 斑马纹
+        public static Color Line { get { return Fusion.Pal.Line; } }      // #E4E7EC 描边
+        public static Color LineSoft { get { return Fusion.Pal.LineSoft; } }  // 极淡分割线
+        public static Color LineInput { get { return Fusion.Pal.Line; } } // 输入框边
+        public static Color TextMain { get { return Fusion.Pal.Text; } }     // #1D2129
+        public static Color TextSub { get { return Fusion.Pal.Sub; } }   // #737A85
+        public static Color TextMuted { get { return Fusion.Pal.Sub; } } // #9AA1AB
+        public static Color Primary { get { return Fusion.Pal.Primary; } }    // #2B6BF0
+        public static Color PrimaryHover { get { return Fusion.Pal.PrimaryDeep; } }
+        public static Color PrimaryPress { get { return Fusion.Pal.PrimaryDeep; } }
+        public static Color PrimarySoft { get { return Fusion.Pal.Sel; } } // 选中浅蓝底
+        public static Color PrimaryBorder { get { return Fusion.Pal.Accent; } }
+        public static Color Hover { get { return Fusion.Pal.Hover; } }
+        public static Color Press { get { return Fusion.Pal.CardAlt; } }
+        public static Color RowSel { get { return Fusion.Pal.RowSel; } }
+        public static Color Danger { get { return Fusion.Pal.Danger; } }
+        public static Color DangerHover { get { return Fusion.Pal.DangerText; } }
+        public static Color DangerSoft { get { return Fusion.Pal.DangerSoft; } }
+        public static Color DangerBorder { get { return Fusion.Pal.DangerLine; } }
+        public static Color Ok { get { return Fusion.Pal.Ok; } }
+        public static Color OkSoft { get { return Fusion.Pal.Info; } }
+        public static Color OkBorder { get { return Fusion.Pal.InfoLine; } }
+        public static Color Warn { get { return Fusion.Pal.Warn; } }
+        public static Color WarnSoft { get { return Fusion.Pal.Info; } }
+        public static Color WarnBorder { get { return Fusion.Pal.InfoLine; } }
         public static readonly Color Purple = Color.FromArgb(124, 92, 252);
         public static readonly Color PurpleSoft = Color.FromArgb(241, 238, 254);
         public static readonly Color PurpleBorder = Color.FromArgb(214, 204, 252);

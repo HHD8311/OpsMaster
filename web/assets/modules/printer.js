@@ -161,6 +161,10 @@
                 bar.appendChild(clearBtn);
                 const delBtn = A.h(`<button class="btn sm danger">${A.icon('trash', 13)}删除打印机</button>`);
                 bar.appendChild(delBtn);
+                const delDrvBtn = A.h(`<button class="btn sm danger">${A.icon('trash', 13)}删除并卸驱动</button>`);
+                bar.appendChild(delDrvBtn);
+                const drvCleanBtn = A.h(`<button class="btn sm">${A.icon('shield', 13)}清理孤立驱动</button>`);
+                bar.appendChild(drvCleanBtn);
                 bar.appendChild(A.h(`<div class="hint" style="margin-left:auto">双击查看打印队列</div>`));
                 content.appendChild(bar);
 
@@ -203,6 +207,66 @@
                     await A.api('/api/printer/remove', { name: row.name });
                     A.toast('已删除：' + row.name, 'ok');
                     drawLocal();
+                });
+
+                delDrvBtn.addEventListener('click', async () => {
+                    const row = localTable.getSelected();
+                    if (!row) { A.toast('请先选中一台打印机', 'err'); return; }
+                    const ok = await A.confirm('删除打印机并卸载驱动',
+                        `删除 <b>${A.esc(row.name)}</b> 并卸载驱动 <b>${A.esc(row.driver || '')}</b>？<br><br>其他打印机若共用这个驱动会一起失效。`,
+                        { okText: '删除并卸载', danger: true });
+                    if (!ok) return;
+                    try {
+                        const d = await A.api('/api/printer/remove-with-driver', { name: row.name });
+                        A.modal({
+                            title: '处理结果', icon: 'check', width: 560,
+                            body: `<div style="line-height:1.9;font-size:12.6px">${(d.steps || []).map(s => '· ' + A.esc(s)).join('<br>')}</div>`,
+                            buttons: [{ text: '关闭', kind: 'primary', onClick: c => c() }]
+                        });
+                        drawLocal();
+                    } catch (e) { A.toast(e.message, 'err'); }
+                });
+
+                drvCleanBtn.addEventListener('click', async () => {
+                    let d;
+                    try { d = await A.api('/api/printer/orphan-drivers'); } catch (e) { A.toast(e.message, 'err'); return; }
+                    const items = d.items || [];
+                    if (!items.length) { A.toast('没有未被使用的打印机驱动', 'ok'); return; }
+                    const body = A.h(`<div style="display:flex;flex-direction:column;gap:8px">
+                        <div class="hint">以下驱动没有被任何打印机引用，可安全卸载；卸载后如需再用请重新安装。</div>
+                        <div id="drvList" style="max-height:340px;overflow:auto;border:1px solid var(--line);border-radius:8px;padding:8px 10px"></div>
+                    </div>`);
+                    const list = A.$('#drvList', body);
+                    items.forEach(f => {
+                        list.appendChild(A.h(`<label class="check" style="display:flex;gap:8px;align-items:center;padding:5px 0;border-bottom:1px solid var(--line)">
+                            <input type="checkbox" data-name="${A.esc(f.name)}">
+                            <span style="flex:1;min-width:0;font-size:12.5px"><b>${A.esc(f.name)}</b>
+                                <span class="hint">${A.esc(f.manufacturer || '')}</span></span>
+                            <span class="badge line">${A.esc(f.version || '')}</span>
+                        </label>`));
+                    });
+                    A.modal({
+                        title: '清理孤立打印机驱动', sub: '只显示没有被打印机使用的第三方驱动', icon: 'trash', width: 720, tone: 'warn',
+                        body: body,
+                        buttons: [
+                            { text: '取消', onClick: c => c() },
+                            {
+                                text: '卸载选中', kind: 'danger', onClick: async (close, btn, dlg) => {
+                                    const names = A.$$('input[type=checkbox]', dlg).filter(x => x.checked).map(x => x.dataset.name);
+                                    if (!names.length) { A.toast('请至少勾选一个驱动', 'err'); return; }
+                                    const ok = await A.confirm('卸载打印机驱动', `确定卸载 ${names.length} 个驱动吗？`, { okText: '卸载', danger: true });
+                                    if (!ok) return;
+                                    try {
+                                        const r = await A.api('/api/printer/driver/remove', { names });
+                                        A.toast('已卸载 ' + r.removed + ' 个驱动' +
+                                            (r.failed && r.failed.length ? '，' + r.failed.length + ' 个失败' : ''), 'ok');
+                                        close();
+                                        drawLocal();
+                                    } catch (e) { A.toast(e.message, 'err'); }
+                                }
+                            }
+                        ]
+                    });
                 });
             }
 

@@ -382,6 +382,7 @@ namespace RegMaster
             AddOp(ops, "删除子键", delegate { DeleteSubKey(); });
             AddOp(ops, "复制路径", delegate { CopyPath(); });
             AddOp(ops, "备份整个键", delegate { BackupKey(); });
+            AddOp(ops, "清理备份", delegate { CleanBackups(); });
             AddOp(ops, "导入 .reg", delegate { ImportReg(); });
             AddOp(ops, "导出 .reg", delegate { ExportReg(); });
 
@@ -1123,11 +1124,13 @@ namespace RegMaster
             {
                 Navigate(parent);
                 SetStatus("已删除子键：" + Rg.ToShort(key));
+                Fusion.OpsAudit.Write("注册表", "删除注册表键", Rg.ToShort(key), true, "已自动备份");
             }
             else
             {
                 SetStatus("删除子键失败：" + err);
                 Warn("删除子键失败", err);
+                Fusion.OpsAudit.Write("注册表", "删除注册表键", Rg.ToShort(key), false, err);
             }
         }
 
@@ -1143,6 +1146,73 @@ namespace RegMaster
             if (!Guard()) return;
             string file = BackupBeforeWrite(_currentPath);
             if (file != null) Info("备份完成", "已导出该键到：\r\n" + file);
+        }
+
+        // 清理历史备份：列出 data\regbackup 下的 .reg，可勾选删除或清空
+        private void CleanBackups()
+        {
+            string dir = Path.Combine(Fusion.OpsEnv.DataDir, "regbackup");
+            List<string> files = new List<string>();
+            try
+            {
+                if (Directory.Exists(dir))
+                {
+                    files.AddRange(Directory.GetFiles(dir, "*.reg"));
+                }
+            }
+            catch (Exception ex)
+            {
+                Warn("读取备份目录失败", ex.Message);
+                return;
+            }
+
+            if (files.Count == 0)
+            {
+                Info("没有历史备份", "data\\regbackup 下还没有备份文件。\r\n\r\n修改注册表前程序会自动把整个键导出到这里。");
+                return;
+            }
+
+            files.Sort(delegate(string a, string b) { return File.GetLastWriteTime(b).CompareTo(File.GetLastWriteTime(a)); });
+
+            long total = 0;
+            List<string[]> rows = new List<string[]>();
+            foreach (string f in files)
+            {
+                long len = 0;
+                try { len = new FileInfo(f).Length; } catch { }
+                total += len;
+                rows.Add(new string[] {
+                    Path.GetFileName(f), Fusion.OpsEnv.SizeText(len),
+                    File.GetLastWriteTime(f).ToString("yyyy-MM-dd HH:mm") });
+            }
+
+            List<int> pick;
+            using (Fusion.OpsPickForm f = new Fusion.OpsPickForm("清理注册表备份",
+                "共 " + files.Count + " 个备份，合计 " + Fusion.OpsEnv.SizeText(total) + "；取消勾选要保留的备份后点「删除选中」",
+                "删除选中",
+                new string[] { "备份文件", "大小", "备份时间" },
+                new int[] { 420, 90, 140 }, rows))
+            {
+                if (f.ShowDialog(this) != DialogResult.OK) return;
+                pick = f.CheckedIndexes;
+            }
+
+            int okn = 0;
+            List<string> fails = new List<string>();
+            foreach (int i in pick)
+            {
+                try
+                {
+                    File.Delete(files[i]);
+                    okn++;
+                    Fusion.OpsAudit.Write("注册表", "删除注册表备份", Path.GetFileName(files[i]), true, "");
+                }
+                catch (Exception ex) { fails.Add(Path.GetFileName(files[i]) + "（" + ex.Message + "）"); }
+            }
+            string msg = "已删除 " + okn + " 个备份文件。";
+            if (fails.Count > 0) msg += "\r\n\r\n未能删除：\r\n· " + string.Join("\r\n· ", fails.ToArray());
+            Info("清理完成", msg);
+            SetStatus("已清理注册表备份：" + okn + " 个");
         }
 
         // ==================== 导入 / 导出 ====================

@@ -242,8 +242,14 @@ namespace UsbPortMonitor
                 sb.AppendLine("[失败] 程序目录不可写（配置 / 日志无法保存，建议放到 D 盘或桌面等有写权限的目录）：" + ex.Message);
             }
 
+            // 10. 九模块只读接口（v6.8 新增：一次自检覆盖九个模块的关键读取路径）
+            ModuleChecks(sb, ref pass, ref warn, ref fail);
+
             sb.AppendLine();
-            sb.AppendLine("汇总：通过 " + pass + " 项，注意 " + warn + " 项，失败 " + fail + " 项");
+            int total = pass + warn + fail;
+            double rate = total == 0 ? 0 : (pass * 100.0 / total);
+            sb.AppendLine("汇总：通过 " + pass + " 项，注意 " + warn + " 项，失败 " + fail + " 项；通过率 " +
+                          rate.ToString("0.0") + "%");
 
             string reportPath = "";
             try
@@ -263,6 +269,104 @@ namespace UsbPortMonitor
                              (string.IsNullOrEmpty(reportPath) ? "" : "详细报告已保存到：\r\n" + reportPath);
             if (fail == 0) UiDialog.Success(null, "运行环境自检", "自检完成：未发现阻断问题", summary);
             else UiDialog.Warn(null, "运行环境自检", "自检完成：发现 " + fail + " 项失败", summary);
+        }
+
+        // 九模块只读接口自检：只做枚举 / 读取，不改任何系统状态
+        static void ModuleChecks(StringBuilder sb, ref int pass, ref int warn, ref int fail)
+        {
+            sb.AppendLine();
+            sb.AppendLine("── 九模块只读接口自检 ──");
+
+            // 1 共享管家：枚举本机共享
+            try
+            {
+                System.Collections.Generic.List<ShareManager.ShareInfo> ss = ShareManager.ShareService.EnumShares();
+                pass++;
+                sb.AppendLine("[通过] 共享管家：枚举共享成功，共 " + ss.Count + " 个");
+            }
+            catch (Exception ex) { fail++; sb.AppendLine("[失败] 共享管家：枚举共享异常（" + ex.Message + "）"); }
+
+            // 2 扫描搭档：读取本机地址（配置扫描到 PC 时要用）
+            try
+            {
+                System.Collections.Generic.List<string> ips = ScanToPc.Provisioner.LocalIps();
+                pass++;
+                sb.AppendLine("[通过] 扫描搭档：读取本机地址成功，共 " + ips.Count + " 个（" +
+                              (ips.Count > 0 ? ips[0] : "—") + "）");
+            }
+            catch (Exception ex) { fail++; sb.AppendLine("[失败] 扫描搭档：读取本机地址异常（" + ex.Message + "）"); }
+
+            // 3 打印雷达：枚举已安装打印机
+            try
+            {
+                int n = System.Drawing.Printing.PrinterSettings.InstalledPrinters.Count;
+                pass++;
+                sb.AppendLine("[通过] 打印雷达：枚举打印机成功，共 " + n + " 台");
+            }
+            catch (Exception ex) { fail++; sb.AppendLine("[失败] 打印雷达：枚举打印机异常（" + ex.Message + "）"); }
+
+            // 4 网络管家：读取 hosts
+            try
+            {
+                string hosts = Path.Combine(Environment.SystemDirectory, @"drivers\etc\hosts");
+                int lines = 0;
+                if (File.Exists(hosts)) lines = File.ReadAllLines(hosts).Length;
+                pass++;
+                sb.AppendLine("[通过] 网络管家：读取 hosts 成功（" + hosts + "，共 " + lines + " 行）");
+            }
+            catch (Exception ex) { warn++; sb.AppendLine("[注意] 网络管家：读取 hosts 失败（" + ex.Message + "）"); }
+
+            // 5 日志哨兵：读取事件日志通道
+            try
+            {
+                int n = System.Diagnostics.EventLog.GetEventLogs().Length;
+                pass++;
+                sb.AppendLine("[通过] 日志哨兵：读取事件日志通道成功，共 " + n + " 个");
+            }
+            catch (Exception ex) { warn++; sb.AppendLine("[注意] 日志哨兵：读取事件日志失败（" + ex.Message + "）"); }
+
+            // 6 系统修复：sfc / dism 是否可用
+            try
+            {
+                bool sfc = File.Exists(Path.Combine(Environment.SystemDirectory, "sfc.exe"));
+                bool dism = File.Exists(Path.Combine(Environment.SystemDirectory, "Dism.exe"));
+                if (sfc && dism) { pass++; sb.AppendLine("[通过] 系统修复：sfc.exe 与 Dism.exe 均可用"); }
+                else { warn++; sb.AppendLine("[注意] 系统修复：缺少 " + (sfc ? "" : "sfc.exe ") + (dism ? "" : "Dism.exe")); }
+            }
+            catch (Exception ex) { warn++; sb.AppendLine("[注意] 系统修复：检查修复组件失败（" + ex.Message + "）"); }
+
+            // 7 驱动备份：pnputil 与驱动目录
+            try
+            {
+                bool pnp = File.Exists(Path.Combine(Environment.SystemDirectory, "pnputil.exe"));
+                string dir = Path.Combine(Path.GetDirectoryName(Application.ExecutablePath), "data\\driverbackup");
+                int cnt = Directory.Exists(dir) ? Directory.GetDirectories(dir).Length : 0;
+                if (pnp) { pass++; sb.AppendLine("[通过] 驱动备份：pnputil 可用，已有备份 " + cnt + " 份"); }
+                else { warn++; sb.AppendLine("[注意] 驱动备份：系统缺少 pnputil.exe，驱动导出可能不可用"); }
+            }
+            catch (Exception ex) { warn++; sb.AppendLine("[注意] 驱动备份：检查异常（" + ex.Message + "）"); }
+
+            // 8 注册表管理：读取根键（只读枚举）
+            try
+            {
+                int n = Microsoft.Win32.Registry.LocalMachine.SubKeyCount;
+                pass++;
+                sb.AppendLine("[通过] 注册表管理：读取 HKLM 根键成功，共 " + n + " 个子键");
+            }
+            catch (Exception ex) { fail++; sb.AppendLine("[失败] 注册表管理：读取 HKLM 失败（" + ex.Message + "）"); }
+
+            // 9 数据 / 日志目录可写（各模块都依赖）
+            try
+            {
+                string logDir = Path.Combine(Path.GetDirectoryName(Application.ExecutablePath), "logs");
+                if (!Directory.Exists(logDir)) Directory.CreateDirectory(logDir);
+                string probe = Path.Combine(logDir, ".probe_" + Process.GetCurrentProcess().Id + ".tmp");
+                File.WriteAllText(probe, "ok");
+                File.Delete(probe);
+                pass++;
+                sb.AppendLine("[通过] 公共底座：logs 目录可写（" + logDir + "）");
+            }
+            catch (Exception ex) { fail++; sb.AppendLine("[失败] 公共底座：logs 目录不可写（" + ex.Message + "）"); }
         }
     }
 }

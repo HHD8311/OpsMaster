@@ -359,6 +359,21 @@ namespace WinSysRepair
         /// <summary>执行 PowerShell 语句（不带窗口），返回退出码</summary>
         public static int RunPowerShell(RepairContext ctx, string script, int timeoutMs)
         {
+            // 优先进程内执行：不启动 powershell.exe，避免被杀毒软件按隐藏窗口拦截
+            string psErr;
+            int psCode;
+            string psOut = Fusion.Ps.RunLive(script, timeoutMs, delegate(string line)
+            {
+                string t = (line == null ? "" : line).TrimEnd();
+                if (t.Length > 0) ctx.Emit("  " + t, LogLevel.Output);
+            }, out psErr, out psCode);
+            if (psOut != null)
+            {
+                if (!string.IsNullOrEmpty(psErr)) ctx.Emit("  " + psErr, LogLevel.Error);
+                if (ctx.CancelRequested) ctx.Emit("  已按用户要求终止", LogLevel.Warn);
+                return ctx.CancelRequested ? -99 : psCode;
+            }
+
             string tmp = Path.Combine(Path.GetTempPath(), "wsr_" + Guid.NewGuid().ToString("N") + ".ps1");
             try
             {
@@ -449,6 +464,15 @@ namespace WinSysRepair
         /// <summary>执行一条 PowerShell 语句（-Command，无窗口，等待退出），返回合并输出与退出码</summary>
         public static string RunPowerShellCommand(string script, int timeoutMs, out int exitCode)
         {
+            // 优先进程内执行：不启动 powershell.exe，避免被杀毒软件拦截
+            string psErr;
+            int psCode;
+            string psOut = Fusion.Ps.Run(script, timeoutMs, out psErr, out psCode);
+            if (psOut != null)
+            {
+                exitCode = psCode;
+                return psOut + (string.IsNullOrEmpty(psErr) ? "" : psErr);
+            }
             return CaptureEx("powershell.exe",
                 "-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command \"" + script + "\"",
                 timeoutMs, out exitCode);

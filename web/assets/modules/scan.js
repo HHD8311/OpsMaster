@@ -13,11 +13,50 @@
                 sub: 'ScanMate · 复印机 / 扫描仪「扫描到 PC」一键配置',
                 actions: [
                     { text: '刷新状态', icon: 'refresh', onClick: () => loadState() },
-                    { text: '打开扫描文件夹', icon: 'folder', onClick: () => A.api('/api/action/reveal', { path: state.folder }).catch(e => A.toast(e.message, 'err')) }
+                    { text: '打开扫描文件夹', icon: 'folder', onClick: () => A.api('/api/action/reveal', { path: state.folder }).catch(e => A.toast(e.message, 'err')) },
+                    { text: '卸载配置', icon: 'trash', onClick: () => uninstall() }
                 ]
             });
 
             let state = { folder: 'D:\\扫描文件夹', user: 'STC', share: 'Scan', rules: [], localIp: '', host: '' };
+
+            /* 一键卸载：删共享 / 删账号 / 清防火墙，可选删扫描文件夹 */
+            async function uninstall() {
+                const body = A.h(`<div style="display:flex;flex-direction:column;gap:10px;font-size:12.6px;line-height:1.8">
+                    <div>将卸载本机的「扫描到 PC」配置：</div>
+                    <ul style="margin:0;padding-left:18px;color:var(--sub)">
+                        <li>删除共享 <b>\\\\${A.esc(state.host || '')}\\${A.esc(state.share)}</b></li>
+                        <li>删除扫描账号 <b>${A.esc(state.user)}</b></li>
+                        <li>清理本程序添加的防火墙放行规则</li>
+                    </ul>
+                    <label class="check"><input type="checkbox" id="delFolder"> 同时删除扫描文件夹 <span class="mono">${A.esc(state.folder)}</span>（含已扫描文件，不可恢复）</label>
+                    <div class="hint">不勾选则只删配置，扫描件全部保留。</div>
+                </div>`);
+                A.modal({
+                    title: '卸载扫描配置', sub: '删除共享 / 扫描账号 / 防火墙规则', icon: 'trash', width: 600, tone: 'warn',
+                    body: body,
+                    buttons: [
+                        { text: '取消', onClick: c => c() },
+                        {
+                            text: '开始卸载', kind: 'danger', onClick: async (close, btn, dlg) => {
+                                const delFolder = A.$('#delFolder', dlg).checked;
+                                try {
+                                    const r = await A.api('/api/scan/uninstall', { share: state.share, deleteFolder: delFolder });
+                                    close();
+                                    A.toast(r.ok ? '扫描配置已卸载' : '卸载完成，部分项目失败', r.ok ? 'ok' : 'err');
+                                    A.modal({
+                                        title: r.ok ? '卸载完成' : '卸载完成（有失败项）',
+                                        icon: r.ok ? 'check' : 'alert', width: 560,
+                                        body: `<div style="line-height:1.9;font-size:12.6px">${(r.steps || []).map(s => '· ' + A.esc(s)).join('<br>')}</div>`,
+                                        buttons: [{ text: '关闭', kind: 'primary', onClick: c => c() }]
+                                    });
+                                    loadState();
+                                } catch (e) { A.toast(e.message, 'err'); }
+                            }
+                        }
+                    ]
+                });
+            }
 
             const statusHost = A.h('<div></div>');
             p.body.appendChild(statusHost);

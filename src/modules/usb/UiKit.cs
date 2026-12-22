@@ -111,14 +111,14 @@ namespace UsbPortMonitor
     // 统一风格的弹窗组件（替代系统 MessageBox），与主界面保持一致的字体、配色、按钮与留白
     internal static class UiKit
     {
-        public static readonly Color Primary = Fusion.Pal.Primary;
-        public static readonly Color PrimaryHover = Fusion.Pal.PrimaryDeep;
-        public static readonly Color BorderGray = Fusion.Pal.Line;
-        public static readonly Color TextDark = Fusion.Pal.Text;
-        public static readonly Color TextBody = Fusion.Pal.Sub;
-        public static readonly Color TextMuted = Fusion.Pal.Sub;
-        public static readonly Color Divider = Fusion.Pal.LineSoft;
-        public static readonly Color HoverGray = Fusion.Pal.Hover;
+        public static Color Primary { get { return Fusion.Pal.Primary; } }
+        public static Color PrimaryHover { get { return Fusion.Pal.PrimaryDeep; } }
+        public static Color BorderGray { get { return Fusion.Pal.Line; } }
+        public static Color TextDark { get { return Fusion.Pal.Text; } }
+        public static Color TextBody { get { return Fusion.Pal.Sub; } }
+        public static Color TextMuted { get { return Fusion.Pal.Sub; } }
+        public static Color Divider { get { return Fusion.Pal.LineSoft; } }
+        public static Color HoverGray { get { return Fusion.Pal.Hover; } }
 
         public static Font BodyFont() { return UiFont.Get(9.5f); }
         public static Font HeadingFont() { return UiFont.Get(12.5f, FontStyle.Bold); }
