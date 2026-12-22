@@ -54,6 +54,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1
 
 产物：`运维总管 OpsMaster v9.0.exe`。也可以双击 `编译.bat`；
 `启动自动更新.vbs` 会在后台守护 `src` 下的源码，改完保存自动重编。
+编译成功后会**自动同步分发目录**：新 exe 复制进 `EXE版\`（同时清掉旧版本 exe、同步 `usb.ids`），
+`web\` 全量镜像到 `网页版\web\`，保证源码、EXE版、网页版三处版本一致。
 
 ## 目录结构
 
