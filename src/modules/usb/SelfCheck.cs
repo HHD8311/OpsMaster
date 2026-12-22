@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
@@ -242,7 +242,7 @@ namespace UsbPortMonitor
                 sb.AppendLine("[失败] 程序目录不可写（配置 / 日志无法保存，建议放到 D 盘或桌面等有写权限的目录）：" + ex.Message);
             }
 
-            // 10. 九模块只读接口（v6.8 新增：一次自检覆盖九个模块的关键读取路径）
+            // 10. 十二模块只读接口（v6.8 新增，v8.3 扩充到十二个模块）
             ModuleChecks(sb, ref pass, ref warn, ref fail);
 
             sb.AppendLine();
@@ -271,11 +271,11 @@ namespace UsbPortMonitor
             else UiDialog.Warn(null, "运行环境自检", "自检完成：发现 " + fail + " 项失败", summary);
         }
 
-        // 九模块只读接口自检：只做枚举 / 读取，不改任何系统状态
+        // 十二模块只读接口自检：只做枚举 / 读取，不改任何系统状态
         static void ModuleChecks(StringBuilder sb, ref int pass, ref int warn, ref int fail)
         {
             sb.AppendLine();
-            sb.AppendLine("── 九模块只读接口自检 ──");
+            sb.AppendLine("── 十二模块只读接口自检 ──");
 
             // 1 共享管家：枚举本机共享
             try
@@ -286,7 +286,17 @@ namespace UsbPortMonitor
             }
             catch (Exception ex) { fail++; sb.AppendLine("[失败] 共享管家：枚举共享异常（" + ex.Message + "）"); }
 
-            // 2 扫描搭档：读取本机地址（配置扫描到 PC 时要用）
+            // 2 智能问答：加载知识库 + 匹配自检（只读，不写历史）
+            try
+            {
+                int kb = SmartAssist.AssistantEngine.All().Count;
+                SmartAssist.KbEntry hit = SmartAssist.AssistantEngine.MatchOnly("打印机脱机了怎么办");
+                if (hit != null) { pass++; sb.AppendLine("[通过] 智能问答：知识库 " + kb + " 条，匹配自检命中「" + hit.Title + "」"); }
+                else { warn++; sb.AppendLine("[注意] 智能问答：知识库 " + kb + " 条，但匹配自检未命中"); }
+            }
+            catch (Exception ex) { fail++; sb.AppendLine("[失败] 智能问答：引擎加载异常（" + ex.Message + "）"); }
+
+            // 3 扫描搭档：读取本机地址（配置扫描到 PC 时要用）
             try
             {
                 System.Collections.Generic.List<string> ips = ScanToPc.Provisioner.LocalIps();
@@ -296,7 +306,7 @@ namespace UsbPortMonitor
             }
             catch (Exception ex) { fail++; sb.AppendLine("[失败] 扫描搭档：读取本机地址异常（" + ex.Message + "）"); }
 
-            // 3 打印雷达：枚举已安装打印机
+            // 4 打印雷达：枚举已安装打印机
             try
             {
                 int n = System.Drawing.Printing.PrinterSettings.InstalledPrinters.Count;
@@ -305,7 +315,7 @@ namespace UsbPortMonitor
             }
             catch (Exception ex) { fail++; sb.AppendLine("[失败] 打印雷达：枚举打印机异常（" + ex.Message + "）"); }
 
-            // 4 网络管家：读取 hosts
+            // 5 网络管家：读取 hosts
             try
             {
                 string hosts = Path.Combine(Environment.SystemDirectory, @"drivers\etc\hosts");
@@ -316,7 +326,7 @@ namespace UsbPortMonitor
             }
             catch (Exception ex) { warn++; sb.AppendLine("[注意] 网络管家：读取 hosts 失败（" + ex.Message + "）"); }
 
-            // 5 日志哨兵：读取事件日志通道
+            // 6 日志哨兵：读取事件日志通道
             try
             {
                 int n = System.Diagnostics.EventLog.GetEventLogs().Length;
@@ -325,7 +335,7 @@ namespace UsbPortMonitor
             }
             catch (Exception ex) { warn++; sb.AppendLine("[注意] 日志哨兵：读取事件日志失败（" + ex.Message + "）"); }
 
-            // 6 系统修复：sfc / dism 是否可用
+            // 7 系统修复：sfc / dism 是否可用
             try
             {
                 bool sfc = File.Exists(Path.Combine(Environment.SystemDirectory, "sfc.exe"));
@@ -335,7 +345,7 @@ namespace UsbPortMonitor
             }
             catch (Exception ex) { warn++; sb.AppendLine("[注意] 系统修复：检查修复组件失败（" + ex.Message + "）"); }
 
-            // 7 驱动备份：pnputil 与驱动目录
+            // 8 驱动备份：pnputil 与驱动目录
             try
             {
                 bool pnp = File.Exists(Path.Combine(Environment.SystemDirectory, "pnputil.exe"));
@@ -346,7 +356,7 @@ namespace UsbPortMonitor
             }
             catch (Exception ex) { warn++; sb.AppendLine("[注意] 驱动备份：检查异常（" + ex.Message + "）"); }
 
-            // 8 注册表管理：读取根键（只读枚举）
+            // 9 注册表管理：读取根键（只读枚举）
             try
             {
                 int n = Microsoft.Win32.Registry.LocalMachine.SubKeyCount;
@@ -355,7 +365,7 @@ namespace UsbPortMonitor
             }
             catch (Exception ex) { fail++; sb.AppendLine("[失败] 注册表管理：读取 HKLM 失败（" + ex.Message + "）"); }
 
-            // 9 数据 / 日志目录可写（各模块都依赖）
+            // 10 数据 / 日志目录可写（各模块都依赖）
             try
             {
                 string logDir = Path.Combine(Path.GetDirectoryName(Application.ExecutablePath), "logs");

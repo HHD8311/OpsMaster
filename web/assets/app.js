@@ -1,4 +1,4 @@
-/* ═══════════════════════════════════════════════════════════
+﻿/* ═══════════════════════════════════════════════════════════
    运维总管 OpsMaster · 网页版前端核心
    外壳 / 导航 / API / 表格 / 弹窗 / 文件选择
    ═══════════════════════════════════════════════════════════ */
@@ -6,11 +6,12 @@ const App = (function () {
     const modules = [];
     const state = { env: null, current: null, home: true, query: '', favOnly: false, fav: [], timers: [], clockTimer: null, theme: 'light', keyWarned: false };
 
-    const VERSION = 'v6.9';
+    const VERSION = 'v9.0';
 
     // 模块卡片信息（与 exe 首页一致）
     const MOD_INFO = {
         share: { color: '#3b82f6', desc: '文件夹与打印机共享、访问权限、连接会话', tags: 'share keeper folder 共享 文件夹 权限 会话' },
+        assistant: { color: '#7ca82d', desc: '本地知识库问答 · 教它就会更聪明 · 一键执行维护动作', tags: 'assistant smart qa 问答 提问 助手 知识库 学习 排查 故障' },
         scan: { color: '#8b5cf6', desc: '扫描到 PC · 设备注册 · 一键配置', tags: 'scan mate 扫描 设备 注册 配置' },
         printer: { color: '#f09e2d', desc: '局域网打印机发现 · 型号识别 · 驱动安装', tags: 'print scout 打印机 驱动 局域网' },
         usb: { color: '#10a884', desc: 'USB 端口设备监控 · 安全移除 · 证书诊断', tags: 'usb sentry U盘 端口 安全移除 证书' },
@@ -18,7 +19,9 @@ const App = (function () {
         log: { color: '#e25656', desc: '系统与应用程序日志采集 · 故障修复建议', tags: 'log sentry 日志 事件 诊断' },
         repair: { color: '#6366f1', desc: 'SFC · DISM · netsh 等一键系统修复', tags: 'sys repair 修复 sfc dism 网络 更新 蓝屏' },
         driver: { color: '#14a5a0', desc: '驱动导出、归档与还原安装', tags: 'driver vault 驱动 备份 还原' },
-        registry: { color: '#db4c98', desc: '注册表浏览、搜索、编辑与导入导出', tags: 'reg master 注册表 表项 键值' }
+        registry: { color: '#db4c98', desc: '注册表浏览、搜索、编辑与导入导出', tags: 'reg master 注册表 表项 键值' },
+        folder: { color: '#d98942', desc: '用户目录迁移 · 空间分析 · 大文件与缓存清理', tags: 'folder steward 目录 迁移 桌面 文档 下载 junction 磁盘 缓存 微信 qq' },
+        runtime: { color: '#7871d2', desc: '运行库体检 · DLL 缺失诊断 · 一键修复', tags: 'runtime medic dll 运行库 net framework vc++ directx 0xc000007b 依赖' }
     };
 
     const $ = (sel, root) => (root || document).querySelector(sel);
@@ -46,6 +49,7 @@ const App = (function () {
         repair: '<path d="M14.7 6.3a3.8 3.8 0 0 0 5 5L21 10l-7-7-1.3 1.3z"/><path d="M13 11 4 20l1.5 1.5 9-9"/>',
         driver: '<rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 2v3M15 2v3M9 19v3M15 19v3M2 9h3M2 15h3M19 9h3M19 15h3"/>',
         registry: '<rect x="9" y="2.5" width="6" height="5" rx="1"/><rect x="2.5" y="16" width="6" height="5" rx="1"/><rect x="15.5" y="16" width="6" height="5" rx="1"/><path d="M12 7.5v4M5.5 16v-4.5h13V16"/>',
+        folder: '<path d="M3 7.2A1.6 1.6 0 0 1 4.6 5.6h4.2l2 2h8.6A1.6 1.6 0 0 1 21 9.2v8.2a1.6 1.6 0 0 1-1.6 1.6H4.6A1.6 1.6 0 0 1 3 17.4z"/><path d="M7.5 13.4h8M13 10.9l2.6 2.5-2.6 2.5"/>',
         home: '<path d="M4 10.8 12 4l8 6.8V20a1 1 0 0 1-1 1h-4.5v-5.5h-5V21H5a1 1 0 0 1-1-1z"/>',
         refresh: '<path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/>',
         plus: '<path d="M12 5v14M5 12h14"/>',
@@ -75,6 +79,8 @@ const App = (function () {
         alert: '<path d="M12 4 3 20h18z"/><path d="M12 10v4M12 17h.01"/>',
         arrow: '<path d="M5 12h14M13 6l6 6-6 6"/>',
         settings: '<circle cx="12" cy="12" r="3"/><path d="M19 12a7 7 0 0 0-.1-1.2l2-1.6-2-3.4-2.4 1a7 7 0 0 0-2-1.2L14 3h-4l-.5 2.6a7 7 0 0 0-2 1.2l-2.4-1-2 3.4 2 1.6A7 7 0 0 0 5 12c0 .4 0 .8.1 1.2l-2 1.6 2 3.4 2.4-1a7 7 0 0 0 2 1.2L10 21h4l.5-2.6a7 7 0 0 0 2-1.2l2.4 1 2-3.4-2-1.6c.1-.4.1-.8.1-1.2z"/>',
+        pill: '<rect x="3" y="3" width="18" height="18" rx="5"/><path d="M12 7.6v8.8M7.6 12h8.8"/>',
+        chat: '<path d="M4 5.5h16v10H9.5L6 19v-3.5H4z"/><path d="M8 10h.01M12 10h.01M16 10h.01"/>',
         list: '<path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/>',
         chart: '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',
         sun: '<circle cx="12" cy="12" r="4.2"/><path d="M12 2.4v2.2M12 19.4v2.2M2.4 12h2.2M19.4 12h2.2M5.2 5.2l1.6 1.6M17.2 17.2l1.6 1.6M18.8 5.2l-1.6 1.6M6.8 17.2l-1.6 1.6"/>',
@@ -808,13 +814,47 @@ const App = (function () {
         modal({
             title: '关于 运维总管', sub: 'OpsMaster ' + VERSION, icon: 'info', width: 560,
             body: `<div style="line-height:1.95;font-size:12.5px">
-                <b>九合一桌面运维工具箱</b><br>
-                共享管家 · 扫描搭档 · 打印雷达 · USB 值守 · 网络管家 ·<br>
-                日志哨兵 · 系统修复 · 驱动备份 · 注册表管理<br><br>
+                <b>十二合一桌面运维工具箱</b><br>
+                共享管家 · 智能问答 · 扫描搭档 · 打印雷达 · USB 值守 ·<br>
+                网络管家 · 日志哨兵 · 系统修复 · 驱动备份 · 注册表管理 ·<br>
+                目录管家 · 运行库医生<br><br>
                 <span class="hint">快捷键：Ctrl+1~9 切换模块，Ctrl+0 或 Esc 回首页<br>
                 本机：${esc(env.host || '-')} · ${esc(env.localIp || '-')} · ${env.admin ? '管理员权限' : '普通权限'}<br>
                 数据目录：运维总管\\data\\web（与 exe 的 data 并行）</span></div>`,
-            buttons: [{ text: '知道了', kind: 'primary', onClick: c => c() }]
+            buttons: [
+                {
+                    text: '检查更新', onClick: async c => {
+                        c();
+                        try {
+                            const r = await api('/api/app/update/check');
+                            if (r.error) {
+                                modal({
+                                    title: '检查更新失败', sub: '当前 ' + VERSION, icon: 'alert', tone: 'err', width: 520,
+                                    body: `<div class="hint">${esc(r.error)}</div><div style="margin-top:8px"><a class="btn sm" href="https://github.com/HHD8311/OpsMaster/releases/latest" target="_blank">打开发布页</a></div>`,
+                                    buttons: [{ text: '知道了', kind: 'primary' }]
+                                });
+                            } else if (r.newer) {
+                                modal({
+                                    title: '发现新版本 ' + r.latest, sub: '当前 ' + r.current, icon: 'alert', width: 560,
+                                    body: `<pre class="asst-pre">${esc(r.notes || '（该版本未填写更新说明）')}</pre>`,
+                                    buttons: [
+                                        { text: '打开发布页下载', kind: 'primary', onClick: () => window.open(r.url, '_blank') },
+                                        { text: '稍后', onClick: x => x() }
+                                    ]
+                                });
+                            } else {
+                                modal({
+                                    title: '已是最新版本', sub: r.current, icon: 'check', width: 460,
+                                    body: '<div class="hint">当前网页版已是最新（' + esc(r.latest || r.current) + '）。</div>',
+                                    buttons: [{ text: '知道了', kind: 'primary' }]
+                                });
+                            }
+                        } catch (e) { toast(e.message, 'err'); }
+                    }
+                },
+                { text: '打开发布页', onClick: () => window.open('https://github.com/HHD8311/OpsMaster/releases/latest', '_blank') },
+                { text: '知道了', kind: 'primary', onClick: c => c() }
+            ]
         });
     }
 
@@ -936,8 +976,8 @@ const App = (function () {
         const wrap = h(`<div class="home">
             <section class="hero">
                 <div class="hero-title">运维总管</div>
-                <div class="hero-sub">OpsMaster · 九合一桌面运维工具箱</div>
-                <div class="hero-tags">共享管家 · 扫描搭档 · 打印雷达 · USB 值守 · 网络管家 · 日志哨兵 · 系统修复 · 驱动备份 · 注册表管理</div>
+                <div class="hero-sub">OpsMaster · 十二合一桌面运维工具箱</div>
+                <div class="hero-tags">共享管家 · 智能问答 · 扫描搭档 · 打印雷达 · USB 值守 · 网络管家 · 日志哨兵 · 系统修复 · 驱动备份 · 注册表管理 · 目录管家 · 运行库医生</div>
                 <div class="hero-chips">
                     <span class="hchip ver">${VERSION}</span>
                     <span class="hchip ${env.admin ? 'admin' : 'plain'}" id="heroAdmin">${env.admin ? '<span class="dot"></span>管理员权限' : '普通权限'}</span>

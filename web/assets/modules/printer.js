@@ -380,27 +380,132 @@
             }
 
             async function addPrinter(ip) {
-                try { if (!drivers.length) drivers = (await A.api('/api/printer/drivers')).items; } catch (e) { }
-                if (!drivers.length) { A.toast('本机还没有可用的打印机驱动，请先安装驱动', 'err'); return; }
-                A.formDialog({
+                try { drivers = (await A.api('/api/printer/drivers')).items || []; } catch (e) { drivers = drivers || []; }
+
+                const m = A.modal({
                     title: '添加网络打印机',
+                    sub: '驱动可用本机已装的，也可现场从本地 INF / 驱动包安装',
                     icon: 'printer',
-                    width: 560,
-                    fields: [
-                        { name: 'ip', label: '打印机 IP', value: ip || '', mono: true, placeholder: '192.168.1.50' },
-                        { name: 'name', label: '打印机名称', value: ip ? '网络打印机 ' + ip : '' },
-                        {
-                            name: 'driver', label: '驱动', type: 'select', full: true,
-                            options: drivers.map(d => ({ value: d.name, label: d.name + '  ·  ' + (d.manufacturer || '') }))
+                    width: 660,
+                    body: `<div class="form-grid">
+                        <label class="field"><span>打印机 IP</span><input class="input mono" id="apIp" value="${A.esc(ip || '')}" placeholder="192.168.1.50"></label>
+                        <label class="field"><span>打印机名称</span><input class="input" id="apName" value="${A.esc(ip ? '网络打印机 ' + ip : '')}" placeholder="留空则用 网络打印机 IP"></label>
+                        <label class="field full"><span>驱动来源</span>
+                            <select class="select" id="apSrc">
+                                <option value="local">本机已装驱动（驱动库）</option>
+                                <option value="pack">本地 INF / 驱动包（现场安装后自动选中）</option>
+                            </select>
+                        </label>
+                        <label class="field full" id="apDrvField"><span>打印机驱动</span><select class="select" id="apDrv"></select></label>
+                        <div class="field full" id="apPackField" style="display:none">
+                            <span>本地驱动</span>
+                            <div class="hint">支持 .inf，或厂商 .zip / .cab / 自解压 .exe（自动解压找 INF 并装进驱动库，装好后自动切回本机驱动）。</div>
+                            <div class="btn-row" style="margin-top:8px">
+                                <button class="btn sm" id="apPickInf">${A.icon('upload', 13)}选择 .inf</button>
+                                <button class="btn sm" id="apPickPkg">${A.icon('folder', 13)}选择驱动包</button>
+                            </div>
+                            <div id="apOut" style="margin-top:8px"></div>
+                        </div>
+                    </div>`,
+                    buttons: [
+                        { text: '取消', kind: '', onClick: c => c() },
+                        { text: '添加', kind: 'primary', onClick: onSubmit }
+                    ]
+                });
+
+                const srcSel = A.$('#apSrc', m.el);
+                const drvSel = A.$('#apDrv', m.el);
+                const out = A.$('#apOut', m.el);
+
+                function fillDrivers(keep) {
+                    const list = drivers || [];
+                    drvSel.innerHTML = list.length
+                        ? list.map(d => `<option value="${A.esc(d.name)}">${A.esc(d.name)} · ${A.esc(d.manufacturer || '厂商未知')}</option>`).join('')
+                        : '<option value="">（驱动库为空，请先在下面安装本地驱动）</option>';
+                    if (keep && list.some(d => d.name === keep)) drvSel.value = keep;
+                }
+                fillDrivers();
+
+                function syncSource() {
+                    const pack = srcSel.value === 'pack';
+                    A.$('#apDrvField', m.el).style.display = pack ? 'none' : '';
+                    A.$('#apPackField', m.el).style.display = pack ? '' : 'none';
+                }
+                srcSel.addEventListener('change', syncSource);
+
+                async function reloadDrivers(keep) {
+                    try { drivers = (await A.api('/api/printer/drivers')).items || []; } catch (e) { }
+                    fillDrivers(keep);
+                }
+
+                async function installLocal(inf) {
+                    out.innerHTML = '<div class="empty"><span class="spinner"></span> 正在安装驱动，请稍候…</div>';
+                    try {
+                        const d = await A.api('/api/printer/install', { inf: inf });
+                        const msg = d.success
+                            ? ('驱动包装入完成' + (d.driver ? '，已注册驱动：' + d.driver : ''))
+                            : ('安装未成功（返回码 ' + d.code + '）');
+                        out.innerHTML = `<div class="notice ${d.success ? 'teal' : 'err'}">${A.esc(msg)}</div>
+                            <pre class="advice-raw" style="margin-top:8px;max-height:180px">${A.esc(d.output || '')}</pre>`;
+                        if (d.driver) {
+                            await reloadDrivers(d.driver);
+                            srcSel.value = 'local';
+                            syncSource();
+                            A.toast('驱动已就绪，已切到本机驱动并选中', 'ok');
                         }
-                    ],
-                    okText: '添加',
-                    async onSubmit(v) {
-                        await A.api('/api/printer/add', v);
-                        A.toast('打印机已添加：' + v.name, 'ok');
-                        draw();
+                    } catch (e) {
+                        out.innerHTML = `<div class="notice err">${A.esc(e.message || String(e))}</div>`;
+                    }
+                }
+
+                A.$('#apPickInf', m.el).addEventListener('click', async () => {
+                    const p = await A.pickPath({ title: '选择本地驱动 INF 文件', mode: 'file' });
+                    if (!p) return;
+                    if (!/\.inf$/i.test(p)) { A.toast('请选择 .inf 文件', 'err'); return; }
+                    installLocal(p);
+                });
+
+                A.$('#apPickPkg', m.el).addEventListener('click', async () => {
+                    const p = await A.pickPath({ title: '选择驱动包（.zip / .cab / .exe）', mode: 'file' });
+                    if (!p) return;
+                    if (!/\.(zip|cab|exe)$/i.test(p)) { A.toast('仅支持 .zip / .cab / .exe', 'err'); return; }
+                    out.innerHTML = '<div class="empty"><span class="spinner"></span> 正在解压驱动包…</div>';
+                    try {
+                        const d = await A.api('/api/printer/extract', { path: p });
+                        out.innerHTML = `<div class="notice teal">已找到 ${d.count} 个 INF，选一个安装</div>
+                            <div id="apInfList" style="max-height:200px;overflow:auto;margin-top:6px"></div>`;
+                        const list = A.$('#apInfList', m.el);
+                        d.items.forEach(it => {
+                            const row = A.h(`<div style="display:flex;align-items:center;gap:8px;padding:6px 0;border-bottom:1px solid var(--line-soft)">
+                                <span style="flex:1;font-size:12px;word-break:break-all" class="mono">${A.esc(it.name)}</span>
+                                <span class="badge line">${A.esc(it.arch)}</span>
+                                <button class="btn sm primary">安装</button></div>`);
+                            A.$('button', row).addEventListener('click', () => installLocal(it.path));
+                            list.appendChild(row);
+                        });
+                    } catch (e) {
+                        out.innerHTML = `<div class="notice err">${A.esc(e.message || String(e))}</div>`;
                     }
                 });
+
+                async function onSubmit(close) {
+                    const ipv = A.$('#apIp', m.el).value.trim();
+                    const nm = A.$('#apName', m.el).value.trim();
+                    if (!/^\d{1,3}(\.\d{1,3}){3}$/.test(ipv)) { A.toast('打印机 IP 格式不正确', 'err'); return; }
+                    if (srcSel.value === 'pack') { A.toast('请先装好本地驱动，装完会自动切到本机驱动再添加', 'err'); return; }
+                    const drv = drvSel.value;
+                    if (!drv) { A.toast('没有可用驱动，请先安装本地驱动', 'err'); return; }
+                    try {
+                        A.toast('正在创建打印队列，最长约 90 秒…');
+                        await A.api('/api/printer/add', { ip: ipv, name: nm, driver: drv });
+                        A.toast('打印机已添加：' + (nm || ('网络打印机 ' + ipv)), 'ok');
+                        close();
+                        drivers = [];
+                        draw();
+                    } catch (e) {
+                        A.toast(e.message || String(e), 'err');
+                    }
+                }
             }
 
             async function showVendors() {

@@ -1,36 +1,42 @@
-﻿# 运维总管 OpsMaster v6.9
+﻿# 运维总管 OpsMaster v9.0
 
-[![GitHub](https://img.shields.io/badge/GitHub-HHD8311%2FOpsMaster-181A20?logo=github)](https://github.com/HHD8311/OpsMaster) [![Release](https://img.shields.io/badge/release-v6.9-E8A33D)](https://github.com/HHD8311/OpsMaster/releases/tag/v6.9)
+[![GitHub](https://img.shields.io/badge/GitHub-HHD8311%2FOpsMaster-181A20?logo=github)](https://github.com/HHD8311/OpsMaster) [![Release](https://img.shields.io/badge/release-v9.0-E8A33D)](https://github.com/HHD8311/OpsMaster/releases/tag/v9.0)
 
-仓库地址：https://github.com/HHD8311/OpsMaster ｜ 下载：[OpsMaster-v6.9.exe](https://github.com/HHD8311/OpsMaster/releases/download/v6.9/OpsMaster-v6.9.exe)
+仓库地址：https://github.com/HHD8311/OpsMaster ｜ 下载：[OpsMaster-v9.0.exe](https://github.com/HHD8311/OpsMaster/releases/download/v9.0/OpsMaster-v9.0.exe)
 
-九合一 Windows 桌面运维工具箱：**单文件 exe、免安装、绿色、无第三方运行库**。
-面向电脑桌面运维工程师，把日常现场最常用的九件事收进一个窗口。
+十二合一 Windows 桌面运维工具箱：**单文件 exe、免安装、绿色、无第三方运行库**。
+面向电脑桌面运维工程师，把日常现场最常用的十二件事收进一个窗口。
 
 ![首页](文档/界面预览/首页.png)
 
-## 九个模块
+## 十二个模块
 
 | 模块 | 英文名 | 主要能力 |
 | --- | --- | --- |
 | 共享管家 | ShareKeeper | 文件夹 / 打印机共享、访问权限、连接会话、驱动器与凭据管理 |
+| 智能问答 | SmartAssist | 本地知识库问答（45 条内置运维知识，覆盖 12 个模块与常见故障）、教它即学（自定义问答 / 关键词 / 关联模块 / 可执行动作）、有用·没用反馈调权、待学习清单、答案里可直接执行安全动作（重启打印服务 / 刷新 DNS / 清理临时文件 / 重置网络 / 重启资源管理器），支持「体检一下」实时读取磁盘、内存、打印服务状态后给建议 |
 | 扫描搭档 | ScanMate | 扫描到 PC、设备注册、SMB 目的目录一键配置 |
-| 打印雷达 | PrintScout | 局域网打印机发现、型号识别、驱动定位与一键安装 |
+| 打印雷达 | PrintScout | 局域网打印机发现、型号识别、驱动定位与一键安装；添加打印机可选「本机已装驱动」或「本地 INF / 驱动包」 |
 | USB 值守 | USBSentry | USB 设备实时监听、白名单、安全移除、证书诊断 |
 | 网络管家 | NetPilot | hosts 模板管理、IP / DNS / 无线配置、诊断与备份还原 |
 | 日志哨兵 | LogSentry | 系统与应用日志采集、KPI 看板、双击事件给出修复建议 |
 | 系统修复 | SysRepair | SFC / DISM / netsh 等一键修复，含预设模式与安全中心排除项，新增 desktop.ini / 快捷方式 / 图标修复 |
 | 驱动备份 | DriverVault | 驱动导出、归档、还原安装 |
 | 注册表管理 | RegMaster | 注册表浏览、搜索、编辑、导入导出（写前自动备份） |
+| 目录管家 | FolderSteward | 用户目录（桌面 / 文档 / 下载等）迁移到其它盘、Junction 兼容层、迁移记录与回滚、磁盘空间分析、大文件与缓存清理、微信 / QQ / 浏览器数据搬家、其他用户目录与整份 Profile 迁移 |
+| 运行库医生 | RuntimeMedic | 运行库体检（.NET / VC++ / DirectX / MSXML / WebView2 / 常见 DLL / COM 组件）、一键修复（重新注册组件、ngen、PATH、.NET 3.5、DISM、SFC）、缺失依赖诊断（解析 PE 导入表，指出缺哪个运行库），诊断出问题自动生成修复方案并支持一键下载安装官方运行库（VC++ 2005-2022 / DirectX 9 / .NET 4.8 / WebView2）。 |
 
-## 界面（v6.x 工具箱风格）
+## 界面（v8.x 工具箱风格）
 
 左侧极窄图标栏 + 顶部白色工具栏 + 卡片式首页，强调色琥珀金 `#E8A33D`。
 
 | | |
 | --- | --- |
-| ![共享管家](文档/界面预览/共享管家.png) | ![日志哨兵](文档/界面预览/日志哨兵.png) |
+| ![共享管家](文档/界面预览/共享管家.png) | ![智能问答](文档/界面预览/智能问答.png) |
+| ![日志哨兵](文档/界面预览/日志哨兵.png) | ![智能问答·教它](文档/界面预览/智能问答_教它.png) |
 | ![网络管家](文档/界面预览/网络管家.png) | ![注册表管理](文档/界面预览/注册表管理.png) |
+| ![目录管家](文档/界面预览/目录管家.png) | ![系统修复](文档/界面预览/系统修复.png) |
+| ![运行库医生](文档/界面预览/运行库医生.png) | ![运行库修复方案](文档/界面预览/运行库修复方案.png) |
 
 ## 运行要求
 
@@ -46,7 +52,7 @@
 powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1
 ```
 
-产物：`运维总管 OpsMaster v6.9.exe`。也可以双击 `编译.bat`；
+产物：`运维总管 OpsMaster v9.0.exe`。也可以双击 `编译.bat`；
 `启动自动更新.vbs` 会在后台守护 `src` 下的源码，改完保存自动重编。
 
 ## 目录结构
@@ -57,11 +63,11 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1
   src\Fusion.cs             外壳底座：调色板 / 弹窗 / 模块嵌入 / 自检
   src\PsEngine.cs           进程内 PowerShell 引擎（不启动 powershell.exe，避开杀软拦截）
   src\LogView.cs            日志哨兵页
-  src\modules\<模块>\*.cs   九个模块的源码
+  src\modules\<模块>\*.cs   十二个模块的源码（assistant 为智能问答，runtime 为运行库医生）
   src\app.ico, app.manifest 图标与清单（含 DPI 设置）
   web\                      网页版（HTML + 本地 PowerShell 服务，与 exe 并行）
-    server\                 本地服务、九个模块接口与后台任务（Launcher.cs 为启动器源码）
-    assets\                 前端外壳、样式、九个模块页面与图标（icons\start.ico、stop.ico、app.ico）
+    server\                 本地服务、十二个模块接口与后台任务（Launcher.cs 为启动器源码）
+    assets\                 前端外壳、样式、十二个模块页面与图标（icons\start.ico、stop.ico、app.ico）
   启动网页版.exe            网页版入口：启动服务并打开 Edge 应用窗口（琥珀播放图标）
   停止网页版.exe            网页版入口：停止本地服务（珊瑚停止图标）
   启动网页版.bat            同上的命令行入口（已设为隐藏，备用）
@@ -75,13 +81,71 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1
 ## 版本规则
 
 - 小增 / 小删功能：次版本号 +1（v6.0 → v6.1）
-- 加 / 删模块、界面重构、底层机制更换：升主版本（v6.0 → v7.0.0）
+- 加 / 删模块、界面重构、底层机制更换：升主版本（v7.0 → v8.0.0）
 - 改版本号时同步：exe 文件名、窗口标题、`AssemblyVersion` / `FileVersion`、
   `build.ps1` 的 `$out`、`auto_build.ps1` 的 `$exe`、`文档\核心信息备忘录_整合版.txt`、
   网页版 `assets\app.js` 的 `VERSION` 与 `server\Server.ps1` 的 `$script:Version`
 
 ## 版本历史
 
+- **v9.0**（2026-12-22）大版本：暗夜模式修复 + 智能问答千问式界面 + 自动更新（exe 与网页版同步）：
+  ① **修暗夜模式**：点击月亮按钮原本只写设置、没套用调色板，重建界面后仍是旧主题；现在切换时立即 `Pal.Apply`，
+  深浅主题一键生效并记住选择（网页版同步实测通过）；重建后托盘菜单也重新绑定到新窗体；
+  ② **智能问答改版（对齐千问聊天界面）**：首屏大标题「你好，我是运维问答助手」+ 8 张建议卡片；
+  对话区 AI 左侧圆形头像 + 无边框正文、用户右侧浅金气泡；底部居中大圆角输入卡片 + 圆形琥珀发送按钮，
+  Enter 发送 / Shift+Enter 换行；单列最宽 900px 居中，深浅主题都适配；
+  ③ **自动更新**：exe 启动静默检查（每天一次）+ 托盘「检查更新」+ 「关于」窗口（版本 / 模块 / 快捷键 / 数据目录 /
+  GitHub 链接 / 检查更新 / 打开发布页）；发现新版本可一键下载，退出后自动替换并重启（写入 logs\检查更新.log）；
+  网页版「关于」同步新增「检查更新」（`/api/app/update/check`，读 GitHub Releases 对比版本）；
+  ④ **功能自检**：exe 兼容性自检 + 网页版 51 个只读接口全量跑通，修复问答页输入框重复高亮、气泡多余滚动条等问题
+
+- **v8.3**（2026-12-22）新增第二位模块「智能问答」（SmartAssist，exe 与网页版同步）：
+  ① 本地知识库问答：内置 45 条运维知识，覆盖 12 个模块与常见现场故障（打印机脱机 / 队列卡死 / 共享权限 / 扫描到 PC /
+  USB 不识别 / 上不了网 / DNS / 蓝屏 / C 盘满 / 缺少 dll / 0xc000007b 等），关键词 + 同义词 + 标题相似度打分匹配，完全离线；
+  ② 教它即学：可新增「问题 / 关键词 / 答案 / 关联模块 / 可执行动作」，保存后立即命中；「有用 / 没用」反馈自动调权；
+  答不上来的问题自动进入「待学习」，一键带去教学页；
+  ③ 会干活：答案下方按知识附带「执行动作」（重启打印后台服务、清理临时文件、刷新 DNS、重启资源管理器、重置网络协议栈、
+  打开磁盘清理 / 设备管理器）与「打开模块」，执行前二次确认，结果写入操作审计；
+  ④ 会看现场：问「体检一下 / 电脑状态」时实时读取磁盘、内存、打印机、Spooler 状态并给出针对性建议；
+  ⑤ 启动自检与兼容性自检同步覆盖智能问答（知识库加载 + 匹配自检），模块总数 11 → 12
+
+- **v8.2**（2026-12-22）运行库医生「诊断 → 方案 → 一键修复」闭环（exe 与网页版同步）：
+  ① 缺失依赖诊断出缺失后，自动按缺失 DLL 归类生成修复方案（VC++ 2005-2022、DirectX 9、.NET Framework、UCRT、MSXML、
+  WebView2、COM/OCX 等），逐项标注「自动 / 手动」、涉及哪些 DLL；
+  ② 一键修复：自动从微软官方地址下载对应运行库安装包（缓存到 data\downloads / data\web\downloads），
+  静默安装并校验返回码，随后自动复检；老版本 VC++ 2005 / 2008 等无稳定直链的给出官方下载页；
+  ③ 运行库体检新增「修复方案」入口，按体检结果生成同一套方案；系统级操作沿用管理员提权、实时日志与操作审计
+
+- **v8.1**（2026-12-22）修卡死 + 新增第十一个模块「运行库医生」（RuntimeMedic，exe 与网页版同步）：
+  ① 打印雷达「创建打印机」不再卡死——`Add-Printer` 在 HP Universal 等驱动上会长时间不返回，改为子进程限时创建 +
+  轮询注册表里队列是否真的出现（出现即成功，一般 1~2 秒），超时再用 `printui.dll` 兜底，最后按实际状态判定成败；
+  安装窗口增加卡顿看护（20 秒提示、45 秒放开【关闭】、子进程退出即核对队列），同名队列直接视为已安装，不再改名；
+  网页版 `/api/printer/add` 同样加超时与状态校验；
+  ② 新增「运行库医生」：运行库体检（.NET 2.0/3.5/4.x、VC++ 2005-2022 双位数、UCRT、DirectX 9/11、MSXML6、WebView2、
+  6 个高频运行库 DLL、6 个 COM/OCX 组件，正常 / 注意 / 缺失三色标注，可导出 txt 报告）；一键修复（重新注册 DLL·OCX、
+  ngen 重建 .NET 缓存、修复系统 PATH、启用 .NET 3.5、DISM 修复组件存储、SFC 系统文件修复，后台异步 + 实时日志 + 审计）；
+  缺失依赖诊断（直接解析 exe/dll 的 PE 导入表，逐个核对能否找到，并指出该装哪个 VC++ / DirectX / .NET 运行库，
+  兼容 API 集与 32/64 位差异）；故障与下载（12 条常见报错对照 + 微软官方下载入口）
+
+- **v8.0**（2026-12-22）新增第十个模块「目录管家」（FolderSteward，exe 与网页版同步）：
+  ① 空间总览——读 User Shell Folders 列出桌面 / 文档 / 下载 / 图片 / 音乐 / 视频 / 收藏夹 / 保存的游戏 / AppData 等全部用户目录，
+  显示实际位置、大小、文件数与 Junction 状态，磁盘卡片展示各分区占用，默认勾选桌面 / 文档 / 下载；
+  ② 迁移向导——把选中的用户目录迁到其它磁盘，三种方式：改注册表重定向（推荐）、只建 Junction 兼容层（不动注册表）、
+  二者都做；复制后校验文件数与字节数，改完 User Shell Folders + Shell Folders 并广播设置变更、可选重启资源管理器即时生效；
+  ③ 迁移记录与回滚——记录写入 data\文件夹迁移记录.tsv，一键回滚（删 Junction → 复制回原位置 → 还原注册表 → 删除新位置）；
+  ④ 大文件与缓存——按阈值扫描大文件（可打开位置 / 移入回收站），识别临时目录、浏览器缓存、Windows 更新缓存等并可一键清理；
+  ⑤ 应用数据搬家——微信（3.x / 4.x）、QQ、企业微信、Chrome / Edge / Firefox 数据迁移，固定走 Junction 兼容层，程序无需改设置；
+  ⑥ 其他用户 / 整份 Profile——枚举所有用户配置（SID / 路径 / 是否登录），临时加载 NTUSER.DAT 只读查看他人已知目录并迁移（Junction），
+  整份 Profile 迁移用 robocopy /COPYALL 复制后改 ProfileImagePath，两次确认且禁止迁移当前登录用户
+
+- **v7.0**（2026-12-22）打印雷达「添加打印机」支持两种驱动来源（exe 与网页版同步）：
+  ① 本机已装驱动——直接枚举系统驱动库（`Win32_PrinterDriver`，与 `Get-PrinterDriver` 同源），
+  按型号自动匹配品牌，选一个已装驱动就能建队列，不必再准备 INF；
+  ② 本地 INF 驱动包——沿用驱动目录 / 厂商 `.zip` / `.exe` / `.cab` 解压找 INF 的流程。
+  「安装打印机」与「添加 USB 打印机」两个窗口都加了驱动来源切换；
+  网页版「添加网络打印机」同样可选本机驱动或现场装本地 INF / 驱动包，
+  服务端 `/api/printer/install` 装包后会自动从 INF 解析型号名并注册驱动（`Add-PrinterDriver`），
+  返回已注册的驱动名并在界面上自动选中
 - **v6.9**（2026-12-22）解决被杀毒软件拦截 PowerShell：新增进程内 PowerShell 引擎 `src\PsEngine.cs`，共享管家（SMB 权限 / 会话）、网络管家（无线开关与状态）、日志哨兵（事件日志采集）、系统修复（SFC / DISM / 还原点等脚本）、打印雷达（驱动安装与检测脚本，改由本程序 `--ps-run` 管理员宿主执行）全部改为在 exe 进程内直接运行脚本，不再启动 `powershell.exe`、不再出现「隐藏窗口 + ExecutionPolicy Bypass」的高危命令行；引擎装不起来时自动回落到原子进程方式，功能不受影响
 - **v6.8**（2026-12-22）第三批 / 第四批改进落地（exe 与网页版同步）：深色 / 浅色主题切换（顶栏月亮/太阳按钮，`data\设置.json` 与网页 localStorage 记住选择，模块页调色板全部改为动态引用）；表格列宽与排序状态按模块记忆；快捷键 F1 面板、Ctrl+F 搜索、Ctrl+R 刷新、Esc 返回；托盘常驻（最小化到托盘、右键菜单、USB 接入气泡提醒）；弹窗复选框文字截断修复；`--selfcheck` 覆盖九模块只读接口并输出通过率；崩溃日志 `logs\crash_*.txt` 与上次异常退出提示；一键体检改为后台执行；网页版新增本机会话令牌（`/api/*` 需 key，`启动网页版.exe` 自动带上）
 - **v6.7**（2026-12-22）网页版补上应用图标：新增 `web\assets\icons\app.ico`（复用 exe 的多尺寸图标）与 `index.html` 的 favicon 声明，本地服务把 `/favicon.ico` 由原来的 204 空响应改为直接输出图标字节，Edge 应用窗口标题栏不再是灰色地球，改为与 exe 一致的品牌图标

@@ -1,6 +1,6 @@
 ﻿// ============================================================
-//  运维总管 OpsMaster v6.9 —— 外壳（工具箱风格，对照图一 / 图二）
-//  · 左侧 60px 图标栏：首页 + 九个模块彩色图标 + 底部齿轮
+//  运维总管 OpsMaster v9.0 —— 外壳（工具箱风格，对照图一 / 图二）
+//  · 左侧 60px 图标栏：首页 + 十个模块彩色图标 + 底部齿轮
 //  · 顶部 44px 白色工具栏：应用标识 / 版本 / 当前模块胶囊 / 搜索框 / 窗口按钮
 //  · 首页：浅金渐变标题块 + 「全部模块 / 收藏」分段胶囊 + 模块卡片网格
 //  · 卡片：白底 + 1px 浅灰边 + 10px 小圆角 + 极淡阴影 + 右上角收藏星标
@@ -251,6 +251,8 @@ namespace Fusion
             TextBox tb = c as TextBox;
             ComboBox cb = c as ComboBox;
             if (tb == null && cb == null) return;
+            // Tag="plain"：模块自己画边框/背景的输入框（如智能问答的对话输入条），不再套统一高亮框
+            if (c.Tag is string && ((string)c.Tag) == "plain") return;
 
             object o;
             if (done.TryGetValue(c, out o)) return;
@@ -300,6 +302,19 @@ namespace Fusion
         public const int Setting = 10;  // 设置 / 关于
         public const int Search = 11;   // 搜索
         public const int Category = 12; // 四格（当前模块）
+        public const int FolderMove = 13; // 文件夹 + 箭头（目录管家）
+        public const int Pill = 14;       // 圆角方块 + 十字（运行库医生）
+        public const int Chat = 15;       // 对话气泡（智能问答）
+
+        // 模块序号 → 图标（首页卡片 / 左侧栏共用）：0 共享管家，1 智能问答，2~9 顺延，10 目录管家，11 运行库医生
+        public static int ForModule(int idx)
+        {
+            if (idx == 0) return Folder;
+            if (idx == 1) return Chat;
+            if (idx >= 2 && idx <= 9) return idx - 1;
+            if (idx == 10) return FolderMove;
+            return Pill;
+        }
 
         public static void Draw(Graphics g, int kind, Rectangle r, Color c, float width)
         {
@@ -464,6 +479,45 @@ namespace Fusion
                         using (GraphicsPath d = Gfx.Round(new Rectangle(10, 10, 6, 6), 1)) g.DrawPath(p, d);
                         break;
                     }
+                case 13: // 文件夹 + 迁移箭头（目录管家）
+                    {
+                        using (GraphicsPath tab = new GraphicsPath())
+                        {
+                            tab.AddLine(2.5f, 5.2f, 6.2f, 5.2f);
+                            tab.AddLine(6.2f, 5.2f, 8f, 7f);
+                            tab.AddLine(8f, 7f, 15.5f, 7f);
+                            g.DrawPath(p, tab);
+                        }
+                        using (GraphicsPath body = Gfx.Round(new Rectangle(2, 7, 14, 9), 2)) g.DrawPath(p, body);
+                        g.DrawLine(p, 5.6f, 11.6f, 11.8f, 11.6f);
+                        g.DrawLine(p, 9.4f, 9.2f, 11.8f, 11.6f);
+                        g.DrawLine(p, 9.4f, 14f, 11.8f, 11.6f);
+                        break;
+                    }
+                case 14: // 圆角方块 + 十字（运行库医生）
+                    {
+                        using (GraphicsPath body = Gfx.Round(new Rectangle(2, 2, 14, 14), 4)) g.DrawPath(p, body);
+                        g.DrawLine(p, 9f, 5.6f, 9f, 12.4f);
+                        g.DrawLine(p, 5.6f, 9f, 12.4f, 9f);
+                        break;
+                    }
+                case 15: // 对话气泡 + 三个点（智能问答）
+                    {
+                        using (GraphicsPath body = Gfx.Round(new Rectangle(2, 3, 14, 10), 3)) g.DrawPath(p, body);
+                        using (GraphicsPath tail = new GraphicsPath())
+                        {
+                            tail.AddLine(6.2f, 13f, 6.2f, 16.2f);
+                            tail.AddLine(6.2f, 16.2f, 9.6f, 13f);
+                            g.DrawPath(p, tail);
+                        }
+                        g.DrawLine(p, 6f, 8f, 6.2f, 8f);
+                        g.DrawLine(p, 9f, 8f, 9.2f, 8f);
+                        g.DrawLine(p, 12f, 8f, 12.2f, 8f);
+                        // 右上角小闪光：表示“会学习”
+                        g.DrawLine(p, 14.6f, 1.6f, 14.6f, 3.4f);
+                        g.DrawLine(p, 16.2f, 2.6f, 15.2f, 3.6f);
+                        break;
+                    }
             }
         }
     }
@@ -572,7 +626,8 @@ namespace Fusion
             for (int i = 0; i < Items.Length; i++)
             {
                 Color c = i < Pal.ModColors.Length ? Pal.ModColors[i] : Pal.Primary;
-                DrawSlot(g, ItemRect(i), i, c, SelectedIndex == i, hover == i);
+                int kind = Icons.ForModule(i);   // 0 共享管家，1 智能问答，其余按模块映射
+                DrawSlot(g, ItemRect(i), kind, c, SelectedIndex == i, hover == i);
             }
 
             Rectangle gr = GearRect;
@@ -613,7 +668,7 @@ namespace Fusion
         Form owner;
         int hover = -1;
         public string Title = "运维总管";
-        public string Ver = "v6.9";
+        public string Ver = "v9.0";
         public string Crumb = "首页";
         public string Hint = "";
         public TextBox Search;
@@ -1297,17 +1352,17 @@ namespace Fusion
                 TextRenderer.DrawText(g, "运维总管", tf, new Rectangle(r.X + 26, r.Y + 20, 320, 38), Pal.Text,
                     TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
             using (Font sf = Pal.FontUI(9.5F, FontStyle.Regular))
-                TextRenderer.DrawText(g, "OpsMaster · 九合一桌面运维工具箱", sf,
+                TextRenderer.DrawText(g, "OpsMaster · 十二合一桌面运维工具箱", sf,
                     new Rectangle(r.X + 27, r.Y + 60, 420, 20), Pal.Sub,
                     TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
             using (Font sf = Pal.FontUI(8.25F, FontStyle.Regular))
-                TextRenderer.DrawText(g, "共享管家 · 扫描搭档 · 打印雷达 · USB 值守 · 网络管家 · 日志哨兵 · 系统修复 · 驱动备份 · 注册表管理", sf,
+                TextRenderer.DrawText(g, "共享管家 · 智能问答 · 扫描搭档 · 打印雷达 · USB 值守 · 网络管家 · 日志哨兵 · 系统修复 · 驱动备份 · 注册表管理 · 目录管家 · 运行库医生", sf,
                     new Rectangle(r.X + 27, r.Y + 82, Math.Max(80, r.Width - 300), 18), Pal.Sub,
                     TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
 
             // 右侧版本 / 权限胶囊（管理员权限用绿色高光渲染）
             bool admin = Sys.IsAdmin;
-            string[] chips = new string[] { "v6.9", admin ? "管理员权限" : "普通权限" };
+            string[] chips = new string[] { "v9.0", admin ? "管理员权限" : "普通权限" };
             int right = r.Right - 22;
             for (int i = chips.Length - 1; i >= 0; i--)
             {
@@ -1453,7 +1508,7 @@ namespace Fusion
             using (GraphicsPath p = Gfx.Round(ib, 9))
             using (SolidBrush b = new SolidBrush(Color.FromArgb(30, tint)))
                 g.FillPath(b, p);
-            Icons.Draw(g, idx, new Rectangle(ib.X + 7, ib.Y + 7, 20, 20), tint, 1.55f);
+            Icons.Draw(g, Icons.ForModule(idx), new Rectangle(ib.X + 7, ib.Y + 7, 20, 20), tint, 1.55f);
 
             using (Font tf = Pal.FontUI(10F, FontStyle.Bold))
                 TextRenderer.DrawText(g, Titles[idx], tf, new Rectangle(r.X + 58, r.Y + 14, r.Width - 92, 20), Pal.Text,

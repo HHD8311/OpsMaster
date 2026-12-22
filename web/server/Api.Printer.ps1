@@ -3,6 +3,89 @@
 #  局域网发现 / 本机打印机 / 驱动安装
 # ═══════════════════════════════════════════════════════════
 
+# ── 从 INF 里解析出型号名（装完驱动包后用型号名向打印子系统注册驱动）──
+function Get-InfDriverNames([string]$inf, [int]$max = 60) {
+    $names = New-Object System.Collections.ArrayList
+    $lines = @()
+    try { $lines = @(Get-Content -LiteralPath $inf -Encoding Default -ErrorAction Stop) } catch { return @() }
+
+    $strings = @{}
+    $sections = @{}
+    $cur = ''
+    foreach ($raw in $lines) {
+        $t = $raw.Trim()
+        if ($t.Length -eq 0 -or $t.StartsWith(';')) { continue }
+        if ($t.StartsWith('[') -and $t.EndsWith(']')) {
+            $cur = $t.Substring(1, $t.Length - 2).Trim().ToLower()
+            if (-not $sections.ContainsKey($cur)) { $sections[$cur] = New-Object System.Collections.ArrayList }
+            continue
+        }
+        if ($cur -eq '') { continue }
+        [void]$sections[$cur].Add($t)
+    }
+
+    if ($sections.ContainsKey('strings')) {
+        foreach ($l in $sections['strings']) {
+            $i = $l.IndexOf('=')
+            if ($i -le 0) { continue }
+            $k = $l.Substring(0, $i).Trim().Trim('%').ToLower()
+            $v = $l.Substring($i + 1).Trim()
+            $j = $v.IndexOf(';')
+            if ($j -ge 0) { $v = $v.Substring(0, $j).Trim() }
+            if ($k) { $strings[$k] = $v }
+        }
+    }
+
+    # 把 %字符串键% 展开成真实文本
+    function Expand-Str([string]$s) {
+        if (-not $s) { return '' }
+        $out = $s
+        for ($n = 0; $n -lt 10; $n++) {
+            $m = [regex]::Match($out, '%([^%]+)%')
+            if (-not $m.Success) { break }
+            $key = $m.Groups[1].Value.ToLower()
+            if (-not $strings.ContainsKey($key)) { break }
+            $out = $out.Substring(0, $m.Index) + $strings[$key] + $out.Substring($m.Index + $m.Length)
+        }
+        return $out.Trim().Trim('"')
+    }
+
+    # [Manufacturer] 段里 = 右边第一段就是型号段名
+    $cand = New-Object System.Collections.ArrayList
+    foreach ($k in @($sections.Keys)) {
+        if ($k -notlike 'manufacturer*') { continue }
+        foreach ($l in $sections[$k]) {
+            $i = $l.IndexOf('=')
+            if ($i -le 0) { continue }
+            $rhs = $l.Substring($i + 1)
+            $j = $rhs.IndexOf(';')
+            if ($j -ge 0) { $rhs = $rhs.Substring(0, $j) }
+            $first = ($rhs -split ',')[0].Trim()
+            if ($first) { [void]$cand.Add($first.ToLower()) }
+        }
+    }
+    if ($sections.ContainsKey('models')) { [void]$cand.Add('models') }
+
+    $variants = @('', '.nt', '.ntx86', '.ntamd64', '.ntarm', '.ntarm64', '.ntia64')
+    foreach ($c in $cand) {
+        foreach ($sfx in $variants) {
+            $sn = $c + $sfx
+            if (-not $sections.ContainsKey($sn)) { continue }
+            foreach ($l in $sections[$sn]) {
+                $i = $l.IndexOf('=')
+                if ($i -le 0) { continue }
+                $left = $l.Substring(0, $i).Trim()
+                $name = Expand-Str $left
+                if ($name.Length -ge 2 -and $name.IndexOf('%') -lt 0 -and -not $names.Contains($name)) {
+                    [void]$names.Add($name)
+                }
+                if ($names.Count -ge $max) { break }
+            }
+        }
+    }
+    return @($names)
+}
+
 Register-Route 'GET' '/api/printer/local' {
     param($ctx)
     $items = @()
@@ -17,6 +100,67 @@ Register-Route 'GET' '/api/printer/local' {
         }
     }
     return OkJson ([pscustomobject]@{ items = @($items) })
+}
+
+# ── 建打印队列看护：Add-Printer 在部分驱动（HP Universal 等）上会长时间不返回，
+#    这里改成限时创建 + 以注册表里队列是否真的出现来判定，避免接口和页面一起卡住 ──
+function Test-PrintQueue([string]$name) {
+    if ([string]::IsNullOrWhiteSpace($name)) { return $false }
+    try { return (Test-Path -LiteralPath ('HKLM:\SYSTEM\CurrentControlSet\Control\Print\Printers\' + $name)) } catch { return $false }
+}
+
+function Add-PrintQueueSafe([string]$name, [string]$driver, [string]$port, [int]$waitSec = 90) {
+    if (Test-PrintQueue $name) { return $true }
+
+    $tmp = Join-Path ([IO.Path]::GetTempPath()) ('ops_queue_' + [Guid]::NewGuid().ToString('N') + '.ps1')
+    $n = ([string]$name).Replace("'", "''")
+    $d = ([string]$driver).Replace("'", "''")
+    $p = ([string]$port).Replace("'", "''")
+    $code = "`$ErrorActionPreference = 'Stop'`r`nAdd-Printer -Name '$n' -DriverName '$d' -PortName '$p'`r`nexit 0`r`n"
+    [IO.File]::WriteAllText($tmp, $code, (New-Object System.Text.UTF8Encoding($true)))
+
+    $psExe = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+    $proc = $null
+    try {
+        $proc = Start-Process -FilePath $psExe -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-NonInteractive', '-File', $tmp) -PassThru -WindowStyle Hidden
+        $deadline = (Get-Date).AddSeconds($waitSec)
+        while ((Get-Date) -lt $deadline) {
+            Start-Sleep -Milliseconds 600
+            if (Test-PrintQueue $name) { break }
+            try { if ($proc.HasExited) { break } } catch { }
+        }
+        if (Test-PrintQueue $name) {
+            try { if (-not $proc.HasExited) { $proc.Kill() } } catch { }
+            Start-Sleep -Milliseconds 400
+        } else {
+            try { if (-not $proc.HasExited) { $proc.Kill() } } catch { }
+        }
+    } catch { }
+
+    if (Test-PrintQueue $name) {
+        try { Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue } catch { }
+        return $true
+    }
+
+    # 兜底：printui.dll 方式再建一次
+    $infPath = ''
+    try { $dd = Get-PrinterDriver -Name $driver -ErrorAction SilentlyContinue; if ($dd) { $infPath = [string]$dd.InfPath } } catch { }
+    if ([string]::IsNullOrWhiteSpace($infPath) -or -not (Test-Path -LiteralPath $infPath)) { $infPath = Join-Path $env:SystemRoot 'inf\ntprint.inf' }
+    $argLine = 'printui.dll,PrintUIEntry /if /b "' + $name + '" /f "' + $infPath + '" /r "' + $port + '" /m "' + $driver + '"'
+    try {
+        $p2 = Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\rundll32.exe') -ArgumentList $argLine -PassThru -WindowStyle Hidden
+        $deadline2 = (Get-Date).AddSeconds(45)
+        while ((Get-Date) -lt $deadline2) {
+            Start-Sleep -Milliseconds 600
+            if (Test-PrintQueue $name) { break }
+            try { if ($p2.HasExited) { break } } catch { }
+        }
+        if (-not (Test-PrintQueue $name)) { try { $p2.Kill() } catch { } }
+        Start-Sleep -Milliseconds 400
+    } catch { }
+
+    try { Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue } catch { }
+    return (Test-PrintQueue $name)
 }
 
 Register-Route 'GET' '/api/printer/drivers' {
@@ -76,17 +220,41 @@ Register-Route 'POST' '/api/printer/default' {
 Register-Route 'POST' '/api/printer/install' {
     param($ctx)
     $inf = ([string](B $ctx 'inf' '')).Trim()
+    $name = ([string](B $ctx 'name' '')).Trim()
     if ([string]::IsNullOrWhiteSpace($inf)) { throw '请选择 INF 文件或驱动目录' }
+    $target = $inf
     if (Test-Path -LiteralPath $inf -PathType Container) {
         $infs = @(Get-ChildItem -LiteralPath $inf -Filter *.inf -File -ErrorAction SilentlyContinue)
         if ($infs.Count -eq 0) { throw "目录中没有 INF：$inf" }
+        $target = $infs[0].FullName
     } elseif (-not (Test-Path -LiteralPath $inf -PathType Leaf)) {
         throw "文件不存在：$inf"
     }
-    $r = Invoke-Native 'pnputil.exe' "/add-driver `"$inf`" /install" 600000
+    $r = Invoke-Native 'pnputil.exe' "/add-driver `"$target`" /install" 600000
     $out = ConvertTo-PlainText ($r.out + "`r`n" + $r.err)
-    Write-SrvLog "安装驱动 $inf 返回码 $($r.code)"
-    return OkJson ([pscustomobject]@{ inf = $inf; code = $r.code; output = $out; success = ($r.code -eq 0) })
+    $ok = ($r.code -eq 0 -or $r.code -eq 3010)
+
+    # 装进驱动库后还要向打印子系统注册，否则「添加打印机」里选不到这个驱动
+    $driver = ''
+    if ($ok) {
+        $cands = @()
+        if ($name) { $cands = @($name) }
+        else { $cands = @(Get-InfDriverNames $target) }
+        foreach ($c in ($cands | Select-Object -First 8)) {
+            if (Get-PrinterDriver -Name $c -ErrorAction SilentlyContinue) { $driver = $c; break }
+            try {
+                try { Add-PrinterDriver -Name $c -InfPath $target -ErrorAction Stop }
+                catch { Add-PrinterDriver -Name $c -ErrorAction Stop }
+                $driver = $c
+                break
+            } catch { $out += "`r`n注册驱动 $c 失败：$($_.Exception.Message)" }
+        }
+        if ($driver) { $out += "`r`n已注册打印机驱动：$driver" }
+        elseif ($cands.Count -eq 0) { $out += "`r`n没有从 INF 里解析到型号名，请改用「添加网络打印机」里已有的驱动，或在主程序里安装。" }
+    }
+
+    Write-SrvLog "安装驱动 $target 返回码 $($r.code) 注册驱动 $driver"
+    return OkJson ([pscustomobject]@{ inf = $target; code = $r.code; output = $out; success = $ok; driver = $driver })
 }
 
 Register-Route 'POST' '/api/printer/extract' {
@@ -169,8 +337,10 @@ Register-Route 'POST' '/api/printer/add' {
     if (-not (Get-PrinterPort -Name $portName -ErrorAction SilentlyContinue)) {
         Add-PrinterPort -Name $portName -PrinterHostAddress $ip -ErrorAction Stop
     }
-    if (Get-Printer -Name $name -ErrorAction SilentlyContinue) { throw "打印机名称已存在：$name" }
-    Add-Printer -Name $name -DriverName $driver -PortName $portName -ErrorAction Stop
+    if (Test-PrintQueue $name) { throw "打印机名称已存在：$name" }
+    if (-not (Add-PrintQueueSafe $name $driver $portName)) {
+        throw "创建打印队列失败：打印后台超过 90 秒没有建出队列。可重启 Print Spooler 服务后重试，或用 exe 版「打印雷达」再试一次"
+    }
     return OkJson ([pscustomobject]@{ name = $name; ip = $ip; port = $portName; driver = $driver })
 }
 

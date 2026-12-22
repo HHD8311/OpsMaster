@@ -1175,3 +1175,102 @@ table.grid tr.empty-row td {
     .crumb { display: none; }
     .tb-search { flex: 1; width: auto; }
 }
+
+/* ═══════════════════════════════════════════════════════════
+   智能问答 SmartAssist（v8.3）—— 对话气泡 / 快捷提问 / 教它表单
+   ═══════════════════════════════════════════════════════════ */
+.asst-stats { display: flex; flex-wrap: wrap; gap: 8px; padding: 2px 0 8px; }
+.asst-pill { display: inline-flex; align-items: center; height: 24px; padding: 0 11px; border-radius: 12px;
+             border: 1px solid var(--line); background: var(--card); color: var(--sub); font-size: 11px; }
+.asst-pill.ok { border-color: var(--ok-line); color: var(--ok-text); background: var(--ok-bg); }
+.asst-pill.warn { border-color: var(--warn-line); color: var(--warn-text); background: var(--warn-bg); }
+.asst-view { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 10px; }
+.asst-wrap { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 8px; }
+.asst-quick { display: flex; align-items: flex-start; gap: 8px; }
+.asst-quick-label { font-size: 11px; color: var(--sub); line-height: 28px; white-space: nowrap; }
+.asst-chips { display: flex; flex-wrap: wrap; gap: 7px; }
+.asst-chip { height: 28px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--line);
+             background: var(--card); color: var(--text); font-size: 11.5px; cursor: pointer;
+             font-family: var(--font); transition: border-color .12s, transform .12s; }
+.asst-chip:hover { border-color: var(--card-hover-line); transform: translateY(-1px); }
+.asst-chat { flex: 1; min-height: 240px; overflow: auto; display: flex; flex-direction: column; gap: 10px;
+             padding: 4px 2px 8px; }
+.asst-msg { max-width: min(880px, 86%); border: 1px solid var(--line); background: var(--card);
+            border-radius: 12px; padding: 11px 14px 10px; box-shadow: var(--shadow); position: relative; }
+.asst-msg.user { align-self: flex-end; background: var(--sel); border-color: var(--hero-line);
+                 max-width: min(760px, 76%); }
+.asst-head { font-size: 12.5px; font-weight: 700; color: var(--text); }
+.asst-note { font-size: 10.5px; color: var(--sub); margin-top: 3px; }
+.asst-body { font-size: 12.5px; line-height: 1.85; color: var(--text); margin-top: 6px; white-space: pre-wrap; word-break: break-word; }
+.asst-acts { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 10px; }
+.asst-rel { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-top: 8px;
+            font-size: 11px; color: var(--sub); }
+.asst-link { border: 0; background: transparent; color: var(--primary-d); font-size: 11px;
+             cursor: pointer; padding: 2px 4px; font-family: var(--font); }
+.asst-link:hover { text-decoration: underline; }
+.asst-input { display: flex; align-items: stretch; gap: 10px; border: 1px solid var(--line);
+              background: var(--card); border-radius: 12px; padding: 10px 12px; box-shadow: var(--shadow); }
+.asst-input textarea { flex: 1; border: 0; outline: none; resize: none; background: transparent;
+                       color: var(--text); font-family: var(--font); font-size: 12.5px; line-height: 1.8; min-height: 46px; }
+.asst-input-side { display: flex; flex-direction: column; align-items: stretch; justify-content: center; gap: 4px; width: 108px; }
+.asst-input-side .hint { text-align: center; font-size: 10px; }
+.asst-teach { padding: 16px 18px; display: flex; flex-direction: column; gap: 10px; overflow: auto; }
+.asst-field { display: flex; flex-direction: column; gap: 5px; font-size: 11px; color: var(--sub); }
+.asst-field input, .asst-field textarea, .asst-field select {
+    border: 1.3px solid var(--field-line); background: var(--field-bg); color: var(--text);
+    border-radius: 7px; padding: 7px 9px; font-family: var(--font); font-size: 12.5px; outline: none; }
+.asst-field input:focus, .asst-field textarea:focus, .asst-field select:focus {
+    border-color: var(--primary); box-shadow: 0 0 0 3px rgba(232, 163, 61, .16); }
+.asst-field textarea { resize: vertical; line-height: 1.8; }
+.asst-two { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.asst-top { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.asst-search { height: 28px; width: 220px; border: 1.3px solid var(--field-line); background: var(--field-bg);
+               color: var(--text); border-radius: 7px; padding: 0 9px; font-size: 12px; font-family: var(--font); outline: none; }
+.asst-search:focus { border-color: var(--primary); box-shadow: 0 0 0 3px rgba(232, 163, 61, .16); }
+.asst-table { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.asst-pre { margin: 0; white-space: pre-wrap; word-break: break-word; font-family: var(--font);
+            font-size: 12.5px; line-height: 1.85; color: var(--text); max-height: 420px; overflow: auto; }
+
+/* ═══════════════════════════════════════════════════════════
+   智能问答 v9.0 —— 千问式对话界面（覆盖旧版气泡样式）
+   ═══════════════════════════════════════════════════════════ */
+.asst-wrap { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.asst-chat { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: 26px;
+             width: 100%; max-width: 920px; margin: 0 auto; padding: 8px 6px 18px; }
+.asst-hero { text-align: center; padding: 34px 10px 6px; }
+.asst-hero-title { font-size: 24px; font-weight: 700; color: var(--text); letter-spacing: .5px; }
+.asst-hero-sub { font-size: 12.5px; color: var(--sub); margin-top: 8px; }
+.asst-cards { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin: 26px auto 0; max-width: 900px; }
+.asst-card { text-align: left; border: 1px solid var(--line); background: var(--card); border-radius: 12px;
+             padding: 12px 14px; cursor: pointer; font-family: var(--font); transition: border-color .15s, transform .15s, box-shadow .15s; }
+.asst-card:hover { border-color: var(--primary); transform: translateY(-1px); box-shadow: var(--shadow); }
+.asst-card b { display: block; font-size: 12.5px; color: var(--text); font-weight: 600; }
+.asst-card em { display: block; font-style: normal; font-size: 10.5px; color: var(--sub); margin-top: 4px; }
+.asst-hero-note { font-size: 10.5px; color: var(--sub); margin-top: 18px; }
+.asst-row { display: flex; gap: 10px; align-items: flex-start; width: 100%; }
+.asst-row.user { justify-content: flex-end; }
+.asst-avatar { width: 30px; height: 30px; border-radius: 50%; flex: 0 0 30px; margin-top: 2px;
+               background: linear-gradient(135deg, var(--primary), var(--primary-d)); color: #fff;
+               display: flex; align-items: center; justify-content: center; }
+.asst-msg { background: transparent; border: 0; box-shadow: none; padding: 0; border-radius: 0;
+            max-width: min(820px, calc(100% - 42px)); }
+.asst-msg.user { background: var(--sel); border: 1px solid var(--hero-line); border-radius: 14px;
+                 padding: 10px 14px; max-width: min(640px, 82%); }
+.asst-row .asst-head { font-size: 11.5px; font-weight: 700; color: var(--primary-d); }
+.asst-msg.user .asst-head { color: var(--sub); text-align: right; }
+.asst-body { font-size: 13px; line-height: 1.9; margin-top: 5px; }
+.asst-note { margin-top: 4px; }
+.asst-acts { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 10px; }
+.asst-rel { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-top: 8px; font-size: 11px; color: var(--sub); }
+.asst-composer { display: flex; align-items: flex-end; gap: 8px; width: 100%; max-width: 900px; margin: 0 auto;
+                 border: 1px solid var(--line); border-radius: 16px; background: var(--card); padding: 10px 12px;
+                 box-shadow: var(--shadow); }
+.asst-composer textarea { flex: 1; min-height: 44px; max-height: 120px; resize: none; border: 0; outline: none;
+                          background: transparent; color: var(--text); font-family: var(--font); font-size: 13px;
+                          line-height: 1.7; }
+.asst-send { width: 38px; height: 38px; border-radius: 50%; border: 0; flex: 0 0 38px; cursor: pointer;
+             background: var(--primary); color: #fff; display: flex; align-items: center; justify-content: center;
+             transition: background .15s, transform .15s; }
+.asst-send:hover { background: var(--primary-d); transform: translateY(-1px); }
+.asst-composer-hint { width: 100%; max-width: 900px; margin: 6px auto 0; text-align: center; font-size: 10px; color: var(--sub); }
+@media (max-width: 980px) { .asst-cards { grid-template-columns: repeat(2, 1fr); } .asst-hero-title { font-size: 20px; } }

@@ -117,6 +117,7 @@ namespace Fusion
         {
             bool next = !Pal.IsDark;
             OpsSettings.SetFlag("dark", next);
+            Pal.Apply(next);            // v9.0 修复：必须立即套用新调色板，否则重建出来还是旧主题（点了没反应）
             RestartPage = page;
             RestartRequested = true;
             if (owner != null) owner.Close();
@@ -396,8 +397,9 @@ namespace Fusion
 
         public static void Init(Form f)
         {
-            if (f == null || ni != null) return;
-            main = f;
+            if (f == null) return;
+            main = f;                   // v9.0：主题切换会重建主窗体，托盘菜单要跟着指向新窗口
+            if (ni != null) return;
             try
             {
                 ni = new NotifyIcon();
@@ -411,6 +413,9 @@ namespace Fusion
                 m.Items.Add("任务中心", null, delegate { Restore(); OpenForm(new TaskCenterForm()); });
                 m.Items.Add("操作审计", null, delegate { Restore(); OpenForm(new AuditForm(null)); });
                 m.Items.Add("一键体检", null, delegate { Restore(); Checkup.Run(main); });
+                m.Items.Add(new ToolStripSeparator());
+                m.Items.Add("检查更新", null, delegate { Updater.Check(main, false); });
+                m.Items.Add("关于", null, delegate { using (AboutForm af = new AboutForm()) af.ShowDialog(main); });
                 m.Items.Add(new ToolStripSeparator());
                 m.Items.Add("退出", null, delegate
                 {

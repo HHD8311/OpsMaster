@@ -30,6 +30,121 @@ namespace PrinterFinder
         }
     }
 
+    // ============================ 建队列看护 ============================
+    // Add-Printer 在部分驱动（尤其是 HP Universal 这类会联网探测设备的驱动）上会长时间不返回，
+    // 脚本里直接调用会让「安装打印机」窗口一直停在第 3 步。这里改成：
+    //   1) 先看注册表里队列是否已经存在（纯本地读取，不会阻塞）
+    //   2) 交给子进程限时创建，超时就杀掉
+    //   3) 无论子进程怎么结束，都以「打印后台实际有没有这个队列」判定成功与否
+    //   4) 还不行再用 printui.dll 兜底一次
+    internal static class QueueTool
+    {
+        // 直接拼进安装脚本里的 PowerShell 函数定义（脚本里已定义 $logDir 和 W）
+        public const string PsHelper = @"
+# ── 建队列看护：限时创建 + 以实际状态判定，避免 Add-Printer 无响应把界面挂死 ──
+$dq = [char]34
+$sq = [char]39
+function Test-QueueReal([string]$n) {
+    if ([string]::IsNullOrWhiteSpace($n)) { return $false }
+    try { return (Test-Path -LiteralPath ('HKLM:\SYSTEM\CurrentControlSet\Control\Print\Printers\' + $n)) } catch { return $false }
+}
+function New-QueueSafe([string]$qName, [string]$qDriver, [string]$qPort) {
+    if (Test-QueueReal $qName) {
+        W ('  队列已存在：' + $qName + '，无需重复创建')
+        return $true
+    }
+    $psExe = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+    $sub = Join-Path $logDir ('queue_' + [Guid]::NewGuid().ToString('N') + '.ps1')
+    $tpl = @'
+$ErrorActionPreference = 'Stop'
+Add-Printer -Name '__Q__' -DriverName '__D__' -PortName '__P__'
+exit 0
+'@
+    $q1 = [string]$qName
+    $q2 = [string]$qDriver
+    $q3 = [string]$qPort
+    $q1 = $q1.Replace([string]$sq, [string]($sq + $sq))
+    $q2 = $q2.Replace([string]$sq, [string]($sq + $sq))
+    $q3 = $q3.Replace([string]$sq, [string]($sq + $sq))
+    $code = $tpl.Replace('__Q__', $q1).Replace('__D__', $q2).Replace('__P__', $q3)
+    try { [System.IO.File]::WriteAllText($sub, $code, (New-Object System.Text.UTF8Encoding($true))) }
+    catch { W ('  写创建脚本失败：' + $_.Exception.Message); return $false }
+
+    $outF = Join-Path $logDir 'queue_out.txt'
+    $errF = Join-Path $logDir 'queue_err.txt'
+    foreach ($f in @($outF, $errF)) { try { if (Test-Path -LiteralPath $f) { Remove-Item -LiteralPath $f -Force -ErrorAction SilentlyContinue } } catch { } }
+    try {
+        $pr = Start-Process -FilePath $psExe -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-NonInteractive', '-File', $sub) -PassThru -WindowStyle Hidden -RedirectStandardOutput $outF -RedirectStandardError $errF
+        W '  已交给打印后台服务创建队列（队列一出现就继续，最多等 90 秒）…'
+        $deadline = (Get-Date).AddSeconds(90)
+        while ((Get-Date) -lt $deadline) {
+            Start-Sleep -Milliseconds 600
+            if (Test-QueueReal $qName) { break }
+            try { if ($pr.HasExited) { break } } catch { }
+        }
+        if (Test-QueueReal $qName) {
+            W '  队列已出现，创建完成'
+            try { if (-not $pr.HasExited) { $pr.Kill() } } catch { }
+            Start-Sleep -Milliseconds 400
+        } else {
+            W '  90 秒内没查到队列，结束后台创建进程（下一步改用 printui 方式）'
+            try { $pr.Kill() } catch { }
+        }
+    } catch { W ('  启动后台创建进程失败：' + $_.Exception.Message) }
+
+    if (Test-QueueReal $qName) {
+        try { Remove-Item -LiteralPath $sub -Force -ErrorAction SilentlyContinue } catch { }
+        return $true
+    }
+
+    foreach ($f in @($errF, $outF)) {
+        try {
+            if (Test-Path -LiteralPath $f) {
+                $t = (Get-Content -LiteralPath $f -Raw -ErrorAction SilentlyContinue)
+                if ($t -and $t.Trim().Length -gt 0) { W ('  ' + $t.Trim()) }
+            }
+        } catch { }
+    }
+
+    W '  改用 printui 方式再建一次…'
+    $infPath = ''
+    try { $dd = Get-PrinterDriver -Name $qDriver -ErrorAction SilentlyContinue; if ($dd) { $infPath = [string]$dd.InfPath } } catch { }
+    if ([string]::IsNullOrWhiteSpace($infPath) -or -not (Test-Path -LiteralPath $infPath)) { $infPath = Join-Path $env:SystemRoot 'inf\ntprint.inf' }
+    $argLine = 'printui.dll,PrintUIEntry /if /b ' + $dq + $qName + $dq + ' /f ' + $dq + $infPath + $dq + ' /r ' + $dq + $qPort + $dq + ' /m ' + $dq + $qDriver + $dq
+    try {
+        $p2 = Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\rundll32.exe') -ArgumentList $argLine -PassThru -WindowStyle Hidden
+        $deadline2 = (Get-Date).AddSeconds(45)
+        while ((Get-Date) -lt $deadline2) {
+            Start-Sleep -Milliseconds 600
+            if (Test-QueueReal $qName) { break }
+            try { if ($p2.HasExited) { break } } catch { }
+        }
+        if (-not (Test-QueueReal $qName)) {
+            W '  printui 45 秒内没建出队列'
+            try { $p2.Kill() } catch { }
+        }
+        Start-Sleep -Milliseconds 500
+    } catch { W ('  printui 方式失败：' + $_.Exception.Message) }
+    try { Remove-Item -LiteralPath $sub -Force -ErrorAction SilentlyContinue } catch { }
+    return (Test-QueueReal $qName)
+}
+
+";
+
+        /// <summary>注册表里是否已有这台打印队列（纯本地读取，不会被打印后台卡住）</summary>
+        public static bool Exists(string name)
+        {
+            if (string.IsNullOrEmpty(name)) return false;
+            try
+            {
+                using (Microsoft.Win32.RegistryKey k = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(
+                    @"SYSTEM\CurrentControlSet\Control\Print\Printers\" + name))
+                    return k != null;
+            }
+            catch { return false; }
+        }
+    }
+
     // ============================ 数据模型 ============================
 
     public class BrandInfo
@@ -3841,6 +3956,104 @@ namespace PrinterFinder
         }
     }
 
+    /// <summary>系统驱动库里已经安装好的打印机驱动（不依赖 INF 就能建队列）</summary>
+    public class InstalledDriver
+    {
+        public string Name = "";
+        public string Manufacturer = "";
+        public string Platform = "";
+        public string Ver = "";
+        public string InfPath = "";
+
+        public string Detail
+        {
+            get
+            {
+                string s = Manufacturer.Length > 0 ? Manufacturer : "厂商未知";
+                if (Platform.Length > 0) s += "  ·  " + Platform;
+                if (Ver.Length > 0) s += "  ·  V" + Ver;
+                return s;
+            }
+        }
+
+        public override string ToString()
+        {
+            return Name + "    " + Detail;
+        }
+    }
+
+    public static class InstalledDrivers
+    {
+        /// <summary>枚举本机驱动库里已安装的打印机驱动（Win32_PrinterDriver，和 Get-PrinterDriver 同源）</summary>
+        public static List<InstalledDriver> Load()
+        {
+            List<InstalledDriver> list = new List<InstalledDriver>();
+            Dictionary<string, bool> seen = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+            try
+            {
+                // 注意：Win32_PrinterDriver 没有 Manufacturer 属性，写进 SELECT 会被判为无效查询
+                using (System.Management.ManagementObjectSearcher s =
+                    new System.Management.ManagementObjectSearcher(
+                        "SELECT Name, DriverPath, SupportedPlatform, Version FROM Win32_PrinterDriver"))
+                {
+                    foreach (System.Management.ManagementObject mo in s.Get())
+                    {
+                        string full = Convert.ToString(mo["Name"]);
+                        string name = BaseName(full);
+                        if (name.Length == 0 || seen.ContainsKey(name)) continue;
+                        seen[name] = true;
+
+                        InstalledDriver d = new InstalledDriver();
+                        d.Name = name;
+                        d.Platform = (Convert.ToString(mo["SupportedPlatform"]) ?? "").Trim();
+                        d.Ver = (Convert.ToString(mo["Version"]) ?? "").Trim();
+                        d.InfPath = (Convert.ToString(mo["DriverPath"]) ?? "").Trim();
+                        BrandInfo b = BrandDb.Match(name);
+                        d.Manufacturer = b == null ? "" : b.Name;
+                        list.Add(d);
+                    }
+                }
+            }
+            catch { }
+
+            list.Sort(delegate(InstalledDriver a, InstalledDriver b)
+            {
+                return string.Compare(a.Name, b.Name, StringComparison.OrdinalIgnoreCase);
+            });
+            return list;
+        }
+
+        /// <summary>Win32_PrinterDriver 里的 Name 形如 "HP LaserJet 1020,3,Windows x64"，取逗号前的驱动名</summary>
+        public static string BaseName(string full)
+        {
+            if (string.IsNullOrEmpty(full)) return "";
+            Match m = Regex.Match(full, @"^(.*?),\s*\d+\s*,[^,]*$");
+            if (m.Success) return m.Groups[1].Value.Trim();
+            return full.Trim();
+        }
+
+        /// <summary>按型号给驱动打个分，用于自动选中最像的那一个</summary>
+        public static InstalledDriver Best(List<InstalledDriver> all, string model)
+        {
+            if (all == null || all.Count == 0) return null;
+            BrandInfo target = BrandDb.Match(model);
+            InstalledDriver best = all[0];
+            int bestScore = int.MinValue;
+            foreach (InstalledDriver d in all)
+            {
+                int s = InfTool.Score(d.Name, model);
+                if (d.Platform.Length > 0 && d.Platform.IndexOf("x64", StringComparison.OrdinalIgnoreCase) >= 0) s += 20;
+                if (target != null && target.En != null && target.En.Length > 0)
+                {
+                    BrandInfo b = BrandDb.Match(d.Name);
+                    if (b != null && b.En == target.En) s += 60;
+                }
+                if (s > bestScore) { bestScore = s; best = d; }
+            }
+            return best;
+        }
+    }
+
     // ============================ INF 与安装 ============================
 
     public class InfInfo
@@ -4513,14 +4726,18 @@ namespace PrinterFinder
     {
         private Panel _body;
         private ListView _lvDev;
-        private Label _lblDevHint, _lblPort;
-        private RoundButton _btnRefreshDev, _btnBrowse, _btnOpenDir, _btnRescan, _btnInstall, _btnClose;
+        private Label _lblDevHint, _lblPort, _lblLocal, _lblLocalHint, _lblDir, _lblInfName, _lblModel;
+        private RoundButton _btnRefreshDev, _btnBrowse, _btnOpenDir, _btnRescan, _btnInstall, _btnClose, _btnRefreshLocal;
         private TextBox _txtDir, _txtQueue, _txtLog;
-        private ComboBox _cmbInf, _cmbDriver;
+        private ComboBox _cmbInf, _cmbDriver, _cmbLocal;
+        private RadioButton _rbInstalled, _rbInf;
         private CheckBox _chkDefault, _chkTest;
         private List<UsbPrinter> _devs = new List<UsbPrinter>();
         private List<string> _ports = new List<string>();
         private List<InfInfo> _infs = new List<InfInfo>();
+        private List<InstalledDriver> _localDrivers = new List<InstalledDriver>();
+        private readonly List<Control> _infCtrls = new List<Control>();
+        private readonly List<Control> _localCtrls = new List<Control>();
         private UsbPrinter _dev;
         private bool _loading;
         private bool _running;
@@ -4529,6 +4746,9 @@ namespace PrinterFinder
         private System.Diagnostics.Process _proc;
         private string _logPath, _scriptPath;
         private long _logRead;
+        private long _idleSince;     // 上次读到新日志的时间（卡顿看护）
+        private int _stallStep;
+        private long _exitTick;
 
         public UsbInstallForm()
         {
@@ -4600,47 +4820,105 @@ namespace PrinterFinder
             };
             body.Controls.Add(_lblDevHint);
 
-            body.Controls.Add(NewLabel("驱动目录", 20, 222));
-            _txtDir = new TextBox { Location = new Point(100, 218), Width = 600, BackColor = Color.White, ForeColor = Ui.Text, BorderStyle = BorderStyle.FixedSingle };
-            _btnBrowse = new RoundButton { Text = "选择...", Location = new Point(710, 216), Size = new Size(76, 28) };
-            _btnOpenDir = new RoundButton { Text = "打开目录", Location = new Point(794, 216), Size = new Size(90, 28) };
+            // ---------- 驱动来源 ----------
+            body.Controls.Add(NewLabel("驱动来源", 20, 222));
+            _rbInstalled = new RadioButton
+            {
+                Text = "本机已装驱动",
+                Location = new Point(100, 219),
+                AutoSize = true,
+                ForeColor = Ui.Text,
+                BackColor = Ui.Card
+            };
+            _rbInf = new RadioButton
+            {
+                Text = "本地 INF 驱动包",
+                Location = new Point(222, 219),
+                AutoSize = true,
+                ForeColor = Ui.Text,
+                BackColor = Ui.Card
+            };
+            body.Controls.Add(_rbInstalled);
+            body.Controls.Add(_rbInf);
+
+            // ---------- 方式一：本机驱动库 ----------
+            _lblLocal = NewLabel("本机驱动", 20, 260);
+            _cmbLocal = new ComboBox { Location = new Point(100, 256), Width = 600, DropDownStyle = ComboBoxStyle.DropDownList };
+            _btnRefreshLocal = new RoundButton { Text = "刷新驱动库", Location = new Point(710, 254), Size = new Size(174, 28) };
+            _lblLocalHint = new Label
+            {
+                AutoSize = false,
+                Location = new Point(100, 294),
+                Size = new Size(600, 34),
+                Text = "用驱动库里已安装的打印机驱动，直接在该 USB 端口上建队列，不需要 INF。",
+                ForeColor = Ui.SubText,
+                BackColor = Ui.Card
+            };
+            body.Controls.Add(_lblLocal);
+            body.Controls.Add(_cmbLocal);
+            body.Controls.Add(_btnRefreshLocal);
+            body.Controls.Add(_lblLocalHint);
+
+            // ---------- 方式二：本地 INF 驱动包 ----------
+            _lblDir = NewLabel("驱动目录", 20, 260);
+            _txtDir = new TextBox { Location = new Point(100, 256), Width = 600, BackColor = Color.White, ForeColor = Ui.Text, BorderStyle = BorderStyle.FixedSingle };
+            _btnBrowse = new RoundButton { Text = "选择...", Location = new Point(710, 254), Size = new Size(76, 28) };
+            _btnOpenDir = new RoundButton { Text = "打开目录", Location = new Point(794, 254), Size = new Size(90, 28) };
+            body.Controls.Add(_lblDir);
             body.Controls.Add(_txtDir);
             body.Controls.Add(_btnBrowse);
             body.Controls.Add(_btnOpenDir);
 
-            body.Controls.Add(NewLabel("INF 文件", 20, 260));
-            _cmbInf = new ComboBox { Location = new Point(100, 256), Width = 600, DropDownStyle = ComboBoxStyle.DropDownList };
-            _btnRescan = new RoundButton { Text = "重新扫描", Location = new Point(710, 254), Size = new Size(174, 28) };
+            _lblInfName = NewLabel("INF 文件", 20, 298);
+            _cmbInf = new ComboBox { Location = new Point(100, 294), Width = 600, DropDownStyle = ComboBoxStyle.DropDownList };
+            _btnRescan = new RoundButton { Text = "重新扫描", Location = new Point(710, 292), Size = new Size(174, 28) };
+            body.Controls.Add(_lblInfName);
             body.Controls.Add(_cmbInf);
             body.Controls.Add(_btnRescan);
 
-            body.Controls.Add(NewLabel("驱动型号", 20, 298));
-            _cmbDriver = new ComboBox { Location = new Point(100, 294), Width = 600, DropDownStyle = ComboBoxStyle.DropDown };
+            _lblModel = NewLabel("驱动型号", 20, 336);
+            _cmbDriver = new ComboBox { Location = new Point(100, 332), Width = 600, DropDownStyle = ComboBoxStyle.DropDown };
+            body.Controls.Add(_lblModel);
             body.Controls.Add(_cmbDriver);
 
-            body.Controls.Add(NewLabel("打印机名", 20, 336));
-            _txtQueue = new TextBox { Location = new Point(100, 332), Width = 600, BackColor = Color.White, ForeColor = Ui.Text, BorderStyle = BorderStyle.FixedSingle };
+            _infCtrls.Add(_lblDir);
+            _infCtrls.Add(_txtDir);
+            _infCtrls.Add(_btnBrowse);
+            _infCtrls.Add(_btnOpenDir);
+            _infCtrls.Add(_lblInfName);
+            _infCtrls.Add(_cmbInf);
+            _infCtrls.Add(_btnRescan);
+            _infCtrls.Add(_lblModel);
+            _infCtrls.Add(_cmbDriver);
+
+            _localCtrls.Add(_lblLocal);
+            _localCtrls.Add(_cmbLocal);
+            _localCtrls.Add(_btnRefreshLocal);
+            _localCtrls.Add(_lblLocalHint);
+
+            body.Controls.Add(NewLabel("打印机名", 20, 374));
+            _txtQueue = new TextBox { Location = new Point(100, 370), Width = 600, BackColor = Color.White, ForeColor = Ui.Text, BorderStyle = BorderStyle.FixedSingle };
             body.Controls.Add(_txtQueue);
 
-            body.Controls.Add(NewLabel("端口", 20, 374));
+            body.Controls.Add(NewLabel("端口", 20, 412));
             _lblPort = new Label
             {
                 AutoSize = true,
-                Location = new Point(100, 374),
+                Location = new Point(100, 412),
                 ForeColor = Ui.SubText,
                 BackColor = Ui.Card,
                 Text = "安装时自动选择可用的 USB 端口"
             };
             body.Controls.Add(_lblPort);
 
-            _chkDefault = new CheckBox { Text = "安装后设为默认打印机", Location = new Point(100, 404), AutoSize = true, ForeColor = Ui.Text, BackColor = Ui.Card };
-            _chkTest = new CheckBox { Text = "安装后打印测试页", Location = new Point(280, 404), AutoSize = true, ForeColor = Ui.Text, BackColor = Ui.Card };
+            _chkDefault = new CheckBox { Text = "安装后设为默认打印机", Location = new Point(100, 442), AutoSize = true, ForeColor = Ui.Text, BackColor = Ui.Card };
+            _chkTest = new CheckBox { Text = "安装后打印测试页", Location = new Point(280, 442), AutoSize = true, ForeColor = Ui.Text, BackColor = Ui.Card };
             body.Controls.Add(_chkDefault);
             body.Controls.Add(_chkTest);
 
             _txtLog = new TextBox
             {
-                Location = new Point(20, 442),
+                Location = new Point(20, 480),
                 Multiline = true,
                 ReadOnly = true,
                 ScrollBars = ScrollBars.Both,
@@ -4674,8 +4952,11 @@ namespace PrinterFinder
             _btnOpenDir.Click += delegate { OpenFolder(); };
             _btnRescan.Click += delegate { Rescan(true); };
             _cmbInf.SelectedIndexChanged += delegate { OnInfChanged(); };
+            _rbInstalled.CheckedChanged += delegate { SyncDriverSource(); };
+            _rbInf.CheckedChanged += delegate { SyncDriverSource(); };
+            _btnRefreshLocal.Click += delegate { ReloadInstalled(true); };
             _btnInstall.Click += delegate { StartInstall(); };
-            _btnClose.Click += delegate { if (!_running) Close(); };
+            _btnClose.Click += delegate { if (!_running || _stallStep >= 2) Close(); };
 
             _timer = new System.Windows.Forms.Timer();
             _timer.Interval = 400;
@@ -4689,8 +4970,67 @@ namespace PrinterFinder
                 Ui.LightScroll(_txtQueue);
                 RefreshDevices();
             };
+            _rbInf.Checked = InfTool.HasInf(_txtDir.Text.Trim());
+            _rbInstalled.Checked = !_rbInf.Checked;
+            SyncDriverSource();
             ReflowSize();
             body.Resize += delegate { ReflowSize(); };
+        }
+
+        /// <summary>在「本机已装驱动」和「本地 INF 驱动包」两套输入之间切换</summary>
+        private void SyncDriverSource()
+        {
+            bool local = _rbInstalled.Checked;
+            foreach (Control c in _infCtrls) c.Visible = !local;
+            foreach (Control c in _localCtrls) c.Visible = local;
+            if (local && _localDrivers.Count == 0) ReloadInstalled(false);
+        }
+
+        /// <summary>后台读本机驱动库</summary>
+        private void ReloadInstalled(bool report)
+        {
+            if (_running) return;
+            string keep = _cmbLocal.SelectedItem == null ? "" : ((InstalledDriver)_cmbLocal.SelectedItem).Name;
+            _btnRefreshLocal.Enabled = false;
+            Task.Factory.StartNew(delegate
+            {
+                List<InstalledDriver> list;
+                try { list = InstalledDrivers.Load(); }
+                catch { list = new List<InstalledDriver>(); }
+                try { BeginInvoke((MethodInvoker)delegate { ApplyInstalled(list, keep, report); }); }
+                catch { }
+            });
+        }
+
+        private void ApplyInstalled(List<InstalledDriver> list, string keep, bool report)
+        {
+            if (IsDisposed) return;
+            _btnRefreshLocal.Enabled = true;
+            _localDrivers = list ?? new List<InstalledDriver>();
+
+            _cmbLocal.Items.Clear();
+            foreach (InstalledDriver d in _localDrivers) _cmbLocal.Items.Add(d);
+
+            if (_localDrivers.Count == 0)
+            {
+                _lblLocalHint.Text = "驱动库里没有读到已安装的打印机驱动，请切到「本地 INF 驱动包」安装。";
+                if (report) Msg.Show(this, "本机驱动库里没有可用的打印机驱动。\r\n请切到「本地 INF 驱动包」方式安装驱动。", "提示");
+                return;
+            }
+
+            _lblLocalHint.Text = "共 " + _localDrivers.Count + " 个已装驱动  ·  会用该驱动在 USB 端口上建队列，不需要 INF";
+
+            int idx = -1;
+            for (int i = 0; i < _localDrivers.Count; i++)
+            {
+                if (keep.Length > 0 && _localDrivers[i].Name.Equals(keep, StringComparison.OrdinalIgnoreCase)) { idx = i; break; }
+            }
+            if (idx < 0)
+            {
+                InstalledDriver best = InstalledDrivers.Best(_localDrivers, _dev != null ? _dev.Name : "");
+                if (best != null) idx = _localDrivers.IndexOf(best);
+            }
+            _cmbLocal.SelectedIndex = idx >= 0 ? idx : 0;
         }
 
         private void ReflowSize()
@@ -4710,11 +5050,15 @@ namespace PrinterFinder
             _txtDir.Width = fieldW;
             _cmbInf.Width = fieldW;
             _cmbDriver.Width = fieldW;
+            _cmbLocal.Width = fieldW;
+            _lblLocalHint.Width = fieldW;
             _txtQueue.Width = fieldW;
             _btnBrowse.Left = 100 + fieldW + 10;
             _btnOpenDir.Left = _btnBrowse.Right + 6;
             _btnRescan.Left = _btnBrowse.Left;
             _btnRescan.Width = _btnOpenDir.Right - _btnRescan.Left;
+            _btnRefreshLocal.Left = _btnBrowse.Left;
+            _btnRefreshLocal.Width = _btnOpenDir.Right - _btnRefreshLocal.Left;
             _btnClose.Left = w - 20 - _btnClose.Width;
             _btnInstall.Left = _btnClose.Left - 8 - _btnInstall.Width;
             _btnInstall.Top = _body.ClientSize.Height - 48;
@@ -4820,7 +5164,15 @@ namespace PrinterFinder
             _txtDir.Text = UsbPrinters.GuessDriverFolder(p);
             _txtQueue.Text = UsbPrinters.DefaultQueueName(p);
             UpdatePortLabel();
-            Rescan(false);
+            if (_rbInf.Checked)
+            {
+                Rescan(false);
+            }
+            else if (_localDrivers.Count > 0)
+            {
+                InstalledDriver best = InstalledDrivers.Best(_localDrivers, p.Name);
+                if (best != null) _cmbLocal.SelectedItem = best;
+            }
 
             StringBuilder sb = new StringBuilder();
             sb.AppendLine("已选择 USB 设备：" + p.Name);
@@ -4949,17 +5301,33 @@ namespace PrinterFinder
                 Msg.Show(this, "请先在上方「USB 打印设备」列表里点选一台打印机。\r\n如果列表是空的，请确认打印机已开机并插好 USB 线，再点“刷新设备”。", "提示");
                 return;
             }
-            InfInfo info = _cmbInf.SelectedItem as InfInfo;
-            if (info == null)
+            bool local = _rbInstalled.Checked;
+            InfInfo info = null;
+            string driver;
+            if (local)
             {
-                Msg.Show(this, "请先选择 INF 文件。\r\n如果列表是空的，把厂商驱动包放到驱动目录后点“重新扫描”。", "提示");
-                return;
+                InstalledDriver ld = _cmbLocal.SelectedItem as InstalledDriver;
+                if (ld == null)
+                {
+                    Msg.Show(this, "请先选择本机已安装的打印机驱动。\r\n驱动库是空的就先点“刷新驱动库”，或切到「本地 INF 驱动包」安装驱动后再选。", "提示");
+                    return;
+                }
+                driver = ld.Name;
             }
-            string driver = _cmbDriver.Text.Trim();
-            if (driver.Length == 0)
+            else
             {
-                Msg.Show(this, "请选择或填写驱动型号名。", "提示");
-                return;
+                info = _cmbInf.SelectedItem as InfInfo;
+                if (info == null)
+                {
+                    Msg.Show(this, "请先选择 INF 文件。\r\n如果列表是空的，把厂商驱动包放到驱动目录后点“重新扫描”，也可以切到「本机已装驱动」直接复用已安装的驱动。", "提示");
+                    return;
+                }
+                driver = _cmbDriver.Text.Trim();
+                if (driver.Length == 0)
+                {
+                    Msg.Show(this, "请选择或填写驱动型号名。", "提示");
+                    return;
+                }
             }
             string queue = _txtQueue.Text.Trim();
             if (queue.Length == 0) queue = UsbPrinters.DefaultQueueName(dev);
@@ -4969,7 +5337,9 @@ namespace PrinterFinder
             _scriptPath = Path.Combine(temp, "usb_install.ps1");
             _logPath = Path.Combine(temp, "usb_install.log");
 
-            string script = BuildScript(info.Path, driver, queue, dev.Name, dev.InstanceId, dev.PortHint, _chkDefault.Checked, _chkTest.Checked);
+            string script = local
+                ? BuildLocalScript(driver, queue, dev.Name, dev.InstanceId, dev.PortHint, _chkDefault.Checked, _chkTest.Checked)
+                : BuildScript(info.Path, driver, queue, dev.Name, dev.InstanceId, dev.PortHint, _chkDefault.Checked, _chkTest.Checked);
             try { File.WriteAllText(_scriptPath, script, new UTF8Encoding(true)); }
             catch (Exception ex) { Msg.Show(this, "无法写入安装脚本：" + ex.Message); return; }
 
@@ -5003,6 +5373,9 @@ namespace PrinterFinder
             _btnClose.Enabled = false;
             _btnRefreshDev.Enabled = false;
             _watch = System.Diagnostics.Stopwatch.StartNew();
+            _idleSince = Environment.TickCount;
+            _stallStep = 0;
+            _exitTick = 0;
             _timer.Start();
         }
 
@@ -5016,6 +5389,7 @@ namespace PrinterFinder
         private void PumpLog()
         {
             if (_logPath == null) return;
+            bool grew = false;
             try
             {
                 if (File.Exists(_logPath))
@@ -5026,6 +5400,7 @@ namespace PrinterFinder
                         string delta = all.Substring((int)Math.Min(_logRead, all.Length));
                         _logRead = all.Length;
                         AppendLog(delta);
+                        grew = true;
                     }
                     if (all.IndexOf("RESULT=OK", StringComparison.Ordinal) >= 0) { Finish(true, all); return; }
                     if (all.IndexOf("RESULT=FAIL", StringComparison.Ordinal) >= 0) { Finish(false, all); return; }
@@ -5033,9 +5408,101 @@ namespace PrinterFinder
                 else if (NoOutputTimeout())
                 {
                     FinishNoOutput();
+                    return;
                 }
             }
             catch { }
+
+            if (grew) { _idleSince = Environment.TickCount; _stallStep = 0; }
+            WatchStall();
+            WatchExit();
+        }
+
+        /// <summary>脚本长时间没新输出：给提示并放开【关闭】，不让窗口看起来像卡死</summary>
+        private void WatchStall()
+        {
+            if (!_running || _watch == null) return;
+            long idle = Environment.TickCount - _idleSince;
+            if (_stallStep == 0 && idle > 20000)
+            {
+                _stallStep = 1;
+                AppendLog("\r\n…打印后台仍在处理（部分驱动建队列时会联网探测设备，最长可能 1~2 分钟），请稍候…\r\n");
+            }
+            else if (_stallStep == 1 && idle > 45000)
+            {
+                _stallStep = 2;
+                _btnClose.Enabled = true;
+                AppendLog("…等待时间偏长，可以先点【关闭】；已建好的队列不会丢，稍后在“打印机和扫描仪”里看一眼即可。\r\n");
+            }
+            else if (_stallStep == 2 && idle > 240000)
+            {
+                _stallStep = 3;
+                FinishUncertain();
+            }
+        }
+
+        /// <summary>安装子进程已退出但没写结果：按队列实际状态判定</summary>
+        private void WatchExit()
+        {
+            if (!_running || _proc == null) return;
+            bool exited;
+            try { exited = _proc.HasExited; } catch { return; }
+            if (!exited) { _exitTick = 0; return; }
+            if (_exitTick == 0) { _exitTick = Environment.TickCount; return; }
+            if (Environment.TickCount - _exitTick < 1500) return;
+
+            _timer.Stop();
+            string log = "";
+            try { if (File.Exists(_logPath)) log = File.ReadAllText(_logPath, Encoding.UTF8); } catch { }
+            if (log.Length > _logRead)
+            {
+                AppendLog(log.Substring((int)_logRead));
+                _logRead = log.Length;
+            }
+            if (log.IndexOf("RESULT=OK", StringComparison.Ordinal) >= 0) { Finish(true, log); return; }
+            if (log.IndexOf("RESULT=FAIL", StringComparison.Ordinal) >= 0) { Finish(false, log); return; }
+            FinishUncertain();
+        }
+
+        private void FinishUncertain()
+        {
+            if (!_running) return;
+            _timer.Stop();
+            _running = false;
+            _btnInstall.Enabled = true;
+            _btnClose.Enabled = true;
+            _btnRefreshDev.Enabled = true;
+            AppendLog("\r\n安装进程已结束，但没收到完成标记，正在核对打印机是否已创建…\r\n");
+
+            string queue = _txtQueue.Text.Trim();
+            Task.Factory.StartNew(delegate
+            {
+                bool ok = false;
+                try { ok = QueueTool.Exists(queue); } catch { }
+                try
+                {
+                    BeginInvoke((MethodInvoker)delegate
+                    {
+                        if (IsDisposed) return;
+                        if (ok)
+                        {
+                            AppendLog("已确认队列存在：" + queue + "  安装完成\r\n");
+                            Msg.Show(this, "USB 打印机已创建！\r\n\r\n打印机名：" + queue +
+                                "\r\n\r\n（脚本没回传完成标记，已按实际状态核对到队列存在，可直接使用）",
+                                "安装完成", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                        }
+                        else
+                        {
+                            Msg.Show(this, "安装没有完成，打印后台也没有这台队列。\r\n\r\n常见原因：\r\n" +
+                                "· 打印后台服务（Print Spooler）卡住：重启该服务后重试\r\n" +
+                                "· 驱动与系统架构不符\r\n" +
+                                "· 安全软件拦截了驱动注册\r\n\r\n详细过程见下方日志。",
+                                "安装失败", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                        }
+                    });
+                }
+                catch { }
+            });
         }
 
         private bool NoOutputTimeout()
@@ -5130,6 +5597,7 @@ $logDir = Split-Path -Parent $logPath
 if (-not (Test-Path -LiteralPath $logDir)) { New-Item -ItemType Directory -Force -Path $logDir | Out-Null }
 [System.IO.File]::WriteAllText($logPath, '')
 function W([string]$m) { Add-Content -LiteralPath $logPath -Value $m -Encoding UTF8 }
+@@QHELPER@@
 
 W ('=== 开始添加 USB 打印机 ' + (Get-Date).ToString('yyyy-MM-dd HH:mm:ss') + ' ===')
 W ('设备 : ' + $devName)
@@ -5142,16 +5610,18 @@ W ''
 if (-not (Test-Path -LiteralPath $inf)) { W 'RESULT=FAIL:INF 文件不存在'; exit 1 }
 
 W '[0/4] 检查是否已经装过同名 USB 队列...'
-$existing = $null
-try { $existing = Get-Printer -Name $queue -ErrorAction SilentlyContinue } catch { }
-if ($existing -and ($existing.PortName -match '^(USB\d+|DOT4)')) {
-    W ('队列已存在并在 USB 端口 ' + $existing.PortName + ' 上：' + $queue + '，无需重复安装。')
+$existPort = ''
+try { $existPort = [string](Get-ItemProperty -LiteralPath ('HKLM:\SYSTEM\CurrentControlSet\Control\Print\Printers\' + $queue) -Name Port -ErrorAction Stop).Port } catch { }
+if ($existPort -match '^(USB\d+|DOT4)') {
+    W ('队列已存在并在 USB 端口 ' + $existPort + ' 上：' + $queue + '，无需重复安装。')
     W ('RESULT=OK:' + $queue)
     exit 0
 }
 
 $before = @()
-try { $before = @(Get-Printer -ErrorAction SilentlyContinue | ForEach-Object { $_.Name }) } catch { W ('读取现有打印机列表失败：' + $_.Exception.Message) }
+try {
+    $before = @(Get-ChildItem -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Control\Print\Printers' -ErrorAction SilentlyContinue | ForEach-Object { $_.PSChildName })
+} catch { W ('读取现有打印机列表失败：' + $_.Exception.Message) }
 
 W '[1/4] 导入驱动包并绑定到 USB 设备（pnputil）...'
 $pnOk = $false
@@ -5184,8 +5654,13 @@ if ($pnOk) { $tries = 15 }
 for ($i = 0; $i -lt $tries -and -not $created; $i++) {
     Start-Sleep -Milliseconds 1000
     try {
-        foreach ($pr in @(Get-Printer -ErrorAction SilentlyContinue)) {
-            if (($before -notcontains $pr.Name) -and ($pr.PortName -match '^(USB\d+|DOT4)')) { $created = $pr.Name; break }
+        $now = @(Get-ChildItem -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Control\Print\Printers' -ErrorAction SilentlyContinue)
+        foreach ($k in $now) {
+            $nm = [string]$k.PSChildName
+            if ($before -contains $nm) { continue }
+            $pt = ''
+            try { $pt = [string](Get-ItemProperty -LiteralPath $k.PSPath -Name Port -ErrorAction Stop).Port } catch { }
+            if ($pt -match '^(USB\d+|DOT4)') { $created = $nm; break }
         }
     } catch { }
 }
@@ -5193,9 +5668,7 @@ for ($i = 0; $i -lt $tries -and -not $created; $i++) {
 if ($created.Length -gt 0) {
     W ('[2/4] 系统已自动创建 USB 打印机队列：' + $created)
     if ($created -ne $queue -and $queue.Length -gt 0) {
-        $taken = $null
-        try { $taken = Get-Printer -Name $queue -ErrorAction SilentlyContinue } catch { }
-        if ($null -eq $taken) {
+        if (-not (Test-QueueReal $queue)) {
             try {
                 Rename-Printer -Name $created -NewName $queue -ErrorAction Stop
                 W ('已重命名为：' + $queue)
@@ -5243,32 +5716,28 @@ if ($created.Length -gt 0) {
     W ('使用 USB 端口：' + $portName)
 
     W '[4/4] 创建打印机队列...'
-    if (Get-Printer -Name $queue -ErrorAction SilentlyContinue) {
-        $queue = $queue + '_' + (Get-Random -Maximum 9999)
-        W ('同名打印机已存在，改用: ' + $queue)
-    }
-    try {
-        Add-Printer -Name $queue -DriverName $driver -PortName $portName -ErrorAction Stop
-        W ('打印机创建成功: ' + $queue + '  (端口 ' + $portName + ')')
-        $created = $queue
-    } catch {
-        W ('RESULT=FAIL:创建打印机失败: ' + $_.Exception.Message)
+    $okQueue = New-QueueSafe $queue $driver $portName
+    if (-not $okQueue) {
+        W 'RESULT=FAIL:创建打印机失败（打印后台没有返回，也没有查到该队列，详见上方日志）'
         exit 4
     }
+    W ('打印机创建成功: ' + $queue + '  (端口 ' + $portName + ')')
+    $created = $queue
 }
 
 if ($setDef -and $created.Length -gt 0) {
     try {
-        $net = New-Object -ComObject WScript.Network
-        $net.SetDefaultPrinter($created)
+        $dp = Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\rundll32.exe') -ArgumentList ('printui.dll,PrintUIEntry /y /n ' + $dq + $created + $dq) -PassThru -WindowStyle Hidden
+        if (-not $dp.WaitForExit(15000)) { try { $dp.Kill() } catch { } }
         W '已设为默认打印机'
     } catch { W ('设置默认打印机失败: ' + $_.Exception.Message) }
 }
 
 if ($testPg -and $created.Length -gt 0) {
     try {
-        $p = Get-WmiObject Win32_Printer -ErrorAction Stop | Where-Object { $_.Name -eq $created } | Select-Object -First 1
-        if ($p) { $p.PrintTestPage() | Out-Null; W '已发送测试页' } else { W '没找到打印机对象，无法打印测试页' }
+        $tp = Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\rundll32.exe') -ArgumentList ('printui.dll,PrintUIEntry /k /n ' + $dq + $created + $dq) -PassThru -WindowStyle Hidden
+        if (-not $tp.WaitForExit(20000)) { try { $tp.Kill() } catch { } }
+        W '已发送测试页'
     } catch { W ('打印测试页失败: ' + $_.Exception.Message) }
 }
 
@@ -5276,7 +5745,117 @@ W ''
 W ('RESULT=OK:' + $created)
 ";
             return t.Replace("@@LOG@@", Ps(Path.Combine(Path.GetTempPath(), "printer_install", "usb_install.log")))
+                    .Replace("@@QHELPER@@", QueueTool.PsHelper)
                     .Replace("@@INF@@", Ps(inf))
+                    .Replace("@@DRIVER@@", Ps(driver))
+                    .Replace("@@QUEUE@@", Ps(queue))
+                    .Replace("@@DEVNAME@@", Ps(deviceName))
+                    .Replace("@@DEVINST@@", Ps(instanceId))
+                    .Replace("@@PREFERPORT@@", Ps(preferPort))
+                    .Replace("@@SETDEF@@", setDefault ? "$true" : "$false")
+                    .Replace("@@TESTPG@@", testPage ? "$true" : "$false");
+        }
+
+        /// <summary>
+        /// 用本机驱动库里已安装的驱动在 USB 端口上建队列（不走 pnputil，也不需要 INF），
+        /// 适合设备已连好、驱动也装过、只是缺打印队列的情况
+        /// </summary>
+        public static string BuildLocalScript(string driver, string queue, string deviceName, string instanceId, string preferPort, bool setDefault, bool testPage)
+        {
+            string t = @"
+$ErrorActionPreference = 'Continue'
+$logPath = @@LOG@@
+$driver  = @@DRIVER@@
+$queue   = @@QUEUE@@
+$devName = @@DEVNAME@@
+$devInst = @@DEVINST@@
+$preferPort = @@PREFERPORT@@
+$setDef  = @@SETDEF@@
+$testPg  = @@TESTPG@@
+
+$logDir = Split-Path -Parent $logPath
+if (-not (Test-Path -LiteralPath $logDir)) { New-Item -ItemType Directory -Force -Path $logDir | Out-Null }
+[System.IO.File]::WriteAllText($logPath, '')
+function W([string]$m) { Add-Content -LiteralPath $logPath -Value $m -Encoding UTF8 }
+@@QHELPER@@
+
+W ('=== 开始添加 USB 打印机（本机已装驱动）' + (Get-Date).ToString('yyyy-MM-dd HH:mm:ss') + ' ===')
+W ('设备 : ' + $devName)
+W ('实例 : ' + $devInst)
+W ('驱动 : ' + $driver)
+W ('队列 : ' + $queue)
+W ''
+
+$existPort = ''
+try { $existPort = [string](Get-ItemProperty -LiteralPath ('HKLM:\SYSTEM\CurrentControlSet\Control\Print\Printers\' + $queue) -Name Port -ErrorAction Stop).Port } catch { }
+if ($existPort -match '^(USB\d+|DOT4)') {
+    W ('队列已存在并在 USB 端口 ' + $existPort + ' 上：' + $queue + '，无需重复安装。')
+    W ('RESULT=OK:' + $queue)
+    exit 0
+}
+
+W '[1/3] 检查本机驱动库...'
+$d = $null
+try { $d = Get-PrinterDriver -Name $driver -ErrorAction Stop } catch { }
+if ($null -eq $d) {
+    W 'RESULT=FAIL:本机驱动库里没有该驱动，请改用「本地 INF 驱动包」方式安装驱动后重试'
+    exit 2
+}
+$driver = $d.Name
+W ('使用本机驱动：' + $driver + '  厂商：' + $d.Manufacturer)
+
+W '[2/3] 查找可用的 USB 打印机端口...'
+$portName = ''
+$allPorts = @()
+try {
+    $pk = Get-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Ports' -ErrorAction Stop
+    $allPorts = @($pk.PSObject.Properties | Where-Object { $_.Name -match '^USB\d+$' } | ForEach-Object { $_.Name } | Sort-Object)
+} catch { }
+$used = @()
+try { $used = @(Get-Printer -ErrorAction SilentlyContinue | ForEach-Object { $_.PortName }) } catch { }
+$free = @($allPorts | Where-Object { $used -notcontains $_ })
+if ($preferPort.Length -gt 0 -and ($allPorts -contains $preferPort -or (Get-PrinterPort -Name $preferPort -ErrorAction SilentlyContinue))) { $portName = $preferPort }
+elseif ($free.Count -gt 0) { $portName = [string]$free[0] }
+elseif ($allPorts.Count -gt 0) { $portName = [string]$allPorts[0] }
+if ($portName.Length -eq 0) {
+    try { Add-PrinterPort -Name 'USB001' -ErrorAction Stop; $portName = 'USB001'; W '已创建 USB001 端口' }
+    catch { W ('创建 USB001 端口失败：' + $_.Exception.Message) }
+}
+if ($portName.Length -eq 0) {
+    W 'RESULT=FAIL:没有找到可用的 USB 打印机端口（USB001 等）。请确认打印机已开机并插好 USB 线，等系统识别后再试'
+    exit 3
+}
+W ('使用 USB 端口：' + $portName)
+
+W '[3/3] 创建打印机队列...'
+$okQueue = New-QueueSafe $queue $driver $portName
+if (-not $okQueue) {
+    W 'RESULT=FAIL:创建打印机失败（打印后台没有返回，也没有查到该队列，详见上方日志）'
+    exit 4
+}
+W ('打印机创建成功: ' + $queue + '  (端口 ' + $portName + ')')
+
+if ($setDef) {
+    try {
+        $dp = Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\rundll32.exe') -ArgumentList ('printui.dll,PrintUIEntry /y /n ' + $dq + $queue + $dq) -PassThru -WindowStyle Hidden
+        if (-not $dp.WaitForExit(15000)) { try { $dp.Kill() } catch { } }
+        W '已设为默认打印机'
+    } catch { W ('设置默认打印机失败: ' + $_.Exception.Message) }
+}
+
+if ($testPg) {
+    try {
+        $tp = Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\rundll32.exe') -ArgumentList ('printui.dll,PrintUIEntry /k /n ' + $dq + $queue + $dq) -PassThru -WindowStyle Hidden
+        if (-not $tp.WaitForExit(20000)) { try { $tp.Kill() } catch { } }
+        W '已发送测试页'
+    } catch { W ('打印测试页失败: ' + $_.Exception.Message) }
+}
+
+W ''
+W ('RESULT=OK:' + $queue)
+";
+            return t.Replace("@@LOG@@", Ps(Path.Combine(Path.GetTempPath(), "printer_install", "usb_install.log")))
+                    .Replace("@@QHELPER@@", QueueTool.PsHelper)
                     .Replace("@@DRIVER@@", Ps(driver))
                     .Replace("@@QUEUE@@", Ps(queue))
                     .Replace("@@DEVNAME@@", Ps(deviceName))
@@ -5291,11 +5870,16 @@ W ('RESULT=OK:' + $created)
     {
         private PrinterEntry _e;
         private TextBox _txtDir, _txtQueue, _txtLog;
-        private ComboBox _cmbInf, _cmbDriver;
-        private Label _lblPort;
+        private ComboBox _cmbInf, _cmbDriver, _cmbLocal;
+        private Label _lblPort, _lblLocal, _lblLocalHint, _lblDir, _lblInfName, _lblModel, _lblModelTip;
+        private RadioButton _rbInstalled, _rbInf;
         private CheckBox _chkDefault, _chkTest;
         private Button _btnBrowse, _btnOpenDir, _btnRescan, _btnInstall, _btnClose;
+        private RoundButton _btnRefreshLocal;
         private List<InfInfo> _infs = new List<InfInfo>();
+        private List<InstalledDriver> _localDrivers = new List<InstalledDriver>();
+        private readonly List<Control> _infCtrls = new List<Control>();
+        private readonly List<Control> _localCtrls = new List<Control>();
         private System.Windows.Forms.Timer _timer;
         private System.Diagnostics.Stopwatch _watch;
         private System.Diagnostics.Process _proc;
@@ -5303,6 +5887,9 @@ W ('RESULT=OK:' + $created)
         private string _scriptPath;
         private bool _running;
         private long _logRead;
+        private long _idleSince;     // 上次读到新日志的时间（卡顿看护）
+        private int _stallStep;      // 0 正常 / 1 已提示缓慢 / 2 已放开关闭 / 3 已判定超时
+        private long _exitTick;      // 子进程退出的时间
 
         public InstallForm(PrinterEntry e)
         {
@@ -5332,57 +5919,116 @@ W ('RESULT=OK:' + $created)
                 using (Pen p = new Pen(Ui.Border)) pe.Graphics.DrawRectangle(p, 0, 0, body.Width - 1, body.Height - 1);
             };
 
-            body.Controls.Add(NewLabel("驱动目录", 0, 20));
-            _txtDir = new TextBox { Location = new Point(74, 16), Width = 620, BackColor = Color.White, ForeColor = Ui.Text, BorderStyle = BorderStyle.FixedSingle };
+            // ---------- 驱动来源 ----------
+            body.Controls.Add(NewLabel("驱动来源", 0, 20));
+            _rbInstalled = new RadioButton
+            {
+                Text = "本机已装驱动",
+                Location = new Point(74, 17),
+                AutoSize = true,
+                ForeColor = Ui.Text,
+                BackColor = Ui.Card
+            };
+            _rbInf = new RadioButton
+            {
+                Text = "本地 INF 驱动包",
+                Location = new Point(196, 17),
+                AutoSize = true,
+                ForeColor = Ui.Text,
+                BackColor = Ui.Card
+            };
+            body.Controls.Add(_rbInstalled);
+            body.Controls.Add(_rbInf);
+
+            // ---------- 方式一：直接用本机驱动库里的驱动 ----------
+            _lblLocal = NewLabel("本机驱动", 0, 58);
+            _cmbLocal = new ComboBox { Location = new Point(74, 54), Width = 620, DropDownStyle = ComboBoxStyle.DropDownList };
+            _btnRefreshLocal = new RoundButton { Text = "刷新驱动库", Location = new Point(704, 52), Size = new Size(174, 28) };
+            _lblLocalHint = new Label
+            {
+                Text = "使用系统驱动库里已安装的打印机驱动建队列，不需要再准备 INF；驱动库里没有的型号请改用右边的本地 INF 驱动包。",
+                AutoSize = true,
+                Location = new Point(74, 96),
+                ForeColor = Ui.SubText,
+                BackColor = Ui.Card
+            };
+            body.Controls.Add(_lblLocal);
+            body.Controls.Add(_cmbLocal);
+            body.Controls.Add(_btnRefreshLocal);
+            body.Controls.Add(_lblLocalHint);
+
+            // ---------- 方式二：本地 INF 驱动包 ----------
+            _lblDir = NewLabel("驱动目录", 0, 58);
+            _txtDir = new TextBox { Location = new Point(74, 54), Width = 620, BackColor = Color.White, ForeColor = Ui.Text, BorderStyle = BorderStyle.FixedSingle };
             _txtDir.Text = InfTool.ResolveFolder(e);
-            _btnBrowse = new RoundButton { Text = "选择...", Location = new Point(704, 14), Size = new Size(76, 28) };
-            _btnOpenDir = new RoundButton { Text = "打开目录", Location = new Point(788, 14), Size = new Size(90, 28) };
+            _btnBrowse = new RoundButton { Text = "选择...", Location = new Point(704, 52), Size = new Size(76, 28) };
+            _btnOpenDir = new RoundButton { Text = "打开目录", Location = new Point(788, 52), Size = new Size(90, 28) };
+            body.Controls.Add(_lblDir);
             body.Controls.Add(_txtDir);
             body.Controls.Add(_btnBrowse);
             body.Controls.Add(_btnOpenDir);
 
-            body.Controls.Add(NewLabel("INF 文件", 0, 58));
-            _cmbInf = new ComboBox { Location = new Point(74, 54), Width = 620, DropDownStyle = ComboBoxStyle.DropDownList };
-            _btnRescan = new RoundButton { Text = "重新扫描", Location = new Point(704, 52), Size = new Size(174, 28) };
+            _lblInfName = NewLabel("INF 文件", 0, 96);
+            _cmbInf = new ComboBox { Location = new Point(74, 92), Width = 620, DropDownStyle = ComboBoxStyle.DropDownList };
+            _btnRescan = new RoundButton { Text = "重新扫描", Location = new Point(704, 90), Size = new Size(174, 28) };
+            body.Controls.Add(_lblInfName);
             body.Controls.Add(_cmbInf);
             body.Controls.Add(_btnRescan);
 
-            body.Controls.Add(NewLabel("驱动型号", 0, 96));
-            _cmbDriver = new ComboBox { Location = new Point(74, 92), Width = 620, DropDownStyle = ComboBoxStyle.DropDown };
+            _lblModel = NewLabel("驱动型号", 0, 134);
+            _cmbDriver = new ComboBox { Location = new Point(74, 130), Width = 620, DropDownStyle = ComboBoxStyle.DropDown };
+            body.Controls.Add(_lblModel);
             body.Controls.Add(_cmbDriver);
-            Label lbTip = new Label
+            _lblModelTip = new Label
             {
                 Text = "← 从 INF 解析出的型号名",
                 AutoSize = true,
-                Location = new Point(704, 96),
-                ForeColor = Ui.SubText
+                Location = new Point(704, 134),
+                ForeColor = Ui.SubText,
+                BackColor = Ui.Card
             };
-            body.Controls.Add(lbTip);
+            body.Controls.Add(_lblModelTip);
 
-            body.Controls.Add(NewLabel("打印机名", 0, 134));
-            _txtQueue = new TextBox { Location = new Point(74, 130), Width = 620, BackColor = Color.White, ForeColor = Ui.Text, BorderStyle = BorderStyle.FixedSingle };
+            _infCtrls.Add(_lblDir);
+            _infCtrls.Add(_txtDir);
+            _infCtrls.Add(_btnBrowse);
+            _infCtrls.Add(_btnOpenDir);
+            _infCtrls.Add(_lblInfName);
+            _infCtrls.Add(_cmbInf);
+            _infCtrls.Add(_btnRescan);
+            _infCtrls.Add(_lblModel);
+            _infCtrls.Add(_cmbDriver);
+            _infCtrls.Add(_lblModelTip);
+
+            _localCtrls.Add(_lblLocal);
+            _localCtrls.Add(_cmbLocal);
+            _localCtrls.Add(_btnRefreshLocal);
+            _localCtrls.Add(_lblLocalHint);
+
+            body.Controls.Add(NewLabel("打印机名", 0, 172));
+            _txtQueue = new TextBox { Location = new Point(74, 168), Width = 620, BackColor = Color.White, ForeColor = Ui.Text, BorderStyle = BorderStyle.FixedSingle };
             _txtQueue.Text = BuildQueueName(e);
             body.Controls.Add(_txtQueue);
 
-            body.Controls.Add(NewLabel("端口", 0, 168));
+            body.Controls.Add(NewLabel("端口", 0, 206));
             string portName = BuildPortName();
             _lblPort = new Label
             {
                 Text = portName + "   →   实际连接地址 " + e.Ip + ":9100（端口名只是标签，换 IP 不受影响）",
                 AutoSize = true,
-                Location = new Point(74, 168),
+                Location = new Point(74, 206),
                 ForeColor = Ui.SubText
             };
             body.Controls.Add(_lblPort);
 
-            _chkDefault = new CheckBox { Text = "安装后设为默认打印机", Location = new Point(74, 196), AutoSize = true, ForeColor = Ui.Text };
-            _chkTest = new CheckBox { Text = "安装后打印测试页", Location = new Point(254, 196), AutoSize = true, ForeColor = Ui.Text };
+            _chkDefault = new CheckBox { Text = "安装后设为默认打印机", Location = new Point(74, 234), AutoSize = true, ForeColor = Ui.Text };
+            _chkTest = new CheckBox { Text = "安装后打印测试页", Location = new Point(254, 234), AutoSize = true, ForeColor = Ui.Text };
             body.Controls.Add(_chkDefault);
             body.Controls.Add(_chkTest);
 
             _txtLog = new TextBox
             {
-                Location = new Point(12, 228),
+                Location = new Point(12, 266),
                 Multiline = true,
                 ReadOnly = true,
                 ScrollBars = ScrollBars.Both,
@@ -5414,8 +6060,11 @@ W ('RESULT=OK:' + $created)
             _btnOpenDir.Click += delegate { OpenFolder(); };
             _btnRescan.Click += delegate { Rescan(true); };
             _cmbInf.SelectedIndexChanged += delegate { OnInfChanged(); };
+            _rbInstalled.CheckedChanged += delegate { SyncDriverSource(); };
+            _rbInf.CheckedChanged += delegate { SyncDriverSource(); };
+            _btnRefreshLocal.Click += delegate { ReloadInstalled(true); };
             _btnInstall.Click += delegate { StartInstall(); };
-            _btnClose.Click += delegate { if (!_running) Close(); };
+            _btnClose.Click += delegate { if (!_running || _stallStep >= 2) Close(); };
 
             _timer = new System.Windows.Forms.Timer();
             _timer.Interval = 400;
@@ -5423,8 +6072,77 @@ W ('RESULT=OK:' + $created)
 
             Shown += delegate { Ui.LightScroll(_txtLog); Ui.LightScroll(_txtDir); Ui.LightScroll(_txtQueue); };
             Rescan(false);
+            // 驱动目录里本来就备好了 INF 就沿用老流程，否则默认走「本机已装驱动」
+            _rbInf.Checked = InfTool.HasInf(_txtDir.Text.Trim());
+            _rbInstalled.Checked = !_rbInf.Checked;
+            SyncDriverSource();
             ReflowSize();
             body.Resize += delegate { ReflowSize(); };
+        }
+
+        /// <summary>在「本机已装驱动」和「本地 INF 驱动包」两套输入之间切换</summary>
+        private void SyncDriverSource()
+        {
+            bool local = _rbInstalled.Checked;
+            foreach (Control c in _infCtrls) c.Visible = !local;
+            foreach (Control c in _localCtrls) c.Visible = local;
+            if (local)
+            {
+                if (_localDrivers.Count == 0) ReloadInstalled(false);
+                _txtLog.Text = "本机已装驱动方式：从系统驱动库里选一个已安装的打印机驱动，直接建队列，不需要 INF。\r\n" +
+                               "驱动库里找不到对应型号时，切到「本地 INF 驱动包」再装。";
+            }
+            else
+            {
+                _txtLog.Text = "已找到 " + _infs.Count + " 个 INF 文件。";
+            }
+        }
+
+        /// <summary>后台读本机驱动库（Win32_PrinterDriver 首次调用可能要几百毫秒）</summary>
+        private void ReloadInstalled(bool report)
+        {
+            if (_running) return;
+            string keep = _cmbLocal.SelectedItem == null ? "" : ((InstalledDriver)_cmbLocal.SelectedItem).Name;
+            _btnRefreshLocal.Enabled = false;
+            Task.Factory.StartNew(delegate
+            {
+                List<InstalledDriver> list;
+                try { list = InstalledDrivers.Load(); }
+                catch { list = new List<InstalledDriver>(); }
+                try { BeginInvoke((MethodInvoker)delegate { ApplyInstalled(list, keep, report); }); }
+                catch { }
+            });
+        }
+
+        private void ApplyInstalled(List<InstalledDriver> list, string keep, bool report)
+        {
+            if (IsDisposed) return;
+            _btnRefreshLocal.Enabled = true;
+            _localDrivers = list ?? new List<InstalledDriver>();
+
+            _cmbLocal.Items.Clear();
+            foreach (InstalledDriver d in _localDrivers) _cmbLocal.Items.Add(d);
+
+            if (_localDrivers.Count == 0)
+            {
+                _lblLocalHint.Text = "驱动库里没有读到已安装的打印机驱动，请切到「本地 INF 驱动包」安装。";
+                if (report) Msg.Show(this, "本机驱动库里没有可用的打印机驱动。\r\n请切到「本地 INF 驱动包」方式安装驱动。", "提示");
+                return;
+            }
+
+            _lblLocalHint.Text = "共 " + _localDrivers.Count + " 个已装驱动  ·  使用系统驱动库建队列，不需要再准备 INF";
+
+            int idx = -1;
+            for (int i = 0; i < _localDrivers.Count; i++)
+            {
+                if (keep.Length > 0 && _localDrivers[i].Name.Equals(keep, StringComparison.OrdinalIgnoreCase)) { idx = i; break; }
+            }
+            if (idx < 0)
+            {
+                InstalledDriver best = InstalledDrivers.Best(_localDrivers, _e.Model);
+                if (best != null) idx = _localDrivers.IndexOf(best);
+            }
+            _cmbLocal.SelectedIndex = idx >= 0 ? idx : 0;
         }
 
         private void ReflowSize()
@@ -5590,18 +6308,35 @@ W ('RESULT=OK:' + $created)
         {
             if (_running) return;
 
-            InfInfo info = _cmbInf.SelectedItem as InfInfo;
-            if (info == null)
-            {
-                Msg.Show(this, "请先选择 INF 文件。\r\n如果列表是空的，把驱动包放进目录后点“重新扫描”。", "提示");
-                return;
-            }
+            bool local = _rbInstalled.Checked;
+            string driver;
+            InfInfo info = null;
 
-            string driver = _cmbDriver.Text.Trim();
-            if (driver.Length == 0)
+            if (local)
             {
-                Msg.Show(this, "请选择或填写驱动型号名。", "提示");
-                return;
+                InstalledDriver ld = _cmbLocal.SelectedItem as InstalledDriver;
+                if (ld == null)
+                {
+                    Msg.Show(this, "请先选择本机已安装的打印机驱动。\r\n驱动库是空的就先点“刷新驱动库”，或切到「本地 INF 驱动包」安装驱动后再选。", "提示");
+                    return;
+                }
+                driver = ld.Name;
+            }
+            else
+            {
+                info = _cmbInf.SelectedItem as InfInfo;
+                if (info == null)
+                {
+                    Msg.Show(this, "请先选择 INF 文件。\r\n如果列表是空的，把驱动包放进目录后点“重新扫描”，也可以切到「本机已装驱动」直接复用已安装的驱动。", "提示");
+                    return;
+                }
+
+                driver = _cmbDriver.Text.Trim();
+                if (driver.Length == 0)
+                {
+                    Msg.Show(this, "请选择或填写驱动型号名。", "提示");
+                    return;
+                }
             }
 
             string queue = _txtQueue.Text.Trim();
@@ -5614,7 +6349,9 @@ W ('RESULT=OK:' + $created)
             _scriptPath = Path.Combine(temp, "install.ps1");
             _logPath = Path.Combine(temp, "install.log");
 
-            string script = BuildScript(info.Path, driver, _e.Ip, port, queue, _chkDefault.Checked, _chkTest.Checked);
+            string script = local
+                ? BuildLocalScript(driver, _e.Ip, port, queue, _chkDefault.Checked, _chkTest.Checked)
+                : BuildScript(info.Path, driver, _e.Ip, port, queue, _chkDefault.Checked, _chkTest.Checked);
             try
             {
                 File.WriteAllText(_scriptPath, script, new UTF8Encoding(true));
@@ -5657,6 +6394,9 @@ W ('RESULT=OK:' + $created)
             _btnInstall.Enabled = false;
             _btnClose.Enabled = false;
             _watch = System.Diagnostics.Stopwatch.StartNew();
+            _idleSince = Environment.TickCount;
+            _stallStep = 0;
+            _exitTick = 0;
             _timer.Start();
         }
 
@@ -5671,6 +6411,7 @@ W ('RESULT=OK:' + $created)
         {
             if (_logPath == null) return;
 
+            bool grew = false;
             try
             {
                 if (File.Exists(_logPath))
@@ -5681,6 +6422,7 @@ W ('RESULT=OK:' + $created)
                         string delta = all.Substring((int)Math.Min(_logRead, all.Length));
                         _logRead = all.Length;
                         AppendLog(delta);
+                        grew = true;
                     }
 
                     if (all.IndexOf("RESULT=OK", StringComparison.Ordinal) >= 0)
@@ -5701,6 +6443,108 @@ W ('RESULT=OK:' + $created)
                 }
             }
             catch { }
+
+            if (grew)
+            {
+                // 每读到新内容就重置“卡住”计时
+                _idleSince = Environment.TickCount;
+                _stallStep = 0;
+            }
+            WatchStall();
+            WatchExit();
+        }
+
+        /// <summary>脚本长时间没有新输出时给出提示并放开【关闭】，避免界面看起来像卡死</summary>
+        private void WatchStall()
+        {
+            if (!_running || _watch == null) return;
+            long idle = Environment.TickCount - _idleSince;
+
+            if (_stallStep == 0 && idle > 20000)
+            {
+                _stallStep = 1;
+                AppendLog("\r\n…打印后台仍在处理（部分驱动建队列时会联网探测设备，最长可能 1~2 分钟），请稍候…\r\n");
+            }
+            else if (_stallStep == 1 && idle > 45000)
+            {
+                _stallStep = 2;
+                _btnClose.Enabled = true;
+                AppendLog("…等待时间偏长，可以先点【关闭】；已建好的队列不会丢，稍后在“打印机和扫描仪”里看一眼即可。\r\n");
+            }
+            else if (_stallStep == 2 && idle > 240000)
+            {
+                _stallStep = 3;
+                FinishUncertain("");
+            }
+        }
+
+        /// <summary>安装子进程已经退出但没写结果时，按打印队列实际状态判定成败</summary>
+        private void WatchExit()
+        {
+            if (!_running || _proc == null) return;
+            bool exited;
+            try { exited = _proc.HasExited; } catch { return; }
+            if (!exited) { _exitTick = 0; return; }
+            if (_exitTick == 0) { _exitTick = Environment.TickCount; return; }
+            if (Environment.TickCount - _exitTick < 1500) return;   // 给日志落盘留点时间
+
+            _timer.Stop();
+            string log = "";
+            try { if (File.Exists(_logPath)) log = File.ReadAllText(_logPath, Encoding.UTF8); } catch { }
+            if (log.Length > _logRead)
+            {
+                AppendLog(log.Substring((int)_logRead));
+                _logRead = log.Length;
+            }
+            if (log.IndexOf("RESULT=OK", StringComparison.Ordinal) >= 0) { Finish(true, log); return; }
+            if (log.IndexOf("RESULT=FAIL", StringComparison.Ordinal) >= 0) { Finish(false, log); return; }
+            FinishUncertain(log);
+        }
+
+        /// <summary>没有完成标记：查一下注册表里到底有没有这台队列，有就算装上了</summary>
+        private void FinishUncertain(string log)
+        {
+            if (!_running) return;
+            _timer.Stop();
+            _running = false;
+            _btnInstall.Enabled = true;
+            _btnClose.Enabled = true;
+            AppendLog("\r\n安装进程已结束，但没收到完成标记，正在核对打印机是否已创建…\r\n");
+
+            string queue = _txtQueue.Text.Trim();
+            Task.Factory.StartNew(delegate
+            {
+                bool ok = false;
+                try { ok = QueueTool.Exists(queue); } catch { }
+                try { BeginInvoke((MethodInvoker)delegate { ShowUncertain(ok); }); } catch { }
+            });
+        }
+
+        private void ShowUncertain(bool exists)
+        {
+            if (IsDisposed) return;
+            if (exists)
+            {
+                string queue = _txtQueue.Text.Trim();
+                AppendLog("已确认队列存在：" + queue + "  安装完成\r\n");
+                string sysName = "设置 → 蓝牙和其他设备 → 打印机和扫描仪";
+                if (Msg.Show(this,
+                        "打印机已创建！\r\n\r\n打印机名：" + queue + "\r\nIP：" + _e.Ip +
+                        "\r\n\r\n（脚本没回传完成标记，已按实际状态核对到队列存在，可直接使用）\r\n\r\n是否现在打开“" + sysName + "”看看？",
+                        "安装完成", MessageBoxButtons.YesNo, MessageBoxIcon.Information) == DialogResult.Yes)
+                {
+                    Ui.OpenPrinterSettings();
+                }
+            }
+            else
+            {
+                Msg.Show(this,
+                    "安装没有完成，打印后台也没有这台队列。\r\n\r\n常见原因：\r\n" +
+                    "· 打印后台服务（Print Spooler）卡住：重启该服务后重试\r\n" +
+                    "· 驱动与系统架构不符（32 位驱动装到 64 位系统）\r\n" +
+                    "· 安全软件拦截了驱动注册\r\n\r\n详细过程见下方日志。",
+                    "安装失败", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
         }
 
         /// <summary>等太久还没见到日志文件，说明脚本根本没跑起来（被安全软件或 UAC 拦了）</summary>
@@ -5740,7 +6584,7 @@ W ('RESULT=OK:' + $created)
 
             if (ok)
             {
-                string queue = _txtQueue.Text.Trim();
+                string queue = OkQueueName(log, _txtQueue.Text.Trim());
                 string sysName = "设置 → 蓝牙和其他设备 → 打印机和扫描仪";
                 AppendLog("\r\n已完成。打印机应在“" + sysName + "”里出现。\r\n");
                 DialogResult r = Msg.Show(this,
@@ -5758,11 +6602,24 @@ W ('RESULT=OK:' + $created)
                 string reason = idx >= 0 ? log.Substring(idx) : "未知原因";
                 Msg.Show(this,
                     "安装失败。\r\n\r\n" + reason + "\r\n\r\n详细过程见下方日志。常见原因：\r\n" +
+                    "· 打印后台服务（Print Spooler）卡住，可重启该服务后重试\r\n" +
                     "· INF 与系统架构不符（32 位驱动装到 64 位系统）\r\n" +
                     "· INF 里没有当前系统版本对应的型号段\r\n" +
                     "· 该型号已装过同名驱动，需要先删除旧驱动",
                     "安装失败", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
+        }
+
+        /// <summary>从脚本回传的 RESULT=OK:队列名 里取真实队列名</summary>
+        private static string OkQueueName(string log, string fallback)
+        {
+            if (string.IsNullOrEmpty(log)) return fallback;
+            int i = log.LastIndexOf("RESULT=OK:", StringComparison.Ordinal);
+            if (i < 0) return fallback;
+            string s = log.Substring(i + 10).Trim();
+            int nl = s.IndexOfAny(new char[] { '\r', '\n' });
+            if (nl > 0) s = s.Substring(0, nl).Trim();
+            return s.Length > 0 ? s : fallback;
         }
 
         private static string Ps(string s)
@@ -5788,6 +6645,7 @@ $logDir = Split-Path -Parent $logPath
 if (-not (Test-Path -LiteralPath $logDir)) { New-Item -ItemType Directory -Force -Path $logDir | Out-Null }
 [System.IO.File]::WriteAllText($logPath, '')
 function W([string]$m) { Add-Content -LiteralPath $logPath -Value $m -Encoding UTF8 }
+@@QHELPER@@
 
 W ('=== 开始安装 ' + (Get-Date).ToString('yyyy-MM-dd HH:mm:ss') + ' ===')
 W ('INF  : ' + $inf)
@@ -5856,30 +6714,25 @@ if (Get-PrinterPort -Name $port -ErrorAction SilentlyContinue) {
 }
 
 W '[4/4] 创建打印机...'
-if (Get-Printer -Name $queue -ErrorAction SilentlyContinue) {
-    $queue = $queue + '_' + (Get-Random -Maximum 9999)
-    W ('同名打印机已存在，改用: ' + $queue)
-}
-try {
-    Add-Printer -Name $queue -DriverName $driver -PortName $port -ErrorAction Stop
-    W ('打印机创建成功: ' + $queue)
-} catch {
-    W ('RESULT=FAIL:创建打印机失败: ' + $_.Exception.Message)
+$okQueue = New-QueueSafe $queue $driver $port
+if (-not $okQueue) {
+    W 'RESULT=FAIL:创建打印机失败（打印后台没有返回，也没有查到该队列，详见上方日志）'
     exit 4
 }
+W ('打印机创建成功: ' + $queue)
 
 if ($setDef) {
     try {
-        $net = New-Object -ComObject WScript.Network
-        $net.SetDefaultPrinter($queue)
+        $dp = Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\rundll32.exe') -ArgumentList ('printui.dll,PrintUIEntry /y /n ' + $dq + $queue + $dq) -PassThru -WindowStyle Hidden
+        if (-not $dp.WaitForExit(15000)) { try { $dp.Kill() } catch { } }
         W '已设为默认打印机'
     } catch { W ('设置默认打印机失败: ' + $_.Exception.Message) }
 }
 
 if ($testPg) {
     try {
-        $p = Get-WmiObject Win32_Printer -ErrorAction Stop | Where-Object { $_.Name -eq $queue } | Select-Object -First 1
-        $p.PrintTestPage() | Out-Null
+        $tp = Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\rundll32.exe') -ArgumentList ('printui.dll,PrintUIEntry /k /n ' + $dq + $queue + $dq) -PassThru -WindowStyle Hidden
+        if (-not $tp.WaitForExit(20000)) { try { $tp.Kill() } catch { } }
         W '已发送测试页'
     } catch { W ('打印测试页失败: ' + $_.Exception.Message) }
 }
@@ -5888,6 +6741,7 @@ W ''
 W ('RESULT=OK:' + $queue)
 ";
             return t.Replace("@@LOG@@", Ps(Path.Combine(Path.GetTempPath(), "printer_install", "install.log")))
+                    .Replace("@@QHELPER@@", QueueTool.PsHelper)
                     .Replace("@@INF@@", Ps(inf))
                     .Replace("@@DRIVER@@", Ps(driver))
                     .Replace("@@IP@@", Ps(ip))
@@ -5896,8 +6750,98 @@ W ('RESULT=OK:' + $queue)
                     .Replace("@@SETDEF@@", setDefault ? "$true" : "$false")
                     .Replace("@@TESTPG@@", testPage ? "$true" : "$false");
         }
-    }
 
+        /// <summary>
+        /// 用本机驱动库里已安装的驱动建网络打印队列（不走 pnputil，也不需要 INF），
+        /// 适合驱动已经装好、只是缺一台 IP 队列的情况
+        /// </summary>
+        public static string BuildLocalScript(string driver, string ip, string port, string queue, bool setDefault, bool testPage)
+        {
+            string t = @"
+$ErrorActionPreference = 'Continue'
+$logPath = @@LOG@@
+$driver  = @@DRIVER@@
+$ip      = @@IP@@
+$port    = @@PORT@@
+$queue   = @@QUEUE@@
+$setDef  = @@SETDEF@@
+$testPg  = @@TESTPG@@
+
+$logDir = Split-Path -Parent $logPath
+if (-not (Test-Path -LiteralPath $logDir)) { New-Item -ItemType Directory -Force -Path $logDir | Out-Null }
+[System.IO.File]::WriteAllText($logPath, '')
+function W([string]$m) { Add-Content -LiteralPath $logPath -Value $m -Encoding UTF8 }
+@@QHELPER@@
+
+W ('=== 开始安装（本机已装驱动）' + (Get-Date).ToString('yyyy-MM-dd HH:mm:ss') + ' ===')
+W ('驱动 : ' + $driver)
+W ('端口 : ' + $port)
+W ('队列 : ' + $queue)
+W ''
+
+W '[1/3] 检查本机驱动库...'
+$d = $null
+try { $d = Get-PrinterDriver -Name $driver -ErrorAction Stop } catch { }
+if (-not $d) {
+    try { $d = @(Get-PrinterDriver -ErrorAction SilentlyContinue | Where-Object { $_.Name -eq $driver } | Select-Object -First 1) } catch { }
+}
+if ($null -eq $d) {
+    W 'RESULT=FAIL:本机驱动库里没有该驱动，请改用「本地 INF 驱动包」方式安装驱动后重试'
+    exit 2
+}
+$driver = $d.Name
+W ('使用本机驱动：' + $driver + '  厂商：' + $d.Manufacturer)
+
+W '[2/3] 创建 TCP/IP 端口...'
+if (Get-PrinterPort -Name $port -ErrorAction SilentlyContinue) {
+    W '端口已存在，直接复用'
+} else {
+    try {
+        Add-PrinterPort -Name $port -PrinterHostAddress $ip -ErrorAction Stop
+        W '端口创建成功'
+    } catch {
+        W ('RESULT=FAIL:创建端口失败: ' + $_.Exception.Message)
+        exit 3
+    }
+}
+
+W '[3/3] 创建打印机...'
+$okQueue = New-QueueSafe $queue $driver $port
+if (-not $okQueue) {
+    W 'RESULT=FAIL:创建打印机失败（打印后台没有返回，也没有查到该队列，详见上方日志）'
+    exit 4
+}
+W ('打印机创建成功: ' + $queue)
+
+if ($setDef) {
+    try {
+        $dp = Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\rundll32.exe') -ArgumentList ('printui.dll,PrintUIEntry /y /n ' + $dq + $queue + $dq) -PassThru -WindowStyle Hidden
+        if (-not $dp.WaitForExit(15000)) { try { $dp.Kill() } catch { } }
+        W '已设为默认打印机'
+    } catch { W ('设置默认打印机失败: ' + $_.Exception.Message) }
+}
+
+if ($testPg) {
+    try {
+        $tp = Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\rundll32.exe') -ArgumentList ('printui.dll,PrintUIEntry /k /n ' + $dq + $queue + $dq) -PassThru -WindowStyle Hidden
+        if (-not $tp.WaitForExit(20000)) { try { $tp.Kill() } catch { } }
+        W '已发送测试页'
+    } catch { W ('打印测试页失败: ' + $_.Exception.Message) }
+}
+
+W ''
+W ('RESULT=OK:' + $queue)
+";
+            return t.Replace("@@LOG@@", Ps(Path.Combine(Path.GetTempPath(), "printer_install", "install.log")))
+                    .Replace("@@QHELPER@@", QueueTool.PsHelper)
+                    .Replace("@@DRIVER@@", Ps(driver))
+                    .Replace("@@IP@@", Ps(ip))
+                    .Replace("@@PORT@@", Ps(port))
+                    .Replace("@@QUEUE@@", Ps(queue))
+                    .Replace("@@SETDEF@@", setDefault ? "$true" : "$false")
+                    .Replace("@@TESTPG@@", testPage ? "$true" : "$false");
+        }
+    }
 
     /// <summary>通用“提权跑脚本 + 实时回显日志”的小窗口，删除打印机和导出驱动共用</summary>
     public class OpsForm : ChromeForm
@@ -6044,9 +6988,57 @@ W ('RESULT=OK:' + $queue)
                 {
                     Append("\r\n未收到脚本输出，可能被安全软件拦截或未通过 UAC，请改用『打开驱动包目录』手动安装。\r\n");
                     Complete(false, "");
+                    return;
+                }
+
+                // 提权子进程已经退出却始终没写出日志：脚本根本没跑起来，别让用户一直干等
+                if (ExitedWithoutLog())
+                {
+                    Append("\r\n" + HostHint(_scriptPath));
+                    Complete(false, "");
                 }
             }
             catch { }
+        }
+
+        private long _goneAt;
+
+        /// <summary>子进程已退出、日志仍不存在（留 1 秒给日志落盘）</summary>
+        private bool ExitedWithoutLog()
+        {
+            if (_watch == null) return false;
+            bool exited;
+            try { exited = _proc == null || _proc.HasExited; }
+            catch { exited = true; }
+            if (!exited) { _goneAt = 0; return false; }
+            if (_goneAt == 0) { _goneAt = _watch.ElapsedMilliseconds; return false; }
+            return _watch.ElapsedMilliseconds - _goneAt > 1200;
+        }
+
+        /// <summary>从脚本宿主日志里取本次脚本的记录，把真实失败原因显示出来</summary>
+        private static string HostHint(string scriptPath)
+        {
+            try
+            {
+                string dir = "";
+                try { dir = Path.GetDirectoryName(Application.ExecutablePath) ?? ""; } catch { }
+                string p = Path.Combine(Path.Combine(dir, "logs"), "脚本宿主.log");
+                string leaf = "";
+                try { leaf = Path.GetFileName(scriptPath ?? ""); } catch { }
+                if (File.Exists(p))
+                {
+                    string[] lines = File.ReadAllLines(p, Encoding.UTF8);
+                    for (int i = lines.Length - 1; i >= 0; i--)
+                    {
+                        string t = lines[i] == null ? "" : lines[i].Trim();
+                        if (t.Length == 0) continue;
+                        if (leaf.Length > 0 && t.IndexOf(leaf, StringComparison.OrdinalIgnoreCase) < 0) continue;
+                        return "脚本没有执行成功：" + t + "\r\n";
+                    }
+                }
+            }
+            catch { }
+            return "未收到脚本输出，可能未通过 UAC 或被安全软件拦截，请重试一次。\r\n";
         }
 
         /// <summary>等太久还没见到日志文件，说明脚本根本没跑起来（被安全软件或 UAC 拦了）</summary>

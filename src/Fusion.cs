@@ -1,5 +1,5 @@
 ﻿// ============================================================
-//  运维总管 OpsMaster v6.9  九个模块：共享管家 / 扫描搭档 / 打印雷达 / USB 值守 / 网络管家 / 日志哨兵 / 系统修复 / 驱动备份 / 注册表管理
+//  运维总管 OpsMaster v9.0  十二个模块：共享管家 / 智能问答 / 扫描搭档 / 打印雷达 / USB 值守 / 网络管家 / 日志哨兵 / 系统修复 / 驱动备份 / 注册表管理 / 目录管家 / 运行库医生
 //  UI：工具箱风格（对照图一 / 图二）
 //      · 最左一条极窄图标栏（彩色模块图标 + 底部齿轮），浅灰底 + 右侧发丝线
 //      · 顶部白色工具栏（应用标识 / 当前模块 / 搜索框 / 窗口按钮）
@@ -14,18 +14,18 @@ using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
 
-// 版本资源：让 exe 的「属性 → 详细信息」里也显示 6.0（文件名同样是 运维总管 OpsMaster v6.9.exe）
+// 版本资源：让 exe 的「属性 → 详细信息」里也显示 9.0（文件名同样是 运维总管 OpsMaster v9.0.exe）
 [assembly: AssemblyTitle("运维总管 OpsMaster")]
 [assembly: AssemblyProduct("运维总管 OpsMaster")]
-[assembly: AssemblyDescription("OpsMaster 九合一运维工具箱：共享管家 · 扫描搭档 · 打印雷达 · USB 值守 · 网络管家 · 日志哨兵 · 系统修复 · 驱动备份 · 注册表管理")]
+[assembly: AssemblyDescription("OpsMaster 十二合一运维工具箱：共享管家 · 智能问答 · 扫描搭档 · 打印雷达 · USB 值守 · 网络管家 · 日志哨兵 · 系统修复 · 驱动备份 · 注册表管理 · 目录管家 · 运行库医生")]
 [assembly: AssemblyCompany("运维总管")]
-[assembly: AssemblyVersion("6.9.0.0")]
-[assembly: AssemblyFileVersion("6.9.0.0")]
-[assembly: AssemblyInformationalVersion("6.9")]
+[assembly: AssemblyVersion("9.0.0.0")]
+[assembly: AssemblyFileVersion("9.0.0.0")]
+[assembly: AssemblyInformationalVersion("9.0")]
 
 namespace Fusion
 {
-    // ── 统一调色板（九个模块都引用这里）──
+    // ── 统一调色板（十个模块都引用这里）──
     //    取色思路（对照图一 / 图二）：浅灰白底 + 纯白卡片 + 琥珀金黄强调 + 近黑文字
     public static class Pal
     {
@@ -184,14 +184,17 @@ namespace Fusion
         // 模块图标色（卡片 / 图标栏用的彩色小图标，对照图一的彩色图标）
         public static readonly Color[] ModColors = new Color[] {
             Color.FromArgb(59, 130, 246),   // 0 共享管家  蓝
-            Color.FromArgb(139, 92, 246),   // 1 扫描搭档  紫
-            Color.FromArgb(240, 158, 45),   // 2 打印雷达  橙
-            Color.FromArgb(16, 168, 132),   // 3 USB 值守  绿
-            Color.FromArgb(14, 145, 216),   // 4 网络管家  天蓝
-            Color.FromArgb(226, 86, 86),    // 5 日志哨兵  红
-            Color.FromArgb(99, 102, 241),   // 6 系统修复  靛
-            Color.FromArgb(20, 165, 160),   // 7 驱动备份  青
-            Color.FromArgb(219, 76, 152)    // 8 注册表    玫红
+            Color.FromArgb(124, 168, 45),   // 1 智能问答  橄榄绿
+            Color.FromArgb(139, 92, 246),   // 2 扫描搭档  紫
+            Color.FromArgb(240, 158, 45),   // 3 打印雷达  橙
+            Color.FromArgb(16, 168, 132),   // 4 USB 值守  绿
+            Color.FromArgb(14, 145, 216),   // 5 网络管家  天蓝
+            Color.FromArgb(226, 86, 86),    // 6 日志哨兵  红
+            Color.FromArgb(99, 102, 241),   // 7 系统修复  靛
+            Color.FromArgb(20, 165, 160),   // 8 驱动备份  青
+            Color.FromArgb(219, 76, 152),   // 9 注册表    玫红
+            Color.FromArgb(217, 137, 66),   // 10 目录管家 琥珀棕
+            Color.FromArgb(120, 113, 210)   // 11 运行库医生 紫罗兰
         };
 
         public static Font FontUI(float size, FontStyle st)
@@ -1478,13 +1481,14 @@ namespace Fusion
         PageHost host;
         TopBar top;
         HomePage home;
-        Form[] mods = new Form[9];
+        Form[] mods = new Form[12];
         int current = -2;           // -1 = 首页
 
-        static readonly string[] Names = { "共享管家", "扫描搭档", "打印雷达", "USB 值守", "网络管家", "日志哨兵", "系统修复", "驱动备份", "注册表管理" };
+        static readonly string[] Names = { "共享管家", "智能问答", "扫描搭档", "打印雷达", "USB 值守", "网络管家", "日志哨兵", "系统修复", "驱动备份", "注册表管理", "目录管家", "运行库医生" };
 
         static readonly string[] Descs = {
             "文件夹与打印机共享、访问权限、连接会话",
+            "本地知识库问答 · 教它就会更聪明 · 一键执行维护动作",
             "扫描到 PC · 设备注册 · 一键配置",
             "局域网打印机发现 · 型号识别 · 驱动安装",
             "USB 端口设备监控 · 安全移除 · 证书诊断",
@@ -1492,11 +1496,14 @@ namespace Fusion
             "系统与应用程序日志采集 · 故障修复建议",
             "SFC · DISM · netsh 等一键系统修复",
             "驱动导出、归档与还原安装",
-            "注册表浏览、搜索、编辑与导入导出"
+            "注册表浏览、搜索、编辑与导入导出",
+            "用户目录迁移 · 空间分析 · 大文件与缓存清理",
+            "运行库体检 · DLL 缺失诊断 · 一键修复"
         };
 
         static readonly string[] Tags = {
             "share keeper folder 共享 文件夹 权限 会话",
+            "assistant smart qa 问答 提问 助手 知识库 学习 排查 故障",
             "scan mate 扫描 设备 注册 配置",
             "print scout 打印机 驱动 局域网",
             "usb sentry U盘 端口 安全移除 证书",
@@ -1504,14 +1511,16 @@ namespace Fusion
             "log sentry 日志 事件 诊断",
             "sys repair 修复 sfc dism 网络 更新 蓝屏",
             "driver vault 驱动 备份 还原",
-            "reg master 注册表 表项 键值"
+            "reg master 注册表 表项 键值",
+            "folder steward 目录 迁移 桌面 文档 下载 junction 磁盘 缓存 微信 qq",
+            "runtime medic dll 运行库 net framework vc++ directx 0xc000007b 依赖"
         };
 
         public FusionShell() : this(-1) { }
 
         public FusionShell(int startPage)
         {
-            Text = "运维总管 OpsMaster v6.9 —— 共享管家 · 扫描搭档 · 打印雷达 · USB 值守 · 网络管家 · 日志哨兵 · 系统修复 · 驱动备份 · 注册表管理";
+            Text = "运维总管 OpsMaster v9.0 —— 共享管家 · 智能问答 · 扫描搭档 · 打印雷达 · USB 值守 · 网络管家 · 日志哨兵 · 系统修复 · 驱动备份 · 注册表管理 · 目录管家";
             FormBorderStyle = FormBorderStyle.None;
             StartPosition = FormStartPosition.CenterScreen;
             ClientSize = new Size(1440, 900);
@@ -1593,6 +1602,7 @@ namespace Fusion
                     Program.PrevCrash = false;
                     Crash.PromptPrevious(this, null);
                 }
+                Updater.AutoCheck(this);   // v9.0：启动时静默检查更新（每天一次）
             };
         }
 
@@ -1624,14 +1634,7 @@ namespace Fusion
 
         void ShowAbout()
         {
-            string dataDir = System.IO.Path.Combine(System.IO.Path.GetDirectoryName(Application.ExecutablePath), "data");
-            Dlg.Show(this,
-                "运维总管 OpsMaster  v6.9\r\n"
-                + "九合一桌面运维工具箱：共享管家 · 扫描搭档 · 打印雷达 · USB 值守 ·\r\n"
-                + "网络管家 · 日志哨兵 · 系统修复 · 驱动备份 · 注册表管理\r\n\r\n"
-                + "快捷键：Ctrl+1~9 切换模块，Ctrl+0 或 Esc 回首页\r\n"
-                + "数据目录：" + dataDir,
-                "关于 运维总管", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            using (AboutForm f = new AboutForm()) f.ShowDialog(this);
         }
 
         void LayoutChrome()
@@ -1768,12 +1771,20 @@ namespace Fusion
                 try { mods[idx] = CreateModule(idx); }
                 catch (Exception ex)
                 {
+                    try
+                    {
+                        string lg = System.IO.Path.Combine(System.IO.Path.GetDirectoryName(Application.ExecutablePath), "logs");
+                        if (!System.IO.Directory.Exists(lg)) System.IO.Directory.CreateDirectory(lg);
+                        System.IO.File.AppendAllText(System.IO.Path.Combine(lg, "模块载入错误.log"),
+                            DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + "  模块 " + idx + "  " + Names[idx] + "\r\n" + ex + "\r\n\r\n",
+                            new System.Text.UTF8Encoding(true));
+                    }
+                    catch { }
                     Dlg.Show(this, "该模块载入失败：\r\n" + ex.Message, "运维总管",
                         MessageBoxButtons.OK, MessageBoxIcon.Error);
                     return;
                 }
             }
-
             for (int i = 0; i < mods.Length; i++)
                 if (mods[i] != null) mods[i].Visible = (i == idx);
 
@@ -1781,13 +1792,12 @@ namespace Fusion
             host.Controls.Add(mods[idx]);
             mods[idx].BringToFront();
             RoundModule(mods[idx]);
-            Hover.Apply(mods[idx]);      // 悬停反馈：可拖边界高亮 / 按钮微放大
+            Hover.Apply(mods[idx]);
             Skin.Apply(mods[idx]);       // 输入框统一高亮（淡金底 + 琥珀描边）
             current = idx;
             top.Crumb = Names[idx];
             top.Invalidate();
-            if (rail.SelectedIndex != idx) { rail.SelectedIndex = idx; rail.Invalidate(); }
-        }
+            if (rail.SelectedIndex != idx) { rail.SelectedIndex = idx; rail.Invalidate(); }        }
 
         Form CreateModule(int idx)
         {
@@ -1801,50 +1811,65 @@ namespace Fusion
             }
             else if (idx == 1)
             {
+                // 智能问答：本地知识库 + 可教模式 + 一键执行维护动作（v8.3 新增，v9.0 改千问风格，首页第二位）
+                f = new SmartAssist.MainForm();
+            }
+            else if (idx == 2)
+            {
                 ScanToPc.MainForm cf = new ScanToPc.MainForm();
                 f = cf;
             }
-            else if (idx == 2)
+            else if (idx == 3)
             {
                 PrinterFinder.MainForm pf = new PrinterFinder.MainForm();
                 HideChrome(pf);
                 PatchBanner(pf);
                 f = pf;
             }
-            else if (idx == 3)
+            else if (idx == 4)
             {
                 // USB 端口设备监听：自带顶部标题条 + 操作按钮，保留它自己的头部
                 UsbPortMonitor.MainForm uf = new UsbPortMonitor.MainForm();
                 f = uf;
             }
-            else if (idx == 4)
+            else if (idx == 5)
             {
                 // 网络管家（NetPilot）：标题栏 / 左侧子导航 / 状态栏都是它自己的，原样嵌入
                 string appDir = System.IO.Path.GetDirectoryName(Application.ExecutablePath);
                 NetPilot.HostsStore hs = new NetPilot.HostsStore(appDir, null);
                 f = new NetPilot.MainForm(hs);
             }
-            else if (idx == 5)
+            else if (idx == 6)
             {
                 // 日志哨兵：融合自 ..\系统日志读取（采集脚本 + 原生表格，不依赖 IE 内核）
                 f = new LogPage();
             }
-            else if (idx == 6)
+            else if (idx == 7)
             {
                 // 系统修复：融合自 ..\系统修复（SFC / DISM / netsh 等 26 项原生修复）
                 WinSysRepair.MainForm rf = new WinSysRepair.MainForm();
                 Retitle(rf, "Windows 系统修复工具", "系统修复");
                 f = rf;
             }
-            else if (idx == 7)
+            else if (idx == 8)
             {
                 // 驱动备份：融合自 ..\驱动备份（pnputil / DISM 导出与导入恢复）
                 f = new DriverBackupApp.MainForm();
             }
-            else
+            else if (idx == 9)
             {
                 // 注册表管理：RegMaster（浏览 / 搜索 / 编辑 / 导入导出，写前自动备份）
                 f = new RegMaster.MainForm();
+            }
+            else if (idx == 10)
+            {
+                // 目录管家：FolderSteward（用户目录迁移 / 空间分析 / 大文件与缓存 / 应用数据）
+                f = new FolderSteward.MainForm();
+            }
+            else
+            {
+                // 运行库医生：RuntimeMedic（运行库体检 / DLL 缺失诊断 / 一键修复）
+                f = new RuntimeDoctor.MainForm();
             }
 
             f.TopLevel = false;
@@ -1893,7 +1918,7 @@ namespace Fusion
     }
 
     // ── 弹窗自检：把各类弹窗依次显示 → 自身 PrintWindow 截图 → 关闭 ──
-    //    仅用于 UI 核对（运维总管 OpsMaster v6.9.exe --dlgshot <目录>），不参与正常使用流程
+    //    仅用于 UI 核对（运维总管 OpsMaster v9.0.exe --dlgshot <目录>），不参与正常使用流程
     static class DlgShot
     {
         [DllImport("user32.dll")] static extern bool PrintWindow(IntPtr h, IntPtr hdc, uint flags);
@@ -1905,6 +1930,19 @@ namespace Fusion
             try { if (!System.IO.Directory.Exists(dir)) System.IO.Directory.CreateDirectory(dir); }
             catch { return; }
 
+            // 打印雷达的两个安装窗口：先拍（后面几个选择器类窗口会弹模态阻塞）
+            Shot(dir, "10_安装打印机", delegate
+            {
+                PrinterFinder.PrinterEntry demo = new PrinterFinder.PrinterEntry();
+                demo.Ip = "192.168.1.50";
+                demo.Host = "HP-LaserJet-M404";
+                demo.Model = "HP LaserJet Pro M404dn";
+                return new PrinterFinder.InstallForm(demo);
+            }, 2200);
+            Shot(dir, "11_添加USB打印机", delegate
+            {
+                return new PrinterFinder.UsbInstallForm();
+            }, 2200);
             Shot(dir, "01_信息提示", delegate
             {
                 return new MsgForm("已成功加入白名单。当前共 12 台设备在监听列表中。", "提示",
@@ -1964,6 +2002,11 @@ namespace Fusion
 
         static void Shot(string dir, string name, Func<Form> make)
         {
+            Shot(dir, name, make, 500);
+        }
+
+        static void Shot(string dir, string name, Func<Form> make, int waitMs)
+        {
             Form f = null;
             try { f = make(); } catch { f = null; }
             if (f == null) return;
@@ -1973,7 +2016,7 @@ namespace Fusion
                 f.Location = new Point(160, 120);
                 f.ShowInTaskbar = false;
                 f.Show();
-                Pump(500);
+                Pump(waitMs);
                 string path = System.IO.Path.Combine(dir, name + ".png");
                 Save(f, path);
                 f.Close();
@@ -2011,7 +2054,7 @@ namespace Fusion
     }
 
     // ── 兼容性自检：在任意一台 Windows 上跑一遍，输出系统/运行库/各模块依赖是否可用 ──
-    //    用法：运维总管 OpsMaster v6.9.exe --compat <报告文件> [--silent]
+    //    用法：运维总管 OpsMaster v9.0.exe --compat <报告文件> [--silent]
     static class Compat
     {
         static System.Text.StringBuilder sb;
@@ -2022,7 +2065,7 @@ namespace Fusion
             sb = new System.Text.StringBuilder();
             pass = fail = skip = 0;
 
-            Line("运维总管 OpsMaster v6.9  兼容性自检报告");
+            Line("运维总管 OpsMaster v9.0  兼容性自检报告");
             Line("生成时间：" + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"));
             Line(new string('=', 64));
 
@@ -2089,6 +2132,13 @@ namespace Fusion
 
             Line("");
             Line("[模块依赖]");
+            Probe("本地知识库（智能问答）", delegate
+            {
+                int n = SmartAssist.AssistantEngine.BuiltinCount;
+                SmartAssist.KbEntry hit = SmartAssist.AssistantEngine.MatchOnly("打印机脱机了怎么办");
+                if (hit == null) throw new Exception("知识库加载了 " + n + " 条，但匹配自检未命中");
+                return "内置 " + n + " 条，匹配自检命中「" + hit.Title + "」";
+            });
             Probe("WMI 服务（Win32_Share）", delegate
             {
                 using (System.Management.ManagementObjectSearcher s =
@@ -2199,7 +2249,7 @@ namespace Fusion
             Line(new string('=', 64));
             Line("结果：PASS " + pass + " 项，FAIL " + fail + " 项，SKIP/NOTE " + skip + " 项");
             Line(fail == 0
-                ? "结论：本机满足 运维总管 运行条件，九个模块的依赖全部就绪。"
+                ? "结论：本机满足 运维总管 运行条件，十二个模块的依赖全部就绪。"
                 : "结论：存在 " + fail + " 项不满足，请对照上面的 FAIL 行处理（多为 WMI 服务被禁用、缺 .NET 或权限不足）。");
 
             try
@@ -2283,9 +2333,9 @@ namespace Fusion
         [STAThread]
         static void Main(string[] args)
         {
-            // USB 模块的安全移除会以管理员身份重新拉起本程序：运维总管 OpsMaster v6.9.exe --eject "<实例ID>"
+            // USB 模块的安全移除会以管理员身份重新拉起本程序：运维总管 OpsMaster v9.0.exe --eject "<实例ID>"
             // 这个子进程只做移除并弹结果框，不进主界面；--certdiag 则直接进 USB 模块做证书诊断。
-            int page = -1;  // --page N：启动时直接进第 N 个模块（1~9），0 = 首页卡片（截图自检用）
+            int page = -1;  // --page N：启动时直接进第 N 个模块（1~12），0 = 首页卡片（截图自检用）
             if (args != null)
             {
                 for (int i = 0; i < args.Length; i++)
@@ -2294,7 +2344,17 @@ namespace Fusion
                     if (a.Equals("--page", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length)
                     {
                         int n;
-                        if (int.TryParse((args[i + 1] ?? "").Trim(), out n) && n >= 0 && n <= 9) page = n - 1;
+                        if (int.TryParse((args[i + 1] ?? "").Trim(), out n) && n >= 0 && n <= 12) page = n - 1;
+                    }
+                    // --assisttab N / --assistask "<问题>"：智能问答的截图自检入口（--page 2 配合使用）
+                    if (a.Equals("--assisttab", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length)
+                    {
+                        int n;
+                        if (int.TryParse((args[i + 1] ?? "").Trim(), out n) && n >= 0 && n <= 3) SmartAssist.MainForm.StartTab = n;
+                    }
+                    if (a.Equals("--assistask", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length)
+                    {
+                        SmartAssist.MainForm.StartAsk = (args[i + 1] ?? "").Trim();
                     }
                     // --logtab N：配合 --page 6，启动时直接切到日志分段的第 N 个（1~4），用于截图自检
                     if (a.Equals("--logtab", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length)
