@@ -64,7 +64,7 @@ foreach ($p in @('app.ico', 'app.manifest', 'modules\scan\engine.js')) {
 
 # 3. 结束正在运行的旧程序（否则 exe 被占用，编译会失败）
 if (-not $NoKill) {
-    Get-Process -Name '运维总管 OpsMaster v9.0','运维总管 OpsMaster v8.2','运维总管 OpsMaster v8.0','运维总管 OpsMaster v7.0','运维总管 v4.0','运维总管','SysKit v3.1','SysKit' -ErrorAction SilentlyContinue | ForEach-Object {
+    Get-Process -Name '运维总管 OpsMaster v9.0','运维总管 OpsMaster v8.2','运维总管 OpsMaster v8.1','运维总管 OpsMaster v8.0','运维总管 OpsMaster v7.0','运维总管 v4.0','运维总管','SysKit v3.1','SysKit' -ErrorAction SilentlyContinue | ForEach-Object {
         try { $_.Kill(); $_.WaitForExit(2000) } catch { }
     }
 }
@@ -128,5 +128,25 @@ Write-Host '  [成功] 已生成 运维总管 OpsMaster v9.0.exe' -ForegroundCol
 Write-Host ("    路径：{0}" -f $item.FullName) -ForegroundColor Gray
 Write-Host ("    大小：{0:N0} 字节" -f $item.Length) -ForegroundColor Gray
 Write-Host ("    时间：{0:yyyy-MM-dd HH:mm:ss}" -f $item.LastWriteTime) -ForegroundColor Gray
+Write-Host ''
+# 4. 自动同步分发目录：EXE版（只放最新 exe）与 网页版\web（全量镜像），保证三处版本一致
+try {
+    $distExe = Join-Path $root 'EXE版'
+    if (Test-Path -LiteralPath $distExe) {
+        Get-ChildItem -LiteralPath $distExe -Filter '运维总管 OpsMaster v*.exe' -File -ErrorAction SilentlyContinue |
+            Where-Object { $_.Name -ne $item.Name } | Remove-Item -Force -ErrorAction SilentlyContinue
+        Copy-Item -LiteralPath $out -Destination (Join-Path $distExe $item.Name) -Force
+        $uid = Join-Path $root 'usb.ids'
+        if (Test-Path -LiteralPath $uid) { Copy-Item -LiteralPath $uid -Destination $distExe -Force }
+        Remove-Item -LiteralPath (Join-Path $distExe 'logs\运行标记.txt') -Force -ErrorAction SilentlyContinue
+        Write-Host ("  已同步 EXE版：{0}" -f $item.Name) -ForegroundColor DarkGray
+    }
+    $distWeb = Join-Path $root '网页版\web'
+    if (Test-Path -LiteralPath $distWeb) {
+        robocopy (Join-Path $root 'web') $distWeb /MIR /NFL /NDL /NJH /NJS /NP | Out-Null
+        Write-Host '  已同步 网页版：网页版\web（镜像 web 全量）' -ForegroundColor DarkGray
+    }
+}
+catch { Write-Host ('  [提示] 分发目录同步失败（不影响编译）：' + $_.Exception.Message) -ForegroundColor DarkYellow }
 Write-Host ''
 exit 0
