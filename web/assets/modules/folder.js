@@ -105,10 +105,32 @@
                         let ok = 0;
                         for (let i = 0; i < list.length; i++) {
                             const it = list[i];
+                            // 目标已有同名文件夹：先问「合并进去」还是「另建一份」
+                            let merge = false;
+                            try {
+                                const chk = await A.api('/api/folder/checkdest', { target: target, name: it.name });
+                                if (chk && chk.exists) {
+                                    const yes = await A.confirm('目标已有同名文件夹',
+                                        chk.dest + '\r\n（里面已有 ' + chk.count + ' 个文件 / 文件夹）\r\n\r\n' +
+                                        '确定 = 合并进去：保留目标里已有的同名文件，只把缺少的补进来\r\n' +
+                                        '取消 = 另建新文件夹（自动加 _1 后缀，两边互不影响）');
+                                    if (yes) {
+                                        merge = true;
+                                        log.add(it.name + '：合并到已有目录 ' + chk.dest, 'warn');
+                                    } else {
+                                        const again = await A.confirm('另建新文件夹',
+                                            '将在目标位置新建一个「' + it.name + '_1」并把数据复制过去。继续吗？');
+                                        if (!again) {
+                                            log.add(it.name + '：已跳过（目标已有同名文件夹）', 'warn');
+                                            continue;
+                                        }
+                                    }
+                                }
+                            } catch (e) { }
                             log.add('（' + (i + 1) + '/' + list.length + '）开始迁移 ' + it.name + ' → ' + target, 'step');
                             try {
                                 const task = await A.api('/api/folder/migrate', {
-                                    id: it.id, target: target, mode: mode, verify: verify, restart: restart
+                                    id: it.id, target: target, mode: mode, verify: verify, restart: restart, merge: merge
                                 });
                                 const st = await watch(task, log, s => { });
                                 if (st.state === 'done') {

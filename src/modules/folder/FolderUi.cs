@@ -505,7 +505,7 @@ namespace FolderSteward
         {
             Panel settings = NewCard();
             settings.Dock = DockStyle.Top;
-            settings.Height = 236;
+            settings.Height = 272;
             settings.Padding = new Padding(16, 12, 16, 12);
             host.Controls.Add(settings);
 
@@ -598,17 +598,17 @@ namespace FolderSteward
             note.Font = FSmall;
             note.ForeColor = Fusion.Pal.Sub;
             note.BackColor = Fusion.Pal.Card;
-            note.SetBounds(16, 162, 760, 58);
+            note.SetBounds(16, 160, 760, 46);
             settings.Controls.Add(note);
 
             Button btnStart = MakeButton("开始迁移", 110, true);
-            btnStart.SetBounds(16, 196, 110, 32);
+            btnStart.SetBounds(16, 214, 110, 32);
             btnStart.Click += delegate { StartMigrate(); };
             _btnStart = btnStart;
             settings.Controls.Add(btnStart);
 
             Button btnOpen = MakeButton("打开目标位置", 110, false);
-            btnOpen.SetBounds(134, 196, 110, 32);
+            btnOpen.SetBounds(134, 214, 110, 32);
             btnOpen.Click += delegate
             {
                 if (Directory.Exists(_txtTarget.Text)) FsCore.Open(_txtTarget.Text);
@@ -617,7 +617,7 @@ namespace FolderSteward
             settings.Controls.Add(btnOpen);
 
             Button btnRefresh = MakeButton("刷新目录列表", 110, false);
-            btnRefresh.SetBounds(252, 196, 110, 32);
+            btnRefresh.SetBounds(252, 214, 110, 32);
             btnRefresh.Click += delegate { ReloadFolders(false); };
             settings.Controls.Add(btnRefresh);
 
@@ -754,9 +754,31 @@ namespace FolderSteward
             if (_rbJun.Checked) mode = MigrateMode.JunctionOnly;
             else if (_rbBoth.Checked) mode = MigrateMode.Both;
 
-            string ask = "即将迁移：" + it.Name + "\r\n" + it.Path + "\r\n\r\n迁移到：" + target + "\r\n方式：" +
+            // 目标位置已有同名文件夹：先问清楚是合并进去，还是另建一份（原来会静默加 _1 后缀）
+            string destDir = System.IO.Path.Combine(target, System.IO.Path.GetFileName(it.Path.TrimEnd('\\')));
+            string destPath = "";
+            bool mergeMode = false;
+            if (Directory.Exists(destDir))
+            {
+                int nfiles = 0;
+                try { nfiles = Directory.GetFileSystemEntries(destDir).Length; } catch { }
+                string q = "目标位置已经有同名文件夹：\r\n" + destDir +
+                           (nfiles > 0 ? "\r\n（里面已有 " + nfiles + " 个文件 / 文件夹）" : "\r\n（目前是空文件夹）") +
+                           "\r\n\r\n【是】合并进去：保留目标里已有的同名文件，只把缺少的补进来" +
+                           "\r\n【否】另建一个新文件夹（自动加 _1 后缀，两边互不影响）" +
+                           "\r\n【取消】先不迁移，回去改目标位置";
+                DialogResult dr = Fusion.Dlg.Show(this, q, "目标已有同名文件夹",
+                    MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question);
+                if (dr == DialogResult.Cancel) { SetStatus("已取消迁移"); return; }
+                if (dr == DialogResult.Yes) { mergeMode = true; destPath = destDir; }
+            }
+
+            string ask = "即将迁移：" + it.Name + "\r\n" + it.Path + "\r\n\r\n迁移到：" +
+                         (destPath.Length > 0 ? destPath : target + "\\" + System.IO.Path.GetFileName(it.Path.TrimEnd('\\'))) +
+                         "\r\n方式：" +
                          (mode == MigrateMode.Registry ? "改注册表重定向" :
                           (mode == MigrateMode.JunctionOnly ? "只建 Junction 兼容层" : "注册表 + Junction")) +
+                         (mergeMode ? "\r\n合并：是（同名文件保留目标已有的）" : "") +
                          "\r\n\r\n迁移会复制全部文件并校验，然后修改系统设置。确定继续吗？";
             if (it.Id == "AppData" || it.Id == "Local AppData")
                 ask += "\r\n\r\n注意：AppData 被大量程序使用，迁移失败会影响软件运行，建议先备份。";
@@ -765,6 +787,8 @@ namespace FolderSteward
 
             MigrateOptions o = new MigrateOptions();
             o.TargetRoot = target;
+            o.DestPath = destPath;
+            o.SkipExisting = mergeMode;
             o.Mode = mode;
             o.Verify = _ckVerify.Checked;
             o.DeleteOld = true;

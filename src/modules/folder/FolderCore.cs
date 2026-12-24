@@ -159,7 +159,8 @@ namespace FolderSteward
         // 复制整棵目录（保留时间戳），返回是否成功
         public static bool CopyTree(string src, string dst, Func<bool> cancel,
                                     Action<long, long, int> progress,
-                                    out string err, out int files, out long bytes)
+                                    out string err, out int files, out long bytes,
+                                    bool skipExisting = false)
         {
             err = ""; files = 0; bytes = 0;
             if (!Directory.Exists(src)) { err = "源目录不存在：" + src; return false; }
@@ -192,6 +193,8 @@ namespace FolderSteward
                     try
                     {
                         if ((File.GetAttributes(f) & FileAttributes.ReparsePoint) != 0) continue;
+                        // 合并到已有文件夹时：同名文件保留目标里那份，不覆盖
+                        if (skipExisting && File.Exists(tf)) continue;
                         File.Copy(f, tf, true);
                         try
                         {
@@ -640,6 +643,10 @@ namespace FolderSteward
     public class MigrateOptions
     {
         public string TargetRoot = "";
+        // 目标位置已有同名文件夹时：显式指定合并到它，而不是另建 xxx_1
+        public string DestPath = "";
+        // 合并模式：同名文件保留目标已有的，只把目标缺少的补进来
+        public bool SkipExisting;
         public MigrateMode Mode = MigrateMode.Registry;
         public bool Verify = true;
         public bool DeleteOld = true;
@@ -710,15 +717,17 @@ namespace FolderSteward
             L("共 " + FsCore.Human(size) + " / " + fc + " 个文件，目标可用 " + FsCore.Human(free));
 
             // 2) 复制
-            string dst = FsCore.UniqueDest(o.TargetRoot, System.IO.Path.GetFileName(it.Path.TrimEnd('\\')));
-            L("开始复制到 " + dst + " …");
+            string dst = string.IsNullOrEmpty(o.DestPath)
+                ? FsCore.UniqueDest(o.TargetRoot, System.IO.Path.GetFileName(it.Path.TrimEnd('\\')))
+                : o.DestPath;
+            L("开始复制到 " + dst + (o.SkipExisting ? "（合并模式：同名文件保留目标已有）" : "") + " …");
             string err;
             int cfiles = 0;
             long cbytes = 0;
             DateTime t0 = DateTime.Now;
             bool copied = FsCore.CopyTree(it.Path, dst, cancel,
                 delegate(long done, long total, int n) { L("已复制 " + FsCore.Human(done) + "（" + n + " 个文件）"); },
-                out err, out cfiles, out cbytes);
+                out err, out cfiles, out cbytes, o.SkipExisting);
             if (!copied) { r.Message = "复制失败：" + err; return r; }
             L("复制完成：" + FsCore.Human(cbytes) + " / " + cfiles + " 个文件，用时 " +
               (int)(DateTime.Now - t0).TotalSeconds + " 秒");

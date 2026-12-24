@@ -93,6 +93,7 @@ function Invoke-FolderMigrate {
     $mode = [string]$a.mode
     $verify = [bool]$a.verify
     $restart = [bool]$a.restart
+    $merge = [bool]$a.merge
 
     Add-Log ("迁移 " + $name + "：" + $from + " → " + $target)
     if (-not (Test-Path -LiteralPath $from -PathType Container)) { throw "源目录不存在：$from" }
@@ -100,9 +101,13 @@ function Invoke-FolderMigrate {
 
     $leaf = Split-Path -Path $from.TrimEnd('\') -Leaf
     $dst = Join-Path $target $leaf
-    $n = 1
-    while (Test-Path -LiteralPath $dst) { $dst = Join-Path $target ($leaf + '_' + $n); $n++ }
-    Add-Log ("目标目录：" + $dst)
+    if ($merge -and (Test-Path -LiteralPath $dst -PathType Container)) {
+        Add-Log ("合并到已有目录：" + $dst + "（同名文件保留目标已有）")
+    } else {
+        $n = 1
+        while (Test-Path -LiteralPath $dst) { $dst = Join-Path $target ($leaf + '_' + $n); $n++ }
+        Add-Log ("目标目录：" + $dst)
+    }
 
     Set-Stage '统计源目录' 3
     $st = Get-TreeStat $from
@@ -118,7 +123,9 @@ function Invoke-FolderMigrate {
     Set-Stage '复制文件' 8
     $psi = New-Object System.Diagnostics.ProcessStartInfo
     $psi.FileName = 'robocopy.exe'
-    $psi.Arguments = "`"$from`" `"$dst`" /E /COPY:DAT /DCOPY:T /XJ /R:1 /W:1 /NFL /NDL /NP /NJH /NJS"
+    $copyArgs = "`"$from`" `"$dst`" /E /COPY:DAT /DCOPY:T /XJ /R:1 /W:1 /NFL /NDL /NP /NJH /NJS"
+    if ($merge) { $copyArgs += ' /XC /XN /XO' }   # 合并模式：已存在的同名文件一律保留目标那份
+    $psi.Arguments = $copyArgs
     $psi.UseShellExecute = $false
     $psi.CreateNoWindow = $true
     $psi.RedirectStandardOutput = $true
@@ -141,11 +148,15 @@ function Invoke-FolderMigrate {
 
     if ($verify) {
         Set-Stage '校验' 68
-        if ($dstStat.files -ne $st.files -or $dstStat.size -ne $st.size) {
+        if ($merge) {
+            # 合并模式：目标里本来就有别的文件，同名文件也刻意保留，所以不做数量/字节的严格比对
+            Add-Log ("合并模式：目标现有 " + $dstStat.files + " 个文件 / " + (Format-WSize $dstStat.size) + "，已跳过严格比对") 'warn'
+        } elseif ($dstStat.files -ne $st.files -or $dstStat.size -ne $st.size) {
             throw ("校验不一致：源 " + $st.files + " 个/" + (Format-WSize $st.size) +
                    "，目标 " + $dstStat.files + " 个/" + (Format-WSize $dstStat.size) + "（未做任何改动）")
+        } else {
+            Add-Log '校验通过（文件数与字节数一致）' 'ok'
         }
-        Add-Log '校验通过（文件数与字节数一致）' 'ok'
     }
 
     # 注册表重定向

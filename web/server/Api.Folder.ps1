@@ -200,6 +200,18 @@ Register-Route 'POST' '/api/folder/size' {
 }
 
 # ── 迁移 / 回滚 ──────────────────────────────────────
+Register-Route 'POST' '/api/folder/checkdest' {
+    param($ctx)
+    $target = [string](B $ctx 'target' '')
+    $name = [string](B $ctx 'name' '')
+    if ([string]::IsNullOrWhiteSpace($target) -or [string]::IsNullOrWhiteSpace($name)) { throw '参数不全' }
+    $dst = Join-Path $target $name
+    $exists = Test-Path -LiteralPath $dst -PathType Container
+    $count = 0
+    if ($exists) { try { $count = @(Get-ChildItem -LiteralPath $dst -Force -ErrorAction Stop).Count } catch { } }
+    return OkJson ([pscustomobject]@{ exists = $exists; dest = $dst; count = $count })
+}
+
 Register-Route 'POST' '/api/folder/migrate' {
     param($ctx)
     $id = [string](B $ctx 'id' '')
@@ -209,6 +221,7 @@ Register-Route 'POST' '/api/folder/migrate' {
     $mode = [string](B $ctx 'mode' 'registry')
     $verify = [bool](B $ctx 'verify' $true)
     $restart = [bool](B $ctx 'restart' $true)
+    $merge = [bool](B $ctx 'merge' $false)
     if ([string]::IsNullOrWhiteSpace($target)) { throw '请选择目标位置' }
     if (@('registry', 'junction', 'both') -notcontains $mode) { throw '迁移方式不合法' }
 
@@ -245,7 +258,7 @@ Register-Route 'POST' '/api/folder/migrate' {
     Write-Audit '目录管家' '迁移用户目录' ($fname + ' → ' + $targetFull) $true ('方式=' + $mode + '，目标可用 ' + (Format-OpsSize $free))
     $payload = [pscustomobject]@{
         id = $id; name = $fname; from = $from; raw = $raw; target = $targetFull
-        mode = $mode; verify = $verify; restart = $restart
+        mode = $mode; verify = $verify; restart = $restart; merge = $merge
     }
     $task = Start-BackgroundTask 'foldermigrate' ("迁移用户目录：" + $fname) $payload
     return OkJson $task
