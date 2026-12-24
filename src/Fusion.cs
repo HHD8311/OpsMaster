@@ -2099,7 +2099,7 @@ namespace Fusion
             sb = new System.Text.StringBuilder();
             pass = fail = skip = 0;
 
-            Line("运维总管 OpsMaster v9.0  兼容性自检报告");
+            Line("运维总管 OpsMaster v10.0  兼容性自检报告");
             Line("生成时间：" + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"));
             Line(new string('=', 64));
 
