@@ -1,5 +1,5 @@
 ﻿# ============================================================
-#  运维总管 OpsMaster v10.0（目录：运维总管）—— 一键编译脚本
+#  运维总管 OpsMaster v10.1（目录：运维总管）—— 一键编译脚本
 #  十三模块：共享管家 + 智能问答 + 扫描搭档 + 打印雷达 + USB 值守 + 网络管家 + 日志哨兵 + 系统修复 + 驱动备份 + 注册表管理 + 目录管家 + 运行库医生 + 重装方案
 #  用法：双击同目录下的「编译.bat」，或在本目录执行 powershell -File build.ps1
 #
@@ -18,10 +18,10 @@ $ErrorActionPreference = 'Stop'
 
 $root = Split-Path -Parent $MyInvocation.MyCommand.Path
 $src  = Join-Path $root 'src'
-$out  = Join-Path $root '运维总管 OpsMaster v10.0.exe'
+$out  = Join-Path $root '运维总管 OpsMaster v10.1.exe'
 
 Write-Host '========================================' -ForegroundColor DarkCyan
-Write-Host '  运维总管 OpsMaster v10.0 编译工具' -ForegroundColor Cyan
+Write-Host '  运维总管 OpsMaster v10.1 编译工具' -ForegroundColor Cyan
 Write-Host '========================================' -ForegroundColor DarkCyan
 Write-Host ''
 
@@ -64,7 +64,7 @@ foreach ($p in @('app.ico', 'app.manifest', 'modules\scan\engine.js')) {
 
 # 3. 结束正在运行的旧程序（否则 exe 被占用，编译会失败）
 if (-not $NoKill) {
-    Get-Process -Name '运维总管 OpsMaster v10.0','运维总管 OpsMaster v8.2','运维总管 OpsMaster v8.1','运维总管 OpsMaster v8.0','运维总管 OpsMaster v7.0','运维总管 v4.0','运维总管','SysKit v3.1','SysKit' -ErrorAction SilentlyContinue | ForEach-Object {
+    Get-Process -Name '运维总管 OpsMaster v10.1','运维总管 OpsMaster v10.0','运维总管 OpsMaster v8.2','运维总管 OpsMaster v8.1','运维总管 OpsMaster v8.0','运维总管 OpsMaster v7.0','运维总管 v4.0','运维总管','SysKit v3.1','SysKit' -ErrorAction SilentlyContinue | ForEach-Object {
         try { $_.Kill(); $_.WaitForExit(2000) } catch { }
     }
 }
@@ -124,7 +124,7 @@ if ($LASTEXITCODE -ne 0) {
 
 $item = Get-Item -LiteralPath $out
 Write-Host ''
-Write-Host '  [成功] 已生成 运维总管 OpsMaster v10.0.exe' -ForegroundColor Green
+Write-Host '  [成功] 已生成 运维总管 OpsMaster v10.1.exe' -ForegroundColor Green
 Write-Host ("    路径：{0}" -f $item.FullName) -ForegroundColor Gray
 Write-Host ("    大小：{0:N0} 字节" -f $item.Length) -ForegroundColor Gray
 Write-Host ("    时间：{0:yyyy-MM-dd HH:mm:ss}" -f $item.LastWriteTime) -ForegroundColor Gray

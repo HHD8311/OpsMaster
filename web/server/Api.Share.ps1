@@ -5,6 +5,23 @@
 
 $script:DisabledShareFile = 'disabled_shares.json'
 
+# ── 提速与防卡死 ───────────────────────────────────────
+# 1) LanmanServer 停止时 Get-SmbShare/Get-SmbSession 会卡 40~80 秒并报 RPC 忙，
+#    而服务端是单线程，一个慢请求会把整站堵住。这里先花几毫秒查服务状态，直接给结论。
+# 2) 共享列表 5 秒内重复请求直接复用上次结果（切页面/刷新不再重新枚举）。
+$script:ShareListCache = @{ at = [datetime]::MinValue; data = $null }
+
+function Test-LanmanServerRunning {
+    try {
+        $s = Get-Service -Name LanmanServer -ErrorAction Stop
+        return ($s.Status -eq 'Running')
+    } catch { return $true }
+}
+
+function Err-LanmanStopped {
+    return ErrJson '本机「Server」服务（LanmanServer）没有运行，共享相关的读取做不了。' '处理：services.msc → 找到 Server → 右键启动（长期用建议设为「自动」）。该服务停着时，别人也访问不到这台电脑上的共享。'
+}
+
 function Get-DisabledShares {
     $d = Read-DataJson $script:DisabledShareFile @()
     if ($null -eq $d) { return @() }
@@ -27,6 +44,10 @@ function Get-SmbSessionCounts {
 
 Register-Route 'GET' '/api/share/list' {
     param($ctx)
+    if (-not (Test-LanmanServerRunning)) { return (Err-LanmanStopped) }
+    if ($script:ShareListCache.data -and ((Get-Date) - $script:ShareListCache.at).TotalSeconds -lt 5) {
+        return $script:ShareListCache.data
+    }
     $counts = Get-SmbSessionCounts
     $disabled = Get-DisabledShares
     $disabledNames = @{}
@@ -61,7 +82,7 @@ Register-Route 'GET' '/api/share/list' {
     }
     $sessions = 0
     try { $sessions = @(Get-SmbSession -ErrorAction Stop).Count } catch { }
-    return OkJson ([pscustomobject]@{
+    $out = OkJson ([pscustomobject]@{
             items       = @($items)
             total       = @($items | Where-Object { -not $_.disabled }).Count
             inUse       = @($items | Where-Object { $_.connections -gt 0 }).Count
@@ -70,6 +91,8 @@ Register-Route 'GET' '/api/share/list' {
             sessions    = $sessions
             disabledCount = @($disabled).Count
         })
+    $script:ShareListCache = @{ at = Get-Date; data = $out }
+    return $out
 }
 
 Register-Route 'POST' '/api/share/create' {
@@ -186,6 +209,7 @@ Register-Route 'POST' '/api/share/resume' {
 
 Register-Route 'GET' '/api/share/sessions' {
     param($ctx)
+    if (-not (Test-LanmanServerRunning)) { return (Err-LanmanStopped) }
     $items = @()
     try {
         foreach ($s in (Get-SmbSession -ErrorAction Stop)) {
@@ -213,6 +237,7 @@ Register-Route 'POST' '/api/share/session/close' {
 
 Register-Route 'GET' '/api/share/openfiles' {
     param($ctx)
+    if (-not (Test-LanmanServerRunning)) { return (Err-LanmanStopped) }
     $items = @()
     try {
         foreach ($f in (Get-SmbOpenFile -ErrorAction Stop)) {

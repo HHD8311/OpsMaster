@@ -113,16 +113,32 @@ namespace SmartAssist
         }
 
         // ── 免密钥：必应 RSS 检索 + 摘要 ──
+        // 检索结果缓存：同一问题 30 分钟内直接给上次结果，不再等网络
+        static readonly System.Collections.Generic.Dictionary<string, string> SearchCache =
+            new System.Collections.Generic.Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        static readonly System.Collections.Generic.Dictionary<string, DateTime> SearchCacheAt =
+            new System.Collections.Generic.Dictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
+
         public static string Search(string q, out string err)
         {
             err = "";
+            string ck = (q == null ? "" : q.Trim());
+            lock (SearchCache)
+            {
+                string cached;
+                DateTime at;
+                if (SearchCache.TryGetValue(ck, out cached) && SearchCacheAt.TryGetValue(ck, out at)
+                    && (DateTime.Now - at).TotalMinutes < 30)
+                    return cached;
+            }
             try
             {
                 string url = "https://cn.bing.com/search?q=" + Uri.EscapeDataString(q + " 解决方法 步骤") + "&format=rss&count=10";
                 HttpWebRequest req = (HttpWebRequest)WebRequest.Create(url);
                 req.UserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) OpsMaster/10.0";
-                req.Timeout = 20000;
-                req.ReadWriteTimeout = 20000;
+                req.Timeout = 9000;
+                req.ReadWriteTimeout = 9000;
+                req.ServicePoint.ConnectionLimit = 8;
                 string xml;
                 using (HttpWebResponse resp = (HttpWebResponse)req.GetResponse())
                 using (StreamReader sr = new StreamReader(resp.GetResponseStream(), Encoding.UTF8))
@@ -183,10 +199,23 @@ namespace SmartAssist
                 }
                 sb.AppendLine("以上是联网检索到的公开资料摘要，按标题关键词逐条核对即可。");
                 sb.AppendLine("想要连续对话式解答，可在「联网设置」里填自己的大模型接口（DeepSeek / 通义 / Kimi / 本机 Ollama 均可）。");
-                return sb.ToString().Trim();
+                string text = sb.ToString().Trim();
+                lock (SearchCache)
+                {
+                    SearchCache[ck] = text;
+                    SearchCacheAt[ck] = DateTime.Now;
+                }
+                return text;
             }
             catch (Exception ex)
             {
+                // 网络抖一下：有旧结果就先给旧的，别让用户干等
+                lock (SearchCache)
+                {
+                    string old;
+                    if (SearchCache.TryGetValue(ck, out old) && old.Length > 0)
+                        return "（网络较慢，以下是上次检索到的结果）\r\n\r\n" + old;
+                }
                 err = "联网检索失败：" + ex.Message;
                 return null;
             }

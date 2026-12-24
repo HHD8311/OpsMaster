@@ -248,13 +248,20 @@ function Invoke-Native([string]$file, [string]$arguments, [int]$timeoutMs = 6000
 }
 
 function Get-LocalIPv4 {
+    # 用 .NET 网卡信息取本机 IPv4：比 Get-NetIPAddress（CIM）快一两个数量级
     try {
-        $ips = Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue |
-            Where-Object { $_.IPAddress -ne '127.0.0.1' -and $_.PrefixOrigin -ne 'WellKnown' }
-        foreach ($x in $ips) {
-            if ($x.IPAddress -like '169.254.*') { continue }
-            return $x.IPAddress
+        $best = ''
+        foreach ($ni in [Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces()) {
+            if ($ni.OperationalStatus -ne [Net.NetworkInformation.OperationalStatus]::Up) { continue }
+            if ($ni.NetworkInterfaceType -eq [Net.NetworkInformation.NetworkInterfaceType]::Loopback) { continue }
+            foreach ($ua in $ni.GetIPProperties().UnicastAddresses) {
+                if ($ua.Address.AddressFamily -ne [Net.Sockets.AddressFamily]::InterNetwork) { continue }
+                $s = $ua.Address.ToString()
+                if ($s -eq '127.0.0.1' -or $s -like '169.254.*') { continue }
+                if (-not $best) { $best = $s }
+            }
         }
+        if ($best) { return $best }
     } catch { }
     return '127.0.0.1'
 }

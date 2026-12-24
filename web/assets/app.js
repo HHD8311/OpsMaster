@@ -6,7 +6,7 @@ const App = (function () {
     const modules = [];
     const state = { env: null, current: null, home: true, query: '', favOnly: false, fav: [], timers: [], clockTimer: null, theme: 'light', keyWarned: false, group: null, groupOpen: {}, tabs: null, sideCompact: false };
 
-    const VERSION = 'v10.0';
+    const VERSION = 'v10.1';
 
     // 一级分类（三级菜单：分类 → 模块 → 模块内页签）
     const GROUPS = [
@@ -869,12 +869,49 @@ const App = (function () {
     function markRail(id) {
         const mod = modules.find(m => m.id === id);
         state.group = mod ? (GROUPS.find(g => g.mods.indexOf(id) >= 0) || {}).id || null : null;
-        renderRail();
+        paintRail();
+    }
+
+    // 只更新选中态（不重建整条侧栏）：切换模块 / 页签几乎零开销
+    function paintRail() {
+        const nav = $('#railNav');
+        if (!nav) { renderRail(); return; }
+        $$('.nav-group', nav).forEach(g => {
+            g.classList.toggle('on', !!state.group && g.getAttribute('data-g') === state.group);
+        });
+        $$('.nav-item', nav).forEach(el => {
+            const act = !!state.current && state.current.id === el.getAttribute('data-id');
+            el.classList.toggle('active', act);
+            const dot = $('.ndot', el);
+            if (act && !dot) el.appendChild(h('<span class="ndot"></span>'));
+            else if (!act && dot) dot.parentNode.removeChild(dot);
+        });
+        renderSubNav();
+    }
+
+    // 三级页签：只重画当前模块下面那一小段
+    function renderSubNav() {
+        const nav = $('#railNav');
+        if (!nav) return;
+        $$('.nav-sub', nav).forEach(x => x.parentNode.removeChild(x));
+        if (!state.current || !state.tabs || !state.tabs.items || !state.tabs.items.length) return;
+        const item = nav.querySelector('.nav-item[data-id="' + state.current.id + '"]');
+        if (!item) return;
+        const sub = h('<div class="nav-sub"></div>');
+        state.tabs.items.forEach(t => {
+            const sb = h(`<button class="nav-subitem${state.tabs.active === t.key ? ' active' : ''}" data-k="${esc(t.key)}">${esc(t.label)}</button>`);
+            sb.addEventListener('click', () => { if (state.tabs && state.tabs.set) state.tabs.set(t.key); });
+            sub.appendChild(sb);
+        });
+        if (item.nextSibling) item.parentNode.insertBefore(sub, item.nextSibling);
+        else item.parentNode.appendChild(sub);
     }
 
     // 模块内页签（三级）注册后刷新侧栏
     function tabsChanged() {
-        if (state.current) renderRail();
+        if (state.current) {
+            if ($('#railNav')) renderSubNav(); else renderRail();
+        }
     }
 
     function showAbout() {
@@ -990,8 +1027,14 @@ const App = (function () {
         input.value = state.query || '';
         input.addEventListener('focus', () => search.classList.add('focus'));
         input.addEventListener('blur', () => search.classList.remove('focus'));
+        // 输入去抖：连打时不再每敲一个字就重建整页卡片
+        let qTimer = 0;
         input.addEventListener('input', () => {
             state.query = input.value.trim();
+            clearTimeout(qTimer);
+            qTimer = setTimeout(applyQueryFilter, 120);
+        });
+        function applyQueryFilter() {
             if (state.current) {
                 home();
                 const q = $('#qInput');
@@ -999,9 +1042,10 @@ const App = (function () {
             } else {
                 renderHome();
             }
-        });
+        }
         input.addEventListener('keydown', e => {
             if (e.key === 'Escape') {
+                clearTimeout(qTimer);
                 input.value = '';
                 state.query = '';
                 renderHome();
@@ -1175,7 +1219,7 @@ const App = (function () {
             const p = page(host, { title: mod.name, sub: mod.en });
             p.body.innerHTML = `<div class="notice err">${icon('alert', 16)}<div><b>页面加载失败</b><br>${esc(e.message)}</div></div>`;
         }
-        if (state.current === mod) renderRail();
+        if (state.current === mod) paintRail();
     }
 
     function register(m) {

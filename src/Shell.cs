@@ -529,7 +529,7 @@ namespace Fusion
         public string[] Items = new string[0];
         public string[] Groups = new string[0];
         public int[][] GroupMods = new int[0][];
-        public string Ver = "v10.0";
+        public string Ver = "v10.1";
         public int SelectedIndex = -1;          // 模块序号，-1 = 首页
         public string HoverTip = "";            // 当前悬停项的提示（顶栏右侧显示，不弹系统气泡）
 
@@ -878,7 +878,7 @@ namespace Fusion
         Form owner;
         int hover = -1;
         public string Title = "运维总管";
-        public string Ver = "v10.0";
+        public string Ver = "v10.1";
         public string Crumb = "首页";
         public string Hint = "";
         public TextBox Search;
@@ -1231,6 +1231,9 @@ namespace Fusion
         public Action<int> QuickAction;      // 运维工具：0 一键体检 / 1 任务中心 / 2 操作审计 / 3 配置导入导出
         public string Filter = "";
 
+        // 搜索去抖：连续输入时合并重排，避免每敲一个字都重算卡片 + 整页重绘
+        System.Windows.Forms.Timer _filterTimer;
+
         const int Pad = 22;
         const int Gap = 14;
         const int CardH = 104;
@@ -1320,8 +1323,19 @@ namespace Fusion
             string f = (s == null) ? "" : s.Trim();
             if (f == Filter) return;
             Filter = f;
-            Relayout();
-            Invalidate();
+            if (_filterTimer == null)
+            {
+                _filterTimer = new System.Windows.Forms.Timer();
+                _filterTimer.Interval = 130;
+                _filterTimer.Tick += delegate
+                {
+                    _filterTimer.Stop();
+                    Relayout();
+                    Invalidate();
+                };
+            }
+            _filterTimer.Stop();
+            _filterTimer.Start();
         }
 
         public void SetFavoritesOnly(bool on)
@@ -1635,7 +1649,7 @@ namespace Fusion
 
             // 右侧版本 / 权限胶囊（管理员权限用绿色高光渲染）
             bool admin = Sys.IsAdmin;
-            string[] chips = new string[] { "v10.0", admin ? "管理员权限" : "普通权限" };
+            string[] chips = new string[] { "v10.1", admin ? "管理员权限" : "普通权限" };
             int right = r.Right - 22;
             for (int i = chips.Length - 1; i >= 0; i--)
             {

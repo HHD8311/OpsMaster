@@ -1,8 +1,8 @@
-﻿# 运维总管 OpsMaster v10.0
+﻿# 运维总管 OpsMaster v10.1
 
-[![GitHub](https://img.shields.io/badge/GitHub-HHD8311%2FOpsMaster-181A20?logo=github)](https://github.com/HHD8311/OpsMaster) [![Release](https://img.shields.io/badge/release-v10.0-E8A33D)](https://github.com/HHD8311/OpsMaster/releases/tag/v10.0)
+[![GitHub](https://img.shields.io/badge/GitHub-HHD8311%2FOpsMaster-181A20?logo=github)](https://github.com/HHD8311/OpsMaster) [![Release](https://img.shields.io/badge/release-v10.1-E8A33D)](https://github.com/HHD8311/OpsMaster/releases/tag/v10.1)
 
-仓库地址：https://github.com/HHD8311/OpsMaster ｜ 下载：[OpsMaster-v10.0.exe](https://github.com/HHD8311/OpsMaster/releases/download/v10.0/OpsMaster-v10.0.exe)
+仓库地址：https://github.com/HHD8311/OpsMaster ｜ 下载：[OpsMaster-v10.1.exe](https://github.com/HHD8311/OpsMaster/releases/download/v10.1/OpsMaster-v10.1.exe)
 
 十三合一 Windows 桌面运维工具箱：**单文件 exe、免安装、绿色、无第三方运行库**。
 面向电脑桌面运维工程师，把日常现场最常用的十三件事收进一个窗口，菜单按「一级分类 → 二级模块 → 三级页签」组织。
@@ -27,7 +27,7 @@
 | 系统维护 | 运行库医生 | RuntimeMedic | 运行库体检（.NET / VC++ / DirectX / MSXML / WebView2 / 常见 DLL / COM 组件）、一键修复（重新注册组件、ngen、PATH、.NET 3.5、DISM、SFC）、缺失依赖诊断（解析 PE 导入表，指出缺哪个运行库），诊断出问题自动生成修复方案并支持一键下载安装官方运行库（VC++ 2005-2022 / DirectX 9 / .NET 4.8 / WebView2）。 |
 | 数据与备份 | 重装方案 | ReinstallPlan | 重装前备份方案（逐项可勾选）+ 重装后还原方案（5 步 27 项）+ 一键备份（驱动 / 软件清单 / 网络 / 注册表 / 激活 / 共享打印 / 计划任务 / 用户资料统计）+ 方案导出 |
 
-## 界面（v10.0 三级菜单）
+## 界面（v10.1 三级菜单）
 
 左侧分组导航按运维场景分 5 类（网络与共享 / 设备与外设 / 系统维护 / 数据与备份 / 智能服务）：
 一级分类可折叠，二级模块直接切换，进入模块后再按模块内页签（三级）操作。顶部白色工具栏 + 卡片式首页，强调色琥珀金 `#E8A33D`。
@@ -54,7 +54,7 @@
 powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1
 ```
 
-产物：`运维总管 OpsMaster v10.0.exe`。也可以双击 `编译.bat`；
+产物：`运维总管 OpsMaster v10.1.exe`。也可以双击 `编译.bat`；
 `启动自动更新.vbs` 会在后台守护 `src` 下的源码，改完保存自动重编。
 编译成功后会**自动同步分发目录**：新 exe 复制进 `EXE版\`（同时清掉旧版本 exe、同步 `usb.ids`），
 `web\` 全量镜像到 `网页版\web\`，保证源码、EXE版、网页版三处版本一致。
@@ -91,6 +91,17 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1
   网页版 `assets\app.js` 的 `VERSION` 与 `server\Server.ps1` 的 `$script:Version`
 
 ## 版本历史
+
+- **v10.1**（2026-12-24）流畅度与速度优化（界面 / 命令 / 联网，exe 与网页版同步）：
+  ① **网页不再被单个慢命令堵死**：共享、会话、打开文件等接口先花几毫秒查 LanmanServer 服务状态，
+  服务停止时直接给出处理办法——实测同一个「读共享列表」请求从 **81 秒 → 0.03 秒**；共享列表另加 5 秒缓存，反复切页面不重复枚举；
+  ② **系统信息改读注册表、本机 IP 改用 .NET 网卡信息**（原来走 CIM/IPAddress，首次调用要几十秒）：
+  `/api/env` 从 **30 秒超时 → 0.09 秒**；并把超过 800ms 的请求记进 `logs\web\server.log` 的 SLOW 行，方便以后定位；
+  ③ **联网检索提速**：同一问题 30 分钟内复用结果（二次提问 **约 15 毫秒**），请求超时 25s → 8s，
+  网络抖动时先回上次结果；网页版服务放宽连接数上限（默认 2 会排队）；
+  ④ **界面更跟手**：网页版切换模块 / 页签时只更新侧栏选中态，不再重建整条侧栏；首页搜索加 120ms 去抖；
+  exe 切回已打开的模块时不再重复遍历控件树套皮肤，首页搜索同样 130ms 去抖后再重排；
+  ⑤ 版本号全链路同步到 v10.1（exe 文件名 / 窗口标题 / 程序集版本 / 编译与守护脚本 / 网页版 VERSION 与 Server.ps1 / 自检 / 关于窗口 / 本 README）
 
 - **v10.0**（2026-12-24）大版本：新增重装方案 + 智能问答联网 + 三级菜单（exe 与网页版同步）：
   ① **重装方案（新模块）**：重装前备份方案 3 阶段 27 项、重装后还原方案 5 步 27 项，逐项可勾选并自动保存；

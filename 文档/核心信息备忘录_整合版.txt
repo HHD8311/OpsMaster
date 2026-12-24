@@ -1,7 +1,7 @@
 ﻿========================================================
-  运维总管 OpsMaster v10.0 · 核心信息备忘录（十三模块整合版）
+  运维总管 OpsMaster v10.1 · 核心信息备忘录（十三模块整合版）
   整理：2026-12-24 11:50
-  工程：D:\豆包项目\Windows\运维总管   exe：运维总管 OpsMaster v10.0.exe
+  工程：D:\豆包项目\Windows\运维总管   exe：运维总管 OpsMaster v10.1.exe
   英文名：OpsMaster（程序内统一显示；exe 文件名、窗口标题、程序集版本一并同步）
   说明：本文件把 文档\ 下各模块备忘录合并为一份主档；
         各模块细节仍保留在 核心信息备忘录_<模块名>.txt，便于单模块改版时对照。
@@ -9,6 +9,35 @@
 ========================================================
 
 ┌───────────────────────────────────────────────────────────────┐
+│ 零之零之前十一、v10.1 变更清单（2026-12-24，流畅度与速度优化）│
+└───────────────────────────────────────────────────────────────┘
+
+一、网页版：慢命令不再堵死整站（web\server\Api.Share.ps1）
+  1. 根因：服务端是单线程，LanmanServer 停止时 Get-SmbShare / Get-SmbSession 要等 40~80 秒，
+     一个请求就把整站卡住（实测 /api/share/list 81481ms）。
+  2. 处理：share/list、sessions、openfiles 先查服务状态（Get-Service，6ms），未运行直接返回处理办法；
+     share/list 另加 5 秒缓存。实测同一请求 81481ms → 30ms。
+
+二、命令执行提速（web\server\Api.Common.ps1、Common.ps1）
+  1. /api/env 的 OS 名称改读 HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion（不再 Get-CimInstance）。
+  2. 本机 IPv4 改用 [Net.NetworkInformation.NetworkInterface]（不再 Get-NetIPAddress）。
+  3. 实测 /api/env 从 30 秒超时 → 首调 728ms、之后 85ms；/api/users 117ms；/api/reinstall/init 97ms。
+  4. Server.ps1 记录超过 800ms 的请求（server.log 中 "SLOW xxxms METHOD PATH"）。
+
+三、联网检索提速（Api.Assistant.ps1 + src\modules\assistant\AssistantOnline.cs）
+  1. 同一问题 30 分钟内复用内存结果：二次提问 479ms → 12~18ms。
+  2. 请求超时 25s → 8s（exe 20s → 9s）；网络抖动且有过期结果时先回旧结果。
+  3. 网页版服务端 DefaultConnectionLimit = 16（默认 2 会排队）。
+
+四、界面流畅度（web\assets\app.js + src\Fusion.cs + src\Shell.cs）
+  1. 网页版：新增 paintRail / renderSubNav，切换模块与页签只改选中 class，不再重建整条侧栏。
+  2. 网页版：首页搜索输入 120ms 去抖。
+  3. exe：Select 增加 firstShow 判断，切回已创建模块不再重复 RoundModule / Hover.Apply / Skin.Apply（遍历控件树）。
+  4. exe：HomePage.SetFilter 改 130ms 定时器合并，连续输入不再每键 Relayout + 全页重绘。
+
+五、版本：10.1.0.0 / v10.1 / build.ps1 / auto_build.ps1 / index.html ?v=10.1 / app.js VERSION / Server.ps1 10.1 /
+  自检 / 关于窗口 / README / 本备忘录。
+
 ┌───────────────────────────────────────────────────────────────┐
 │ 零之零之前十、v10.0 变更清单（2026-12-24，重装方案 + 联网问答 + 三级菜单）│
 └───────────────────────────────────────────────────────────────┘

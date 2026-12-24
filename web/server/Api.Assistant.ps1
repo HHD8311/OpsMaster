@@ -810,12 +810,25 @@ function Invoke-OnlineChat($messages, [int]$timeoutSec = 90) {
 }
 
 # 内置免密钥联网通道：必应 RSS 检索 + 摘要整理（不依赖任何大模型密钥）
+# 提速：同一问题 30 分钟内复用上次结果（0 网络等待）；超时压到 8 秒；失败时若有旧结果就先给旧的。
+$script:WebDigestCache = @{}
+$script:WebDigestTtlMin = 30
+
 function Invoke-WebSearchDigest([string]$q) {
     $sw = [Diagnostics.Stopwatch]::StartNew()
+    $ck = $q.Trim().ToLower()
+    if ($script:WebDigestCache.ContainsKey($ck)) {
+        $hit = $script:WebDigestCache[$ck]
+        if (((Get-Date) - $hit.at).TotalMinutes -lt $script:WebDigestTtlMin) {
+            $copy = $hit.value
+            return [pscustomobject]@{ ok = $true; text = $copy.text; sources = $copy.sources; ms = 0; error = ''; cached = $true }
+        }
+    }
+
     $query = $q + ' 解决方法 步骤'
     $url = 'https://cn.bing.com/search?q=' + [uri]::EscapeDataString($query) + '&format=rss&count=10'
     try {
-        $resp = Invoke-WebRequest -UseBasicParsing $url -TimeoutSec 25 -ErrorAction Stop
+        $resp = Invoke-WebRequest -UseBasicParsing $url -TimeoutSec 8 -ErrorAction Stop
         $xml = [xml]$resp.Content
         $items = @($xml.rss.channel.item)
         if ($items.Count -eq 0) { throw '没有检索到结果' }
@@ -875,9 +888,16 @@ function Invoke-WebSearchDigest([string]$q) {
         [void]$sb.AppendLine('以上是联网检索到的公开资料摘要，按标题关键词逐条核对即可。')
         [void]$sb.AppendLine('想要连续对话式解答，可在「联网设置」里填自己的大模型接口（DeepSeek / 通义 / Kimi / 本机 Ollama 均可）。')
         $sw.Stop()
-        return [pscustomobject]@{ ok = $true; text = $sb.ToString().Trim(); sources = @($sources); ms = $sw.ElapsedMilliseconds; error = '' }
+        $res = [pscustomobject]@{ ok = $true; text = $sb.ToString().Trim(); sources = @($sources); ms = $sw.ElapsedMilliseconds; error = '' }
+        $script:WebDigestCache[$ck] = @{ at = Get-Date; value = $res }
+        return $res
     } catch {
         $sw.Stop()
+        # 网络抖一下时，与其报错不如先给上次的结果（并注明是缓存）
+        if ($script:WebDigestCache.ContainsKey($ck)) {
+            $old = $script:WebDigestCache[$ck].value
+            return [pscustomobject]@{ ok = $true; text = ("（网络较慢，以下是上次检索到的结果）`r`n`r`n" + $old.text); sources = $old.sources; ms = $sw.ElapsedMilliseconds; error = ''; cached = $true }
+        }
         return [pscustomobject]@{ ok = $false; text = ''; sources = @(); ms = $sw.ElapsedMilliseconds; error = ('联网检索失败：' + $_.Exception.Message) }
     }
 }

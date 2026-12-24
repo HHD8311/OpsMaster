@@ -17,7 +17,7 @@
 $ErrorActionPreference = 'Continue'
 
 $root    = Split-Path -Parent $MyInvocation.MyCommand.Path
-$exe     = Join-Path $root '运维总管 OpsMaster v10.0.exe'
+$exe     = Join-Path $root '运维总管 OpsMaster v10.1.exe'
 $build   = Join-Path $root 'build.ps1'
 $logDir  = Join-Path $root 'logs'
 $logFile = Join-Path $logDir '自动更新.log'
@@ -81,8 +81,8 @@ function Invoke-Build([string]$reason) {
     Log ("$reason → 开始同步并编译")
     # 程序正在运行：等它自己关闭（不强杀），关闭后编译，下次打开就是新版本
     $waited = $false
-    while (Get-Process -Name '运维总管 OpsMaster v10.0','运维总管 OpsMaster v9.0','运维总管 OpsMaster v8.0','运维总管 OpsMaster v7.0','运维总管 v4.0','运维总管','SysKit v3.1','SysKit' -ErrorAction SilentlyContinue) {
-        if (-not $waited) { Log '  运维总管 OpsMaster v10.0.exe 正在运行，等它关闭后自动编译…'; $waited = $true }
+    while (Get-Process -Name '运维总管 OpsMaster v10.1','运维总管 OpsMaster v9.0','运维总管 OpsMaster v8.0','运维总管 OpsMaster v7.0','运维总管 v4.0','运维总管','SysKit v3.1','SysKit' -ErrorAction SilentlyContinue) {
+        if (-not $waited) { Log '  运维总管 OpsMaster v10.1.exe 正在运行，等它关闭后自动编译…'; $waited = $true }
         Start-Sleep -Seconds 2
     }
     for ($try = 1; $try -le 3; $try++) {
@@ -94,9 +94,9 @@ function Invoke-Build([string]$reason) {
             return $true
         }
         Log ("  编译失败（第 $try 次，exit=$code）：`r`n" + $out.Trim())
-        if (Get-Process -Name '运维总管 OpsMaster v10.0','运维总管 OpsMaster v9.0','运维总管 OpsMaster v8.0','运维总管 OpsMaster v7.0','运维总管 v4.0','运维总管','SysKit v3.1','SysKit' -ErrorAction SilentlyContinue) {
+        if (Get-Process -Name '运维总管 OpsMaster v10.1','运维总管 OpsMaster v9.0','运维总管 OpsMaster v8.0','运维总管 OpsMaster v7.0','运维总管 v4.0','运维总管','SysKit v3.1','SysKit' -ErrorAction SilentlyContinue) {
             Log '  程序刚刚被启动占用了 exe，等它关闭后重试…'
-            while (Get-Process -Name '运维总管 OpsMaster v10.0','运维总管 OpsMaster v9.0','运维总管 OpsMaster v8.0','运维总管 OpsMaster v7.0','运维总管 v4.0','运维总管','SysKit v3.1','SysKit' -ErrorAction SilentlyContinue) { Start-Sleep -Seconds 2 }
+            while (Get-Process -Name '运维总管 OpsMaster v10.1','运维总管 OpsMaster v9.0','运维总管 OpsMaster v8.0','运维总管 OpsMaster v7.0','运维总管 v4.0','运维总管','SysKit v3.1','SysKit' -ErrorAction SilentlyContinue) { Start-Sleep -Seconds 2 }
         } else {
             Start-Sleep -Seconds 3
         }

@@ -25,7 +25,7 @@ namespace Fusion
         public static string ExeDir { get { return Path.GetDirectoryName(Application.ExecutablePath); } }
         public static string DataDir { get { return Path.Combine(ExeDir, "data"); } }
         public static string LogDir { get { return Path.Combine(ExeDir, "logs"); } }
-        public const string Ver = "v10.0";
+        public const string Ver = "v10.1";
 
         public static void Ensure(string dir)
         {

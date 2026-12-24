@@ -18,7 +18,13 @@ $script:Utf8 = New-Object System.Text.UTF8Encoding($false)
 $script:ServerLogPath = Join-Path $script:LogDir 'server.log'
 $script:PidPath = Join-Path $script:LogDir 'server.pid'
 $script:StartedAt = Get-Date
-$script:Version = '10.0'
+$script:Version = '10.1'
+
+# 提速：放宽每主机连接数，联网检索/更新检查等请求可复用连接（默认 2 会排队）
+try {
+    [Net.ServicePointManager]::DefaultConnectionLimit = 16
+    [Net.ServicePointManager]::Expect100Continue = $false
+} catch { }
 
 foreach ($d in @($script:DataDir, $script:LogDir, $script:TaskDir)) {
     if (-not (Test-Path $d)) { New-Item -ItemType Directory -Force -Path $d | Out-Null }
@@ -327,9 +333,17 @@ Write-Host ""
 while ($true) {
     try {
         $context = $listener.GetContext()
+        $reqSw = [Diagnostics.Stopwatch]::StartNew()
         try { Handle-Request $context } catch {
             Write-SrvLog ("请求处理异常：" + $_.Exception.Message) 'ERROR'
             try { $context.Response.StatusCode = 500; $context.Response.Close() } catch { }
+        }
+        $reqSw.Stop()
+        # 慢请求留痕：以后查“哪里慢”看 server.log 里的 SLOW 行
+        if ($reqSw.ElapsedMilliseconds -ge 800) {
+            try {
+                Write-SrvLog ("SLOW " + $reqSw.ElapsedMilliseconds + "ms  " + $context.Request.HttpMethod + " " + $context.Request.Url.AbsolutePath) 'WARN'
+            } catch { }
         }
     } catch {
         Write-SrvLog ("监听异常：" + $_.Exception.Message) 'ERROR'

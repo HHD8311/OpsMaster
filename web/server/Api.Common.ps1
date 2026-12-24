@@ -38,8 +38,13 @@ $script:ActionMap = @{
 
 Register-Route 'GET' '/api/env' {
     param($ctx)
+    # 读注册表取系统名：比 Get-CimInstance 快一两个数量级（WMI 首次调用常要几秒到几十秒）
     $os = ''
-    try { $os = (Get-CimInstance Win32_OperatingSystem -ErrorAction Stop).Caption } catch { $os = [Environment]::OSVersion.VersionString }
+    try {
+        $k = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion' -ErrorAction Stop
+        $os = [string]$k.ProductName
+        if ($k.DisplayVersion) { $os = $os + ' ' + [string]$k.DisplayVersion }
+    } catch { $os = [Environment]::OSVersion.VersionString }
     $data = [pscustomobject]@{
         product   = '运维总管 OpsMaster'
         edition   = 'HTML 网页版'
