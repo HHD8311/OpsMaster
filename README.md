@@ -1,8 +1,8 @@
-﻿# 运维总管 OpsMaster v10.1
+﻿# 运维总管 OpsMaster v10.2
 
-[![GitHub](https://img.shields.io/badge/GitHub-HHD8311%2FOpsMaster-181A20?logo=github)](https://github.com/HHD8311/OpsMaster) [![Release](https://img.shields.io/badge/release-v10.1-E8A33D)](https://github.com/HHD8311/OpsMaster/releases/tag/v10.1)
+[![GitHub](https://img.shields.io/badge/GitHub-HHD8311%2FOpsMaster-181A20?logo=github)](https://github.com/HHD8311/OpsMaster) [![Release](https://img.shields.io/badge/release-v10.2-E8A33D)](https://github.com/HHD8311/OpsMaster/releases/tag/v10.2)
 
-仓库地址：https://github.com/HHD8311/OpsMaster ｜ 下载：[OpsMaster-v10.1.exe](https://github.com/HHD8311/OpsMaster/releases/download/v10.1/OpsMaster-v10.1.exe)
+仓库地址：https://github.com/HHD8311/OpsMaster ｜ 下载：[OpsMaster-v10.2.exe](https://github.com/HHD8311/OpsMaster/releases/download/v10.2/OpsMaster-v10.2.exe)
 
 十三合一 Windows 桌面运维工具箱：**单文件 exe、免安装、绿色、无第三方运行库**。
 面向电脑桌面运维工程师，把日常现场最常用的十三件事收进一个窗口，菜单按「一级分类 → 二级模块 → 三级页签」组织。
@@ -27,7 +27,7 @@
 | 系统维护 | 运行库医生 | RuntimeMedic | 运行库体检（.NET / VC++ / DirectX / MSXML / WebView2 / 常见 DLL / COM 组件）、一键修复（重新注册组件、ngen、PATH、.NET 3.5、DISM、SFC）、缺失依赖诊断（解析 PE 导入表，指出缺哪个运行库），诊断出问题自动生成修复方案并支持一键下载安装官方运行库（VC++ 2005-2022 / DirectX 9 / .NET 4.8 / WebView2）。 |
 | 数据与备份 | 重装方案 | ReinstallPlan | 重装前备份方案（逐项可勾选）+ 重装后还原方案（5 步 27 项）+ 一键备份（驱动 / 软件清单 / 网络 / 注册表 / 激活 / 共享打印 / 计划任务 / 用户资料统计）+ 方案导出 |
 
-## 界面（v10.1 三级菜单）
+## 界面（v10.2 三级菜单）
 
 左侧分组导航按运维场景分 5 类（网络与共享 / 设备与外设 / 系统维护 / 数据与备份 / 智能服务）：
 一级分类可折叠，二级模块直接切换，进入模块后再按模块内页签（三级）操作。顶部白色工具栏 + 卡片式首页，强调色琥珀金 `#E8A33D`。
@@ -54,7 +54,7 @@
 powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1
 ```
 
-产物：`运维总管 OpsMaster v10.1.exe`。也可以双击 `编译.bat`；
+产物：`运维总管 OpsMaster v10.2.exe`。也可以双击 `编译.bat`；
 `启动自动更新.vbs` 会在后台守护 `src` 下的源码，改完保存自动重编。
 编译成功后会**自动同步分发目录**：新 exe 复制进 `EXE版\`（同时清掉旧版本 exe、同步 `usb.ids`），
 `web\` 全量镜像到 `网页版\web\`，保证源码、EXE版、网页版三处版本一致。
@@ -91,6 +91,12 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1
   网页版 `assets\app.js` 的 `VERSION` 与 `server\Server.ps1` 的 `$script:Version`
 
 ## 版本历史
+
+- **v10.2**（2026-12-24）修首页滚动丢字 + 布局自愈：
+  ① **滚动后文字跟着卡片走**：首页文字用 TextRenderer（GDI）绘制，它不跟随 Graphics 的滚动平移，
+  导致滚动后卡片移动而标题/描述留在原位或被裁掉；现在首页所有文字统一补上滚动偏移，滚动时图文同步；
+  ② **布局自愈**：窗口尺寸与上次重排不一致（最大化 / 还原 / 托盘启动）时，绘制前自动按当前尺寸重排，避免用旧坐标；
+  ③ 版本号全链路同步到 v10.2（exe 文件名 / 窗口标题 / 程序集版本 / 编译与守护脚本 / 网页版 VERSION 与 Server.ps1 / 自检 / 关于窗口 / 本 README）
 
 - **v10.1**（2026-12-24）流畅度与速度优化（界面 / 命令 / 联网，exe 与网页版同步）：
   ① **网页不再被单个慢命令堵死**：共享、会话、打开文件等接口先花几毫秒查 LanmanServer 服务状态，

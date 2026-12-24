@@ -1,5 +1,5 @@
 ﻿// ============================================================
-//  运维总管 OpsMaster v10.1  十三个模块：共享管家 / 智能问答 / 扫描搭档 / 打印雷达 / USB 值守 / 网络管家 / 日志哨兵 / 系统修复 / 驱动备份 / 注册表管理 / 目录管家 / 运行库医生 / 重装方案
+//  运维总管 OpsMaster v10.2  十三个模块：共享管家 / 智能问答 / 扫描搭档 / 打印雷达 / USB 值守 / 网络管家 / 日志哨兵 / 系统修复 / 驱动备份 / 注册表管理 / 目录管家 / 运行库医生 / 重装方案
 //  UI：工具箱风格（对照图一 / 图二）
 //      · 左侧导航（v10.0 改为三级菜单：一级分类 → 二级模块 → 模块内页签），浅灰底 + 右侧发丝线
 //      · 顶部白色工具栏（当前位置 / 搜索框 / 窗口按钮）
@@ -14,14 +14,14 @@ using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
 
-// 版本资源：让 exe 的「属性 → 详细信息」里也显示 10.1（文件名同样是 运维总管 OpsMaster v10.1.exe）
+// 版本资源：让 exe 的「属性 → 详细信息」里也显示 10.2（文件名同样是 运维总管 OpsMaster v10.2.exe）
 [assembly: AssemblyTitle("运维总管 OpsMaster")]
 [assembly: AssemblyProduct("运维总管 OpsMaster")]
 [assembly: AssemblyDescription("OpsMaster 十三合一运维工具箱：共享管家 · 智能问答 · 扫描搭档 · 打印雷达 · USB 值守 · 网络管家 · 日志哨兵 · 系统修复 · 驱动备份 · 注册表管理 · 目录管家 · 运行库医生 · 重装方案")]
 [assembly: AssemblyCompany("运维总管")]
-[assembly: AssemblyVersion("10.1.0.0")]
-[assembly: AssemblyFileVersion("10.1.0.0")]
-[assembly: AssemblyInformationalVersion("10.1")]
+[assembly: AssemblyVersion("10.2.0.0")]
+[assembly: AssemblyFileVersion("10.2.0.0")]
+[assembly: AssemblyInformationalVersion("10.2")]
 
 namespace Fusion
 {
@@ -1541,7 +1541,7 @@ namespace Fusion
 
         public FusionShell(int startPage)
         {
-            Text = "运维总管 OpsMaster v10.1 —— 网络与共享 · 设备与外设 · 系统维护 · 数据与备份 · 智能服务";
+            Text = "运维总管 OpsMaster v10.2 —— 网络与共享 · 设备与外设 · 系统维护 · 数据与备份 · 智能服务";
             FormBorderStyle = FormBorderStyle.None;
             StartPosition = FormStartPosition.CenterScreen;
 
@@ -1579,7 +1579,7 @@ namespace Fusion
 
             rail = new IconRail();
             rail.Items = Names;
-            rail.Ver = "v10.1";
+            rail.Ver = "v10.2";
             rail.SetGroups(GroupNames, GroupMods);
             rail.SelectedIndex = -1;
             rail.SelectedIndexChanged += delegate { Select(rail.SelectedIndex); };
@@ -2104,7 +2104,7 @@ namespace Fusion
             sb = new System.Text.StringBuilder();
             pass = fail = skip = 0;
 
-            Line("运维总管 OpsMaster v10.1  兼容性自检报告");
+            Line("运维总管 OpsMaster v10.2  兼容性自检报告");
             Line("生成时间：" + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"));
             Line(new string('=', 64));
 

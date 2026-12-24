@@ -529,7 +529,7 @@ namespace Fusion
         public string[] Items = new string[0];
         public string[] Groups = new string[0];
         public int[][] GroupMods = new int[0][];
-        public string Ver = "v10.1";
+        public string Ver = "v10.2";
         public int SelectedIndex = -1;          // 模块序号，-1 = 首页
         public string HoverTip = "";            // 当前悬停项的提示（顶栏右侧显示，不弹系统气泡）
 
@@ -878,7 +878,7 @@ namespace Fusion
         Form owner;
         int hover = -1;
         public string Title = "运维总管";
-        public string Ver = "v10.1";
+        public string Ver = "v10.2";
         public string Crumb = "首页";
         public string Hint = "";
         public TextBox Search;
@@ -1233,6 +1233,17 @@ namespace Fusion
 
         // 搜索去抖：连续输入时合并重排，避免每敲一个字都重算卡片 + 整页重绘
         System.Windows.Forms.Timer _filterTimer;
+        // 记录上一次重排时的客户区尺寸：尺寸变了就先重排再画，避免卡片/文字用旧坐标
+        int _layoutW = -1;
+        int _layoutH = -1;
+        // 本次绘制的滚动偏移（负值）。TextRenderer 走 GDI，不跟随 Graphics 的平移，
+        // 滚动后必须手动补上这个偏移，否则卡片移动而文字留在原地或被裁掉。
+        int _oy;
+
+        void Txt(Graphics g, string s, Font f, Rectangle r, Color c, TextFormatFlags fl)
+        {
+            TextRenderer.DrawText(g, s, f, new Rectangle(r.X, r.Y + _oy, r.Width, r.Height), c, fl);
+        }
 
         const int Pad = 22;
         const int Gap = 14;
@@ -1361,6 +1372,8 @@ namespace Fusion
                 need = contentH + Pad;
             }
             AutoScrollMinSize = new Size(0, needV ? need : 0);
+            _layoutW = ClientSize.Width;
+            _layoutH = ClientSize.Height;
         }
 
         void Rebuild(int avail)
@@ -1571,8 +1584,11 @@ namespace Fusion
             if (Width < 160 || Height < 80) return;
 
             if (cards.Length == 0 && shown.Length == 0) Relayout();
+            // 窗口尺寸与上次重排时不一致（最大化、托盘启动等）：先按当前尺寸重排，否则文字会画到旧坐标上
+            else if (_layoutW != ClientSize.Width || _layoutH != ClientSize.Height) Relayout();
 
             g.TranslateTransform(0, AutoScrollPosition.Y);
+            _oy = AutoScrollPosition.Y;
 
             DrawHero(g);
             DrawSegments(g);
@@ -1586,14 +1602,14 @@ namespace Fusion
                 {
                     Rectangle sr = secRects[s];
                     int hw = TextRenderer.MeasureText(g, secTexts[s], hf, Size.Empty, TextFormatFlags.NoPrefix).Width;
-                    TextRenderer.DrawText(g, secTexts[s], hf, new Rectangle(sr.X, sr.Y, hw + 4, sr.Height), Pal.Text,
+                    Txt(g, secTexts[s], hf, new Rectangle(sr.X, sr.Y, hw + 4, sr.Height), Pal.Text,
                         TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
 
                     int rightEnd = Math.Max(Pad, Width - Pad - 2);
                     int hintW = TextRenderer.MeasureText(g, headHint, sf, Size.Empty, TextFormatFlags.NoPrefix).Width;
                     int hintX = sr.X + hw + 16;
                     if (s == 0 && rightEnd - hintX >= hintW)
-                        TextRenderer.DrawText(g, headHint, sf,
+                        Txt(g, headHint, sf,
                             new Rectangle(hintX, sr.Y, rightEnd - hintX, sr.Height), Pal.Sub,
                             TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
                 }
@@ -1606,7 +1622,7 @@ namespace Fusion
             if (shown.Length == 0)
             {
                 using (Font ef = Pal.FontUI(9.5F, FontStyle.Regular))
-                    TextRenderer.DrawText(g, (favOnly ? "还没有收藏的模块，点卡片右上角的星标收藏。" : "没有匹配的模块，换个关键词试试。"),
+                    Txt(g, (favOnly ? "还没有收藏的模块，点卡片右上角的星标收藏。" : "没有匹配的模块，换个关键词试试。"),
                         ef, new Rectangle(Pad, secY + 40, Math.Max(60, Width - Pad * 2), 40), Pal.Sub,
                         TextFormatFlags.HorizontalCenter | TextFormatFlags.Top | TextFormatFlags.NoPrefix);
             }
@@ -1636,20 +1652,20 @@ namespace Fusion
             g.Clip = old;
 
             using (Font tf = Pal.FontUI(21F, FontStyle.Bold))
-                TextRenderer.DrawText(g, "运维总管", tf, new Rectangle(r.X + 26, r.Y + 20, 320, 38), Pal.Text,
+                Txt(g, "运维总管", tf, new Rectangle(r.X + 26, r.Y + 20, 320, 38), Pal.Text,
                     TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
             using (Font sf = Pal.FontUI(9.5F, FontStyle.Regular))
-                TextRenderer.DrawText(g, "OpsMaster · 十三合一桌面运维工具箱", sf,
+                Txt(g, "OpsMaster · 十三合一桌面运维工具箱", sf,
                     new Rectangle(r.X + 27, r.Y + 60, 420, 20), Pal.Sub,
                     TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
             using (Font sf = Pal.FontUI(8.25F, FontStyle.Regular))
-                TextRenderer.DrawText(g, "网络与共享 · 设备与外设 · 系统维护 · 数据与备份 · 智能服务　｜　共享管家 · 智能问答 · 扫描搭档 · 打印雷达 · USB 值守 · 网络管家 · 日志哨兵 · 系统修复 · 驱动备份 · 注册表管理 · 目录管家 · 运行库医生 · 重装方案", sf,
+                Txt(g, "网络与共享 · 设备与外设 · 系统维护 · 数据与备份 · 智能服务　｜　共享管家 · 智能问答 · 扫描搭档 · 打印雷达 · USB 值守 · 网络管家 · 日志哨兵 · 系统修复 · 驱动备份 · 注册表管理 · 目录管家 · 运行库医生 · 重装方案", sf,
                     new Rectangle(r.X + 27, r.Y + 82, Math.Max(80, r.Width - 300), 18), Pal.Sub,
                     TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
 
             // 右侧版本 / 权限胶囊（管理员权限用绿色高光渲染）
             bool admin = Sys.IsAdmin;
-            string[] chips = new string[] { "v10.1", admin ? "管理员权限" : "普通权限" };
+            string[] chips = new string[] { "v10.2", admin ? "管理员权限" : "普通权限" };
             int right = r.Right - 22;
             for (int i = chips.Length - 1; i >= 0; i--)
             {
@@ -1673,7 +1689,7 @@ namespace Fusion
                             g.DrawPath(pen, p);
                         using (SolidBrush b = new SolidBrush(Pal.Ok))
                             g.FillEllipse(b, cr.X + 9, cr.Y + 9, 6, 6);
-                        TextRenderer.DrawText(g, chips[i], cf, new Rectangle(cr.X + dot, cr.Y, cr.Width - dot, cr.Height),
+                        Txt(g, chips[i], cf, new Rectangle(cr.X + dot, cr.Y, cr.Width - dot, cr.Height),
                             Color.FromArgb(18, 132, 96),
                             TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
                     }
@@ -1685,7 +1701,7 @@ namespace Fusion
                         using (GraphicsPath p = Gfx.Round(cr, 12))
                         using (Pen pen = new Pen(Color.FromArgb(232, 224, 208)))
                             g.DrawPath(pen, p);
-                        TextRenderer.DrawText(g, chips[i], cf, cr, i == 0 ? Pal.PrimaryDeep : Color.FromArgb(96, 100, 110),
+                        Txt(g, chips[i], cf, cr, i == 0 ? Pal.PrimaryDeep : Color.FromArgb(96, 100, 110),
                             TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
                     }
                     right = cr.X - 8;
@@ -1701,7 +1717,7 @@ namespace Fusion
             using (Font hf = Pal.FontUI(10F, FontStyle.Bold))
             using (Font sf = Pal.FontUI(8.25F, FontStyle.Regular))
             {
-                TextRenderer.DrawText(g, "运维工具", hf, new Rectangle(Pad + 2, ty, 200, 22), Pal.Text,
+                Txt(g, "运维工具", hf, new Rectangle(Pad + 2, ty, 200, 22), Pal.Text,
                     TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
 
                 // 同首页分节标题：右侧提示仅在剩余宽度足够时绘制，避免窄窗口下文字互相压盖
@@ -1711,7 +1727,7 @@ namespace Fusion
                 string hint = "体检 · 任务 · 审计 · 配置包";
                 int hintW = TextRenderer.MeasureText(g, hint, sf, Size.Empty, TextFormatFlags.NoPrefix).Width;
                 if (rightEnd - hintX >= hintW)
-                    TextRenderer.DrawText(g, hint, sf, new Rectangle(hintX, ty, rightEnd - hintX, 22), Pal.Sub,
+                    Txt(g, hint, sf, new Rectangle(hintX, ty, rightEnd - hintX, 22), Pal.Sub,
                         TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
             }
 
@@ -1736,11 +1752,11 @@ namespace Fusion
                     hov ? Pal.PrimaryDeep : Pal.Primary, 1.5f);
 
                 using (Font tf = Pal.FontUI(9.75F, FontStyle.Bold))
-                    TextRenderer.DrawText(g, QuickNames[i], tf,
+                    Txt(g, QuickNames[i], tf,
                         new Rectangle(r.X + 54, r.Y + 11, r.Width - 64, 20), Pal.Text,
                         TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
                 using (Font df = Pal.FontUI(8F, FontStyle.Regular))
-                    TextRenderer.DrawText(g, QuickDescs[i], df,
+                    Txt(g, QuickDescs[i], df,
                         new Rectangle(r.X + 54, r.Y + 31, r.Width - 64, 20), tint,
                         TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
             }
@@ -1774,7 +1790,7 @@ namespace Fusion
             if (star) Icons.Star(g, new Rectangle(r.X + 22, r.Y + 9, 14, 14), on ? Color.White : Pal.Sub, on);
             else Icons.Draw(g, Icons.Home, new Rectangle(r.X + 22, r.Y + 9, 14, 14), fg, 1.5f);
             using (Font f = Pal.FontUI(9F, FontStyle.Bold))
-                TextRenderer.DrawText(g, text, f, new Rectangle(r.X + 40, r.Y, r.Width - 46, r.Height), fg,
+                Txt(g, text, f, new Rectangle(r.X + 40, r.Y, r.Width - 46, r.Height), fg,
                     TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
         }
 
@@ -1807,10 +1823,10 @@ namespace Fusion
             Icons.Draw(g, Icons.ForModule(idx), new Rectangle(ib.X + 7, ib.Y + 7, 20, 20), tint, 1.55f);
 
             using (Font tf = Pal.FontUI(10F, FontStyle.Bold))
-                TextRenderer.DrawText(g, Titles[idx], tf, new Rectangle(r.X + 58, r.Y + 14, r.Width - 92, 20), Pal.Text,
+                Txt(g, Titles[idx], tf, new Rectangle(r.X + 58, r.Y + 14, r.Width - 92, 20), Pal.Text,
                     TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
             using (Font df = Pal.FontUI(8.25F, FontStyle.Regular))
-                TextRenderer.DrawText(g, idx < Descs.Length ? Descs[idx] : "", df,
+                Txt(g, idx < Descs.Length ? Descs[idx] : "", df,
                     new Rectangle(r.X + 58, r.Y + 36, Math.Max(40, r.Width - 74), 38), Pal.Sub,
                     TextFormatFlags.Left | TextFormatFlags.Top | TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
 
