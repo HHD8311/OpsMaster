@@ -219,7 +219,7 @@ namespace SmartAssist
             {
                 AutoSize = false,
                 Height = 18,
-                Text = "内容来自本地知识库 · 不联网 · Enter 发送，Shift+Enter 换行",
+                Text = "本地知识库优先 · 答不上来联网检索/大模型 · Enter 发送，Shift+Enter 换行",
                 Font = FSmall,
                 ForeColor = Fusion.Pal.Sub,
                 BackColor = Color.Transparent,
@@ -280,9 +280,26 @@ namespace SmartAssist
             Panel top = new Panel { Dock = DockStyle.Top, Height = 34, BackColor = Fusion.Pal.Bg };
             page.Controls.Add(top);
 
-            Cap model = new Cap("本地知识库 · " + (AssistantEngine.BuiltinCount + AssistantEngine.LearnedCount) + " 条 · 完全离线", Fusion.Pal.Ok);
-            model.SetBounds(0, 3, 236, 24);
+            Cap model = new Cap("本地知识库 " + (AssistantEngine.BuiltinCount + AssistantEngine.LearnedCount) + " 条 · " + AssistantOnline.ModelLabel,
+                AssistantOnline.Enabled ? Fusion.Pal.Ok : Fusion.Pal.Sub);
+            model.SetBounds(0, 3, 330, 24);
             top.Controls.Add(model);
+
+            Button net = MakeButton("联网设置", false, 84);
+            net.Height = 26;
+            net.Click += delegate
+            {
+                using (OnlineSettingsForm f = new OnlineSettingsForm())
+                {
+                    f.ShowDialog(this);
+                    model.Tone = AssistantOnline.Enabled ? Fusion.Pal.Ok : Fusion.Pal.Sub;
+                    model.Text = "本地知识库 " + (AssistantEngine.BuiltinCount + AssistantEngine.LearnedCount) + " 条 · " + AssistantOnline.ModelLabel;
+                    model.Invalidate();
+                    RefreshCaps();
+                    SetStatus("联网设置：" + AssistantOnline.ModelLabel);
+                }
+            };
+            top.Controls.Add(net);
 
             Button nc = MakeButton("新对话", false, 78);
             nc.Height = 26;
@@ -294,6 +311,7 @@ namespace SmartAssist
                 int cx = Math.Max(4, (top.ClientSize.Width - cw) / 2);
                 model.Left = cx;
                 nc.Left = cx + cw - nc.Width;
+                net.Left = nc.Left - net.Width - 8;
             };
         }
 
@@ -352,7 +370,41 @@ namespace SmartAssist
             }
             else
             {
-                AddUnknownBubble(q);
+                if (AssistantOnline.Enabled)
+                {
+                    Bubble nb = AddAi("联网解答", "正在联网检索，请稍候……", AssistantOnline.ModelLabel, new List<Control>());
+                    string qq = q;
+                    Fusion.Async2.Run(this, delegate
+                    {
+                        string err;
+                        string text = AssistantOnline.Ask(qq, out err);
+                        try
+                        {
+                            BeginInvoke((MethodInvoker)delegate
+                            {
+                                if (text != null && text.Length > 0)
+                                {
+                                    nb.SetBody(text);
+                                    nb.SetNote(AssistantOnline.ModelLabel);
+                                    SetStatus("联网回答完成");
+                                }
+                                else
+                                {
+                                    nb.SetBody("联网没有成功：" + err + "\r\n\r\n可以换个问法，或点顶部「联网设置」检查接口；也可以点「教它」把正确做法记下来。");
+                                    nb.SetNote("联网失败");
+                                    SetStatus("联网失败：" + err);
+                                }
+                                LayoutChat();
+                                ScrollToEnd();
+                            });
+                        }
+                        catch { }
+                    }, delegate { });
+                }
+                else
+                {
+                    AddUnknownBubble(q);
+                }
             }
             RefreshCaps();
         }
@@ -1312,7 +1364,7 @@ namespace SmartAssist
                 _sub = new Label
                 {
                     AutoSize = false,
-                    Text = "本机知识库问答，不联网；答不上来就教我，下次就会了",
+                    Text = "常见故障走本机知识库（快、不联网）；其它问题可联网检索或让大模型给方案",
                     Font = FBody,
                     ForeColor = Fusion.Pal.Sub,
                     BackColor = Color.Transparent,

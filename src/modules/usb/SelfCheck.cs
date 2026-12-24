@@ -242,7 +242,7 @@ namespace UsbPortMonitor
                 sb.AppendLine("[失败] 程序目录不可写（配置 / 日志无法保存，建议放到 D 盘或桌面等有写权限的目录）：" + ex.Message);
             }
 
-            // 10. 十二模块只读接口（v6.8 新增，v8.3 扩充到十二个模块）
+            // 10. 十三模块只读接口（v6.8 新增，v8.3 扩充到十二个模块，v10.0 增加重装方案）
             ModuleChecks(sb, ref pass, ref warn, ref fail);
 
             sb.AppendLine();
@@ -271,11 +271,11 @@ namespace UsbPortMonitor
             else UiDialog.Warn(null, "运行环境自检", "自检完成：发现 " + fail + " 项失败", summary);
         }
 
-        // 十二模块只读接口自检：只做枚举 / 读取，不改任何系统状态
+        // 十三模块只读接口自检：只做枚举 / 读取，不改任何系统状态
         static void ModuleChecks(StringBuilder sb, ref int pass, ref int warn, ref int fail)
         {
             sb.AppendLine();
-            sb.AppendLine("── 十二模块只读接口自检 ──");
+            sb.AppendLine("── 十三模块只读接口自检 ──");
 
             // 1 共享管家：枚举本机共享
             try
@@ -365,7 +365,20 @@ namespace UsbPortMonitor
             }
             catch (Exception ex) { fail++; sb.AppendLine("[失败] 注册表管理：读取 HKLM 失败（" + ex.Message + "）"); }
 
-            // 10 数据 / 日志目录可写（各模块都依赖）
+            // 10 重装方案：备份数据目录可写（v10.0 新增）
+            try
+            {
+                string reDir = Path.Combine(Path.GetDirectoryName(Application.ExecutablePath), "data\\重装方案");
+                if (!Directory.Exists(reDir)) Directory.CreateDirectory(reDir);
+                string probe2 = Path.Combine(reDir, ".probe_" + Process.GetCurrentProcess().Id + ".tmp");
+                File.WriteAllText(probe2, "ok");
+                File.Delete(probe2);
+                pass++;
+                sb.AppendLine("[通过] 重装方案：备份数据目录可写（" + reDir + "）");
+            }
+            catch (Exception ex) { fail++; sb.AppendLine("[失败] 重装方案：数据目录不可写（" + ex.Message + "）"); }
+
+            // 11 数据 / 日志目录可写（各模块都依赖）
             try
             {
                 string logDir = Path.Combine(Path.GetDirectoryName(Application.ExecutablePath), "logs");

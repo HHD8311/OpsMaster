@@ -92,15 +92,26 @@ function Invoke-Capture([string]$file, [string]$arguments, [int]$timeoutMs = 180
         $p | Wait-Process -Timeout $sec -ErrorAction SilentlyContinue
         if (-not $p.HasExited) {
             try { $p.Kill() } catch { }
-            $p.WaitForExit(5000) | Out-Null
         }
+        try { $p.WaitForExit(5000) | Out-Null } catch { }
     } catch { }
     $enc = [Text.Encoding]::GetEncoding(936)
     $text = ''
-    if (Test-Path $o) { $text = [IO.File]::ReadAllText($o, $enc) }
+    # 子进程退出后临时文件可能还被句柄占用，重试读取
+    for ($i = 0; $i -lt 12; $i++) {
+        try {
+            if (Test-Path $o) { $text = [IO.File]::ReadAllText($o, $enc) }
+            break
+        } catch { Start-Sleep -Milliseconds 200 }
+    }
     if (Test-Path $e) {
-        $et = [IO.File]::ReadAllText($e, $enc)
-        if ($et.Trim().Length -gt 0) { $text += "`r`n" + $et }
+        for ($i = 0; $i -lt 12; $i++) {
+            try {
+                $et = [IO.File]::ReadAllText($e, $enc)
+                if ($et.Trim().Length -gt 0) { $text += "`r`n" + $et }
+                break
+            } catch { Start-Sleep -Milliseconds 200 }
+        }
     }
     $code = -1
     try { if ($p.HasExited) { $code = $p.ExitCode } } catch { }
@@ -122,6 +133,7 @@ function Run-Command([string]$command, [string]$label, [int]$timeoutMs = 1800000
 . (Join-Path $PSScriptRoot 'Worker.Printer.ps1')
 . (Join-Path $PSScriptRoot 'Worker.Folder.ps1')
 . (Join-Path $PSScriptRoot 'Worker.Runtime.ps1')
+. (Join-Path $PSScriptRoot 'Worker.Reinstall.ps1')
 
 # ── 驱动导出 / 导入 ──────────────────────────────────
 function Invoke-DriverExport {
@@ -245,6 +257,7 @@ try {
         'folderprofile' { Invoke-FolderProfile }
         'runtimefix' { Invoke-RuntimeFix }
         'runtimeplan' { Invoke-RuntimePlan }
+        'reinstallbackup' { Invoke-ReinstallBackup }
         default { throw "未知任务类型：$Kind" }
     }
     if ($script:State.state -eq 'running') { Complete-Task $script:State.result }

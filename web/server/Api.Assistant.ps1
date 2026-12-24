@@ -23,7 +23,8 @@ $script:AssistMods = @(
     [pscustomobject]@{ id = 'driver'; name = '驱动备份' },
     [pscustomobject]@{ id = 'registry'; name = '注册表管理' },
     [pscustomobject]@{ id = 'folder'; name = '目录管家' },
-    [pscustomobject]@{ id = 'runtime'; name = '运行库医生' }
+    [pscustomobject]@{ id = 'runtime'; name = '运行库医生' },
+    [pscustomobject]@{ id = 'reinstall'; name = '重装方案' }
 )
 
 # ── 内置知识库 ─────────────────────────────────────────
@@ -696,3 +697,265 @@ Register-Route 'POST' '/api/assistant/action' {
         return ErrJson ("执行失败：" + $_.Exception.Message)
     }
 }
+
+# ═══════════════════════════════════════════════════════════
+#  联网问答（v10.0）
+#  · 内置免密钥通道：text.pollinations.ai（OpenAI 兼容格式）
+#  · 也可在设置里填自己的 OpenAI 兼容接口（DeepSeek / 通义 / Kimi / Ollama 等）
+# ═══════════════════════════════════════════════════════════
+$script:AssistOnlineCfg = Join-Path $script:AssistDir 'online.json'
+$script:AssistOnlineBuiltin = 'https://text.pollinations.ai/openai'
+$script:AssistOnlineBuiltinModel = 'openai'
+try { [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 } catch { }
+
+function Get-OnlineConfig {
+    $def = [pscustomobject]@{ enabled = $true; endpoint = ''; key = ''; model = ''; builtin = $true }
+    if (-not (Test-Path $script:AssistOnlineCfg)) { return $def }
+    try {
+        $o = [IO.File]::ReadAllText($script:AssistOnlineCfg, $script:Utf8) | ConvertFrom-Json
+        foreach ($p in @('enabled', 'endpoint', 'key', 'model', 'builtin')) {
+            $v = $o.PSObject.Properties[$p]
+            if ($null -ne $v -and $null -ne $v.Value) { $def.$p = $v.Value }
+        }
+        return $def
+    } catch { return $def }
+}
+
+function Save-OnlineConfig($cfg) {
+    [IO.File]::WriteAllText($script:AssistOnlineCfg, (ConvertTo-Json -InputObject $cfg -Depth 4 -Compress), $script:Utf8)
+}
+
+Register-Route 'GET' '/api/assistant/online/config' {
+    param($ctx)
+    $c = Get-OnlineConfig
+    $custom = -not [string]::IsNullOrWhiteSpace([string]$c.endpoint)
+    $modelOut = $(if ($custom) { $(if ([string]::IsNullOrWhiteSpace([string]$c.model)) { '自定义接口' } else { [string]$c.model }) } else { '联网检索（免密钥）' })
+    return OkJson ([pscustomobject]@{
+        enabled    = [bool]$c.enabled
+        endpoint   = $(if ($custom) { [string]$c.endpoint } else { '' })
+        model      = $modelOut
+        hasKey     = -not [string]::IsNullOrWhiteSpace([string]$c.key)
+        custom     = $custom
+        builtinMode = 'search'
+        builtinUrl = '必应检索（Bing RSS）'
+    })
+}
+
+Register-Route 'POST' '/api/assistant/online/config' {
+    param($ctx)
+    $c = Get-OnlineConfig
+    if ($null -ne (B $ctx 'enabled' $null)) { $c.enabled = [bool](B $ctx 'enabled') }
+    $ep = [string](B $ctx 'endpoint' '')
+    $md = [string](B $ctx 'model' '')
+    $ky = B $ctx 'key' $null
+    if ($ep) {
+        $ep = $ep.Trim().TrimEnd('/')
+        if ($ep -notmatch '^https?://') { return ErrJson '接口地址必须以 http:// 或 https:// 开头' }
+        $c.endpoint = $ep
+        $c.builtin = $false
+    } elseif ((B $ctx 'reset' $false)) {
+        $c.endpoint = ''
+        $c.model = ''
+        $c.key = ''
+        $c.builtin = $true
+    }
+    if ($md) { $c.model = $md.Trim() }
+    if ($null -ne $ky) { $c.key = [string]$ky }
+    Save-OnlineConfig $c
+    Write-Audit '智能问答' '保存联网配置' $(if ($c.endpoint) { $c.endpoint } else { $script:AssistOnlineBuiltin }) $true ''
+    $cfg = Get-OnlineConfig
+    $customNow = -not [string]::IsNullOrWhiteSpace([string]$cfg.endpoint)
+    return OkJson ([pscustomobject]@{
+        enabled = [bool]$cfg.enabled
+        endpoint = $(if ($customNow) { [string]$cfg.endpoint } else { '' })
+        model = $(if ($customNow) { $(if ($cfg.model) { [string]$cfg.model } else { '自定义接口' }) } else { '联网检索（免密钥）' })
+        hasKey = -not [string]::IsNullOrWhiteSpace([string]$cfg.key)
+        custom = $customNow
+    })
+}
+
+# 调一次 OpenAI 兼容接口；返回 { ok, text, model, error }
+function Invoke-OnlineChat($messages, [int]$timeoutSec = 90) {
+    $cfg = Get-OnlineConfig
+    $endpoint = [string]$cfg.endpoint
+    $model = [string]$cfg.model
+    if ([string]::IsNullOrWhiteSpace($endpoint)) {
+        $endpoint = $script:AssistOnlineBuiltin
+        if ([string]::IsNullOrWhiteSpace($model)) { $model = $script:AssistOnlineBuiltinModel }
+    }
+    if ([string]::IsNullOrWhiteSpace($model)) { $model = 'deepseek-chat' }
+    $url = $endpoint
+    if ($url -notmatch '/chat/completions$') { $url = $url + '/chat/completions' }
+
+    $body = @{ model = $model; messages = @($messages); temperature = 0.4; max_tokens = 1200 } | ConvertTo-Json -Depth 8 -Compress
+    $headers = @{}
+    if (-not [string]::IsNullOrWhiteSpace([string]$cfg.key)) { $headers['Authorization'] = 'Bearer ' + [string]$cfg.key }
+
+    $sw = [Diagnostics.Stopwatch]::StartNew()
+    try {
+        $r = Invoke-RestMethod -Uri $url -Method Post -Body $body -ContentType 'application/json; charset=utf-8' -Headers $headers -TimeoutSec $timeoutSec -ErrorAction Stop
+        $text = ''
+        if ($r.choices -and $r.choices.Count -gt 0) { $text = [string]$r.choices[0].message.content }
+        if ([string]::IsNullOrWhiteSpace($text) -and $r.PSObject.Properties['response']) { $text = [string]$r.response }
+        $sw.Stop()
+        if ([string]::IsNullOrWhiteSpace($text)) { return [pscustomobject]@{ ok = $false; text = ''; model = $model; error = '接口没有返回有效内容'; ms = $sw.ElapsedMilliseconds } }
+        return [pscustomobject]@{ ok = $true; text = $text.Trim(); model = $model; error = ''; ms = $sw.ElapsedMilliseconds }
+    } catch {
+        $sw.Stop()
+        $msg = $_.Exception.Message
+        if ($msg -match '401|403') { $msg = '接口拒绝访问（密钥无效或没有权限）：' + $msg }
+        elseif ($msg -match 'timed out|超时|Timeout') { $msg = '联网请求超时，请稍后重试或换一个接口' }
+        return [pscustomobject]@{ ok = $false; text = ''; model = $model; error = $msg; ms = $sw.ElapsedMilliseconds }
+    }
+}
+
+# 内置免密钥联网通道：必应 RSS 检索 + 摘要整理（不依赖任何大模型密钥）
+function Invoke-WebSearchDigest([string]$q) {
+    $sw = [Diagnostics.Stopwatch]::StartNew()
+    $query = $q + ' 解决方法 步骤'
+    $url = 'https://cn.bing.com/search?q=' + [uri]::EscapeDataString($query) + '&format=rss&count=10'
+    try {
+        $resp = Invoke-WebRequest -UseBasicParsing $url -TimeoutSec 25 -ErrorAction Stop
+        $xml = [xml]$resp.Content
+        $items = @($xml.rss.channel.item)
+        if ($items.Count -eq 0) { throw '没有检索到结果' }
+
+        # 关键词打分：只保留和问题真正相关的条目，避免“公司”这类泛词带偏
+        $stop = @('怎么', '如何', '什么', '为什', '可以', '一下', '解决', '方法', '步骤', '问题', '电脑', '请问', '我们', '我的', '办法', '出现', '提示', '显示')
+        $words = @()
+        $raw = [regex]::Replace($q, '[^\u4e00-\u9fa5A-Za-z0-9]+', ' ')
+        foreach ($seg in ($raw -split '\s+')) {
+            if ([string]::IsNullOrWhiteSpace($seg)) { continue }
+            if ($seg -match '^[A-Za-z0-9]+$') { if ($seg.Length -ge 3) { $words += $seg.ToLower() } ; continue }
+            if ($seg.Length -le 4) { $words += $seg; continue }
+            for ($i = 0; $i -le $seg.Length - 2; $i++) {
+                $w = $seg.Substring($i, 2)
+                if ($stop -contains $w) { continue }
+                $words += $w
+            }
+        }
+        $words = @($words | Select-Object -Unique)
+
+        $picked = @()
+        foreach ($it in $items) {
+            $title = ([string]$it.title).Trim()
+            $desc = [string]$it.description
+            $desc = [regex]::Replace($desc, '<[^>]+>', ' ')
+            try { $desc = [System.Net.WebUtility]::HtmlDecode($desc) } catch { }
+            $desc = ($desc -replace '\s+', ' ').Trim()
+            $hay = ($title + ' ' + $desc).ToLower()
+            $score = 0
+            foreach ($w in $words) { if ($hay.Contains($w.ToLower())) { $score++ } }
+            $picked += [pscustomobject]@{
+                title = $title; desc = $desc; link = [string]$it.link; score = $score
+            }
+        }
+        $good = @($picked | Where-Object { $_.score -gt 0 } | Sort-Object -Property score -Descending | Select-Object -First 5)
+        if ($good.Count -eq 0) { $good = @($picked | Select-Object -First 4) }
+
+        $sb = New-Object System.Text.StringBuilder
+        $sources = @()
+        [void]$sb.AppendLine('【联网检索整理】')
+        [void]$sb.AppendLine('问题：' + $q)
+        [void]$sb.AppendLine('')
+        $n = 0
+        foreach ($it in $good) {
+            $n++
+            $desc = $it.desc
+            if ($desc.Length -gt 240) { $desc = $desc.Substring(0, 240) + '…' }
+            [void]$sb.AppendLine("$n. " + $it.title)
+            if ($desc) { [void]$sb.AppendLine('   ' + $desc) }
+            [void]$sb.AppendLine('   来源：' + $it.link)
+            [void]$sb.AppendLine('')
+            $sources += [pscustomobject]@{ title = $it.title; url = $it.link }
+        }
+        [void]$sb.AppendLine('以上是联网检索到的公开资料摘要，按标题关键词逐条核对即可。')
+        [void]$sb.AppendLine('想要连续对话式解答，可在「联网设置」里填自己的大模型接口（DeepSeek / 通义 / Kimi / 本机 Ollama 均可）。')
+        $sw.Stop()
+        return [pscustomobject]@{ ok = $true; text = $sb.ToString().Trim(); sources = @($sources); ms = $sw.ElapsedMilliseconds; error = '' }
+    } catch {
+        $sw.Stop()
+        return [pscustomobject]@{ ok = $false; text = ''; sources = @(); ms = $sw.ElapsedMilliseconds; error = ('联网检索失败：' + $_.Exception.Message) }
+    }
+}
+
+Register-Route 'POST' '/api/assistant/online/ask' {
+    param($ctx)
+    $q = ([string](B $ctx 'q' '')).Trim()
+    if (-not $q) { return ErrJson '问题不能为空' }
+    $cfg = Get-OnlineConfig
+    if (-not [bool]$cfg.enabled) { return ErrJson '联网问答已在设置里关闭' }
+    $custom = -not [string]::IsNullOrWhiteSpace([string]$cfg.endpoint)
+
+    # ① 填了自己的大模型接口：走对话
+    if ($custom) {
+        $sys = @'
+你是「运维总管 OpsMaster」内置的 Windows 桌面运维助手，服务对象是不太懂电脑的一线使用者。
+回答要求：
+1) 先用一句话给结论或最可能的原因，再给分步骤的操作办法（1) 2) 3)），每步说清楚点哪里、看什么。
+2) 优先给 Windows 自带工具的做法（设置、控制面板、cmd / PowerShell 命令），命令要完整可复制。
+3) 涉及删除、格式化、改注册表、重装系统等风险操作，先提醒备份，并说明后果。
+4) 不确定时说明不确定点，给出两种可能性和对应的验证方法，不要编造不存在的菜单或命令。
+5) 用简体中文，简洁，避免长篇大论；能落到本机操作（共享、打印、USB、网络、日志、驱动、重装备份）时优先。
+'@
+        try {
+            $sys += "`r`n本机环境：计算机名 $env:COMPUTERNAME，用户 $env:USERNAME，系统 $([Environment]::OSVersion.VersionString)，管理员=$((Test-Admin))。"
+        } catch { }
+        $msgs = New-Object System.Collections.ArrayList
+        [void]$msgs.Add(@{ role = 'system'; content = $sys })
+        $hist = @(B $ctx 'history' @())
+        $start = [Math]::Max(0, $hist.Count - 8)
+        for ($i = $start; $i -lt $hist.Count; $i++) {
+            $h = $hist[$i]
+            $role = [string]$h.role
+            $content = [string]$h.content
+            if (($role -eq 'user' -or $role -eq 'assistant') -and $content) {
+                [void]$msgs.Add(@{ role = $role; content = $content })
+            }
+        }
+        [void]$msgs.Add(@{ role = 'user'; content = $q })
+
+        $r = Invoke-OnlineChat $msgs
+        if ($r.ok) {
+            Add-AssistHistory $true 0 'online' $q
+            return OkJson ([pscustomobject]@{ ok = $true; online = $true; mode = 'llm'; answer = $r.text; model = $r.model; ms = $r.ms; sources = @() })
+        }
+        # 大模型失败：自动退到联网检索
+        $s = Invoke-WebSearchDigest $q
+        if ($s.ok) {
+            Add-AssistHistory $true 0 'online-search' $q
+            $text = "大模型接口没有响应（" + $r.error + "），已自动改用联网检索：`r`n`r`n" + $s.text
+            return OkJson ([pscustomobject]@{ ok = $true; online = $true; mode = 'search'; answer = $text; model = '联网检索'; ms = $s.ms; sources = @($s.sources); note = $r.error })
+        }
+        Add-AssistHistory $false 0 '' $q
+        return OkJson ([pscustomobject]@{ ok = $false; online = $true; error = ($r.error + ' / ' + $s.error); model = $r.model; ms = $r.ms })
+    }
+
+    # ② 免密钥：联网检索
+    $s = Invoke-WebSearchDigest $q
+    if (-not $s.ok) {
+        Add-AssistHistory $false 0 '' $q
+        return OkJson ([pscustomobject]@{ ok = $false; online = $true; error = $s.error; model = '联网检索'; ms = $s.ms })
+    }
+    Add-AssistHistory $true 0 'online-search' $q
+    return OkJson ([pscustomobject]@{ ok = $true; online = $true; mode = 'search'; answer = $s.text; model = '联网检索'; ms = $s.ms; sources = @($s.sources) })
+}
+
+Register-Route 'POST' '/api/assistant/online/test' {
+    param($ctx)
+    $cfg = Get-OnlineConfig
+    $custom = -not [string]::IsNullOrWhiteSpace([string]$cfg.endpoint)
+    if ($custom) {
+        $msgs = @(
+            @{ role = 'system'; content = '你是测试助手，只回答"联网正常"四个字。' },
+            @{ role = 'user'; content = '测试' }
+        )
+        $r = Invoke-OnlineChat $msgs 45
+        return OkJson ([pscustomobject]@{ ok = $r.ok; mode = 'llm'; model = $r.model; ms = $r.ms; sample = $r.text; error = $r.error })
+    }
+    $s = Invoke-WebSearchDigest 'Windows 打印机脱机 解决方法'
+    $sample = ''
+    if ($s.ok) { $sample = (($s.text -split "`r`n") | Select-Object -First 6) -join ' ' }
+    return OkJson ([pscustomobject]@{ ok = $s.ok; mode = 'search'; model = '联网检索'; ms = $s.ms; sample = $sample; error = $s.error })
+}
+

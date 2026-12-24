@@ -1,9 +1,9 @@
 ﻿// ============================================================
-//  运维总管 OpsMaster v9.0  十二个模块：共享管家 / 智能问答 / 扫描搭档 / 打印雷达 / USB 值守 / 网络管家 / 日志哨兵 / 系统修复 / 驱动备份 / 注册表管理 / 目录管家 / 运行库医生
+//  运维总管 OpsMaster v10.0  十三个模块：共享管家 / 智能问答 / 扫描搭档 / 打印雷达 / USB 值守 / 网络管家 / 日志哨兵 / 系统修复 / 驱动备份 / 注册表管理 / 目录管家 / 运行库医生 / 重装方案
 //  UI：工具箱风格（对照图一 / 图二）
-//      · 最左一条极窄图标栏（彩色模块图标 + 底部齿轮），浅灰底 + 右侧发丝线
-//      · 顶部白色工具栏（应用标识 / 当前模块 / 搜索框 / 窗口按钮）
-//      · 内容区纯浅灰底，首页是「大标题 + 分段胶囊 + 模块卡片网格」，模块页沿用白卡片
+//      · 左侧导航（v10.0 改为三级菜单：一级分类 → 二级模块 → 模块内页签），浅灰底 + 右侧发丝线
+//      · 顶部白色工具栏（当前位置 / 搜索框 / 窗口按钮）
+//      · 内容区纯浅灰底，首页是「大标题 + 分段胶囊 + 按分类分段的模块卡片网格」，模块页沿用白卡片
 //      · 强调色：琥珀金黄 #E8A33D，卡片白底 + 1px 浅灰边 + 10px 小圆角 + 极淡阴影
 // ============================================================
 using System;
@@ -14,14 +14,14 @@ using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
 
-// 版本资源：让 exe 的「属性 → 详细信息」里也显示 9.0（文件名同样是 运维总管 OpsMaster v9.0.exe）
+// 版本资源：让 exe 的「属性 → 详细信息」里也显示 10.0（文件名同样是 运维总管 OpsMaster v10.0.exe）
 [assembly: AssemblyTitle("运维总管 OpsMaster")]
 [assembly: AssemblyProduct("运维总管 OpsMaster")]
-[assembly: AssemblyDescription("OpsMaster 十二合一运维工具箱：共享管家 · 智能问答 · 扫描搭档 · 打印雷达 · USB 值守 · 网络管家 · 日志哨兵 · 系统修复 · 驱动备份 · 注册表管理 · 目录管家 · 运行库医生")]
+[assembly: AssemblyDescription("OpsMaster 十三合一运维工具箱：共享管家 · 智能问答 · 扫描搭档 · 打印雷达 · USB 值守 · 网络管家 · 日志哨兵 · 系统修复 · 驱动备份 · 注册表管理 · 目录管家 · 运行库医生 · 重装方案")]
 [assembly: AssemblyCompany("运维总管")]
-[assembly: AssemblyVersion("9.0.0.0")]
-[assembly: AssemblyFileVersion("9.0.0.0")]
-[assembly: AssemblyInformationalVersion("9.0")]
+[assembly: AssemblyVersion("10.0.0.0")]
+[assembly: AssemblyFileVersion("10.0.0.0")]
+[assembly: AssemblyInformationalVersion("10.0")]
 
 namespace Fusion
 {
@@ -194,7 +194,8 @@ namespace Fusion
             Color.FromArgb(20, 165, 160),   // 8 驱动备份  青
             Color.FromArgb(219, 76, 152),   // 9 注册表    玫红
             Color.FromArgb(217, 137, 66),   // 10 目录管家 琥珀棕
-            Color.FromArgb(120, 113, 210)   // 11 运行库医生 紫罗兰
+            Color.FromArgb(120, 113, 210),  // 11 运行库医生 紫罗兰
+            Color.FromArgb(79, 124, 255)    // 12 重装方案  钢蓝
         };
 
         public static Font FontUI(float size, FontStyle st)
@@ -1473,7 +1474,7 @@ namespace Fusion
     // ── 主窗口 ──
     class FusionShell : Form
     {
-        const int RailW = 60;       // 左侧极窄图标栏
+        const int RailW = 236;      // 左侧导航（一级分类 + 二级模块）
         const int TopH = 44;        // 顶部白色工具栏
         const int Edge = 6;         // 边缘拖拽热区
 
@@ -1481,14 +1482,32 @@ namespace Fusion
         PageHost host;
         TopBar top;
         HomePage home;
-        Form[] mods = new Form[12];
+        Form[] mods = new Form[13];
         int current = -2;           // -1 = 首页
 
-        static readonly string[] Names = { "共享管家", "智能问答", "扫描搭档", "打印雷达", "USB 值守", "网络管家", "日志哨兵", "系统修复", "驱动备份", "注册表管理", "目录管家", "运行库医生" };
+        static readonly string[] Names = { "共享管家", "智能问答", "扫描搭档", "打印雷达", "USB 值守", "网络管家", "日志哨兵", "系统修复", "驱动备份", "注册表管理", "目录管家", "运行库医生", "重装方案" };
+
+        // 一级分类（三级菜单：分类 → 模块 → 模块内页签）
+        public static readonly string[] GroupNames = { "网络与共享", "设备与外设", "系统维护", "数据与备份", "智能服务" };
+        public static readonly int[][] GroupMods = new int[][] {
+            new int[] { 0, 5 },
+            new int[] { 2, 3, 4 },
+            new int[] { 7, 6, 11 },
+            new int[] { 8, 10, 9, 12 },
+            new int[] { 1 }
+        };
+
+        public static int GroupOf(int mod)
+        {
+            for (int g = 0; g < GroupMods.Length; g++)
+                for (int i = 0; i < GroupMods[g].Length; i++)
+                    if (GroupMods[g][i] == mod) return g;
+            return -1;
+        }
 
         static readonly string[] Descs = {
             "文件夹与打印机共享、访问权限、连接会话",
-            "本地知识库问答 · 教它就会更聪明 · 一键执行维护动作",
+            "本地知识库问答 · 教它就会更聪明 · 答不上来联网检索或走大模型",
             "扫描到 PC · 设备注册 · 一键配置",
             "局域网打印机发现 · 型号识别 · 驱动安装",
             "USB 端口设备监控 · 安全移除 · 证书诊断",
@@ -1498,7 +1517,8 @@ namespace Fusion
             "驱动导出、归档与还原安装",
             "注册表浏览、搜索、编辑与导入导出",
             "用户目录迁移 · 空间分析 · 大文件与缓存清理",
-            "运行库体检 · DLL 缺失诊断 · 一键修复"
+            "运行库体检 · DLL 缺失诊断 · 一键修复",
+            "重装前备份方案 · 重装后还原方案 · 一键备份"
         };
 
         static readonly string[] Tags = {
@@ -1513,18 +1533,24 @@ namespace Fusion
             "driver vault 驱动 备份 还原",
             "reg master 注册表 表项 键值",
             "folder steward 目录 迁移 桌面 文档 下载 junction 磁盘 缓存 微信 qq",
-            "runtime medic dll 运行库 net framework vc++ directx 0xc000007b 依赖"
+            "runtime medic dll 运行库 net framework vc++ directx 0xc000007b 依赖",
+            "reinstall backup 重装 系统 备份 还原 迁移 驱动 激活 方案"
         };
 
         public FusionShell() : this(-1) { }
 
         public FusionShell(int startPage)
         {
-            Text = "运维总管 OpsMaster v9.0 —— 共享管家 · 智能问答 · 扫描搭档 · 打印雷达 · USB 值守 · 网络管家 · 日志哨兵 · 系统修复 · 驱动备份 · 注册表管理 · 目录管家";
+            Text = "运维总管 OpsMaster v10.0 —— 网络与共享 · 设备与外设 · 系统维护 · 数据与备份 · 智能服务";
             FormBorderStyle = FormBorderStyle.None;
             StartPosition = FormStartPosition.CenterScreen;
-            ClientSize = new Size(1440, 900);
-            MinimumSize = new Size(1180, 720);
+
+            // 窗口按当前屏幕工作区自适应：分辨率偏小或系统放大倍率较高时也不会超出屏幕
+            Rectangle wa = Screen.PrimaryScreen.WorkingArea;
+            int winW = Math.Min(1440, Math.Max(640, wa.Width - 40));
+            int winH = Math.Min(900, Math.Max(480, wa.Height - 40));
+            ClientSize = new Size(winW, winH);
+            MinimumSize = new Size(Math.Min(1180, winW), Math.Min(720, winH));
             BackColor = Pal.Bg;
             Font = Pal.FontUI(9F, FontStyle.Regular);
             DoubleBuffered = true;
@@ -1539,7 +1565,7 @@ namespace Fusion
 
             string dataDir = System.IO.Path.Combine(System.IO.Path.GetDirectoryName(Application.ExecutablePath), "data");
             home = new HomePage();
-            home.Init(Names, Descs, Tags, System.IO.Path.Combine(dataDir, "收藏模块.txt"));
+            home.Init(Names, Descs, Tags, System.IO.Path.Combine(dataDir, "收藏模块.txt"), GroupNames, GroupMods);
             home.OpenModule = delegate(int i) { Select(i); };
             home.QuickAction = delegate(int i)
             {
@@ -1553,6 +1579,8 @@ namespace Fusion
 
             rail = new IconRail();
             rail.Items = Names;
+            rail.Ver = "v10.0";
+            rail.SetGroups(GroupNames, GroupMods);
             rail.SelectedIndex = -1;
             rail.SelectedIndexChanged += delegate { Select(rail.SelectedIndex); };
             rail.HoverChanged += delegate { top.Hint = rail.HoverTip; top.Invalidate(); };
@@ -1795,7 +1823,8 @@ namespace Fusion
             Hover.Apply(mods[idx]);
             Skin.Apply(mods[idx]);       // 输入框统一高亮（淡金底 + 琥珀描边）
             current = idx;
-            top.Crumb = Names[idx];
+            int gidx = GroupOf(idx);
+            top.Crumb = (gidx >= 0 ? GroupNames[gidx] + " · " : "") + Names[idx];
             top.Invalidate();
             if (rail.SelectedIndex != idx) { rail.SelectedIndex = idx; rail.Invalidate(); }        }
 
@@ -1866,10 +1895,15 @@ namespace Fusion
                 // 目录管家：FolderSteward（用户目录迁移 / 空间分析 / 大文件与缓存 / 应用数据）
                 f = new FolderSteward.MainForm();
             }
-            else
+            else if (idx == 11)
             {
                 // 运行库医生：RuntimeMedic（运行库体检 / DLL 缺失诊断 / 一键修复）
                 f = new RuntimeDoctor.MainForm();
+            }
+            else
+            {
+                // 重装方案：重装前备份方案 / 重装后还原方案 / 一键备份（v10.0 新增）
+                f = new ReinstallPlan.MainForm();
             }
 
             f.TopLevel = false;
@@ -2249,7 +2283,7 @@ namespace Fusion
             Line(new string('=', 64));
             Line("结果：PASS " + pass + " 项，FAIL " + fail + " 项，SKIP/NOTE " + skip + " 项");
             Line(fail == 0
-                ? "结论：本机满足 运维总管 运行条件，十二个模块的依赖全部就绪。"
+                ? "结论：本机满足 运维总管 运行条件，十三个模块的依赖全部就绪。"
                 : "结论：存在 " + fail + " 项不满足，请对照上面的 FAIL 行处理（多为 WMI 服务被禁用、缺 .NET 或权限不足）。");
 
             try
@@ -2335,7 +2369,7 @@ namespace Fusion
         {
             // USB 模块的安全移除会以管理员身份重新拉起本程序：运维总管 OpsMaster v9.0.exe --eject "<实例ID>"
             // 这个子进程只做移除并弹结果框，不进主界面；--certdiag 则直接进 USB 模块做证书诊断。
-            int page = -1;  // --page N：启动时直接进第 N 个模块（1~12），0 = 首页卡片（截图自检用）
+            int page = -1;  // --page N：启动时直接进第 N 个模块（1~13），0 = 首页卡片（截图自检用）
             if (args != null)
             {
                 for (int i = 0; i < args.Length; i++)
@@ -2344,7 +2378,7 @@ namespace Fusion
                     if (a.Equals("--page", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length)
                     {
                         int n;
-                        if (int.TryParse((args[i + 1] ?? "").Trim(), out n) && n >= 0 && n <= 12) page = n - 1;
+                        if (int.TryParse((args[i + 1] ?? "").Trim(), out n) && n >= 0 && n <= 13) page = n - 1;
                     }
                     // --assisttab N / --assistask "<问题>"：智能问答的截图自检入口（--page 2 配合使用）
                     if (a.Equals("--assisttab", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length)

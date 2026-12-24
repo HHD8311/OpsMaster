@@ -1,34 +1,36 @@
-﻿# 运维总管 OpsMaster v9.0
+﻿# 运维总管 OpsMaster v10.0
 
-[![GitHub](https://img.shields.io/badge/GitHub-HHD8311%2FOpsMaster-181A20?logo=github)](https://github.com/HHD8311/OpsMaster) [![Release](https://img.shields.io/badge/release-v9.0-E8A33D)](https://github.com/HHD8311/OpsMaster/releases/tag/v9.0)
+[![GitHub](https://img.shields.io/badge/GitHub-HHD8311%2FOpsMaster-181A20?logo=github)](https://github.com/HHD8311/OpsMaster) [![Release](https://img.shields.io/badge/release-v10.0-E8A33D)](https://github.com/HHD8311/OpsMaster/releases/tag/v10.0)
 
-仓库地址：https://github.com/HHD8311/OpsMaster ｜ 下载：[OpsMaster-v9.0.exe](https://github.com/HHD8311/OpsMaster/releases/download/v9.0/OpsMaster-v9.0.exe)
+仓库地址：https://github.com/HHD8311/OpsMaster ｜ 下载：[OpsMaster-v10.0.exe](https://github.com/HHD8311/OpsMaster/releases/download/v10.0/OpsMaster-v10.0.exe)
 
-十二合一 Windows 桌面运维工具箱：**单文件 exe、免安装、绿色、无第三方运行库**。
-面向电脑桌面运维工程师，把日常现场最常用的十二件事收进一个窗口。
+十三合一 Windows 桌面运维工具箱：**单文件 exe、免安装、绿色、无第三方运行库**。
+面向电脑桌面运维工程师，把日常现场最常用的十三件事收进一个窗口，菜单按「一级分类 → 二级模块 → 三级页签」组织。
 
 ![首页](文档/界面预览/首页.png)
 
-## 十二个模块
+## 十三个模块
 
-| 模块 | 英文名 | 主要能力 |
-| --- | --- | --- |
-| 共享管家 | ShareKeeper | 文件夹 / 打印机共享、访问权限、连接会话、驱动器与凭据管理 |
-| 智能问答 | SmartAssist | 本地知识库问答（45 条内置运维知识，覆盖 12 个模块与常见故障）、教它即学（自定义问答 / 关键词 / 关联模块 / 可执行动作）、有用·没用反馈调权、待学习清单、答案里可直接执行安全动作（重启打印服务 / 刷新 DNS / 清理临时文件 / 重置网络 / 重启资源管理器），支持「体检一下」实时读取磁盘、内存、打印服务状态后给建议 |
-| 扫描搭档 | ScanMate | 扫描到 PC、设备注册、SMB 目的目录一键配置 |
-| 打印雷达 | PrintScout | 局域网打印机发现、型号识别、驱动定位与一键安装；添加打印机可选「本机已装驱动」或「本地 INF / 驱动包」 |
-| USB 值守 | USBSentry | USB 设备实时监听、白名单、安全移除、证书诊断 |
-| 网络管家 | NetPilot | hosts 模板管理、IP / DNS / 无线配置、诊断与备份还原 |
-| 日志哨兵 | LogSentry | 系统与应用日志采集、KPI 看板、双击事件给出修复建议 |
-| 系统修复 | SysRepair | SFC / DISM / netsh 等一键修复，含预设模式与安全中心排除项，新增 desktop.ini / 快捷方式 / 图标修复 |
-| 驱动备份 | DriverVault | 驱动导出、归档、还原安装 |
-| 注册表管理 | RegMaster | 注册表浏览、搜索、编辑、导入导出（写前自动备份） |
-| 目录管家 | FolderSteward | 用户目录（桌面 / 文档 / 下载等）迁移到其它盘、Junction 兼容层、迁移记录与回滚、磁盘空间分析、大文件与缓存清理、微信 / QQ / 浏览器数据搬家、其他用户目录与整份 Profile 迁移 |
-| 运行库医生 | RuntimeMedic | 运行库体检（.NET / VC++ / DirectX / MSXML / WebView2 / 常见 DLL / COM 组件）、一键修复（重新注册组件、ngen、PATH、.NET 3.5、DISM、SFC）、缺失依赖诊断（解析 PE 导入表，指出缺哪个运行库），诊断出问题自动生成修复方案并支持一键下载安装官方运行库（VC++ 2005-2022 / DirectX 9 / .NET 4.8 / WebView2）。 |
+| 分类 | 模块 | 英文名 | 主要能力 |
+| --- | --- | --- | --- |
+| 网络与共享 | 共享管家 | ShareKeeper | 文件夹 / 打印机共享、访问权限、连接会话、驱动器与凭据管理 |
+| 智能服务 | 智能问答 | SmartAssist | 本地知识库优先（45 条内置运维知识，覆盖 13 个模块与常见故障；答不上来转联网：内置免密钥必应检索，或填自己的 OpenAI 兼容接口走大模型对话）、教它即学（自定义问答 / 关键词 / 关联模块 / 可执行动作）、有用·没用反馈调权、待学习清单、答案里可直接执行安全动作（重启打印服务 / 刷新 DNS / 清理临时文件 / 重置网络 / 重启资源管理器），支持「体检一下」实时读取磁盘、内存、打印服务状态后给建议 |
+| 设备与外设 | 扫描搭档 | ScanMate | 扫描到 PC、设备注册、SMB 目的目录一键配置 |
+| 设备与外设 | 打印雷达 | PrintScout | 局域网打印机发现、型号识别、驱动定位与一键安装；添加打印机可选「本机已装驱动」或「本地 INF / 驱动包」 |
+| 设备与外设 | USB 值守 | USBSentry | USB 设备实时监听、白名单、安全移除、证书诊断 |
+| 网络与共享 | 网络管家 | NetPilot | hosts 模板管理、IP / DNS / 无线配置、诊断与备份还原 |
+| 系统维护 | 日志哨兵 | LogSentry | 系统与应用日志采集、KPI 看板、双击事件给出修复建议 |
+| 系统维护 | 系统修复 | SysRepair | SFC / DISM / netsh 等一键修复，含预设模式与安全中心排除项，新增 desktop.ini / 快捷方式 / 图标修复 |
+| 数据与备份 | 驱动备份 | DriverVault | 驱动导出、归档、还原安装 |
+| 数据与备份 | 注册表管理 | RegMaster | 注册表浏览、搜索、编辑、导入导出（写前自动备份） |
+| 数据与备份 | 目录管家 | FolderSteward | 用户目录（桌面 / 文档 / 下载等）迁移到其它盘、Junction 兼容层、迁移记录与回滚、磁盘空间分析、大文件与缓存清理、微信 / QQ / 浏览器数据搬家、其他用户目录与整份 Profile 迁移 |
+| 系统维护 | 运行库医生 | RuntimeMedic | 运行库体检（.NET / VC++ / DirectX / MSXML / WebView2 / 常见 DLL / COM 组件）、一键修复（重新注册组件、ngen、PATH、.NET 3.5、DISM、SFC）、缺失依赖诊断（解析 PE 导入表，指出缺哪个运行库），诊断出问题自动生成修复方案并支持一键下载安装官方运行库（VC++ 2005-2022 / DirectX 9 / .NET 4.8 / WebView2）。 |
+| 数据与备份 | 重装方案 | ReinstallPlan | 重装前备份方案（逐项可勾选）+ 重装后还原方案（5 步 27 项）+ 一键备份（驱动 / 软件清单 / 网络 / 注册表 / 激活 / 共享打印 / 计划任务 / 用户资料统计）+ 方案导出 |
 
-## 界面（v8.x 工具箱风格）
+## 界面（v10.0 三级菜单）
 
-左侧极窄图标栏 + 顶部白色工具栏 + 卡片式首页，强调色琥珀金 `#E8A33D`。
+左侧分组导航按运维场景分 5 类（网络与共享 / 设备与外设 / 系统维护 / 数据与备份 / 智能服务）：
+一级分类可折叠，二级模块直接切换，进入模块后再按模块内页签（三级）操作。顶部白色工具栏 + 卡片式首页，强调色琥珀金 `#E8A33D`。
 
 | | |
 | --- | --- |
@@ -52,7 +54,7 @@
 powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1
 ```
 
-产物：`运维总管 OpsMaster v9.0.exe`。也可以双击 `编译.bat`；
+产物：`运维总管 OpsMaster v10.0.exe`。也可以双击 `编译.bat`；
 `启动自动更新.vbs` 会在后台守护 `src` 下的源码，改完保存自动重编。
 编译成功后会**自动同步分发目录**：新 exe 复制进 `EXE版\`（同时清掉旧版本 exe、同步 `usb.ids`），
 `web\` 全量镜像到 `网页版\web\`，保证源码、EXE版、网页版三处版本一致。
@@ -61,15 +63,15 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1
 
 ```
 运维总管\
-  src\Shell.cs              外壳：图标栏 / 白色顶栏 / 卡片式首页 / 图标库
+  src\Shell.cs              外壳：分组导航 / 白色顶栏 / 分类卡片首页 / 图标库
   src\Fusion.cs             外壳底座：调色板 / 弹窗 / 模块嵌入 / 自检
   src\PsEngine.cs           进程内 PowerShell 引擎（不启动 powershell.exe，避开杀软拦截）
   src\LogView.cs            日志哨兵页
-  src\modules\<模块>\*.cs   十二个模块的源码（assistant 为智能问答，runtime 为运行库医生）
+  src\modules\<模块>\*.cs   十三个模块的源码（assistant 为智能问答，runtime 为运行库医生，reinstall 为重装方案）
   src\app.ico, app.manifest 图标与清单（含 DPI 设置）
   web\                      网页版（HTML + 本地 PowerShell 服务，与 exe 并行）
-    server\                 本地服务、十二个模块接口与后台任务（Launcher.cs 为启动器源码）
-    assets\                 前端外壳、样式、十二个模块页面与图标（icons\start.ico、stop.ico、app.ico）
+    server\                 本地服务、十三个模块接口与后台任务（Launcher.cs 为启动器源码）
+    assets\                 前端外壳、样式、十三个模块页面与图标（icons\start.ico、stop.ico、app.ico）
   启动网页版.exe            网页版入口：启动服务并打开 Edge 应用窗口（琥珀播放图标）
   停止网页版.exe            网页版入口：停止本地服务（珊瑚停止图标）
   启动网页版.bat            同上的命令行入口（已设为隐藏，备用）
@@ -89,6 +91,18 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1
   网页版 `assets\app.js` 的 `VERSION` 与 `server\Server.ps1` 的 `$script:Version`
 
 ## 版本历史
+
+- **v10.0**（2026-12-24）大版本：新增重装方案 + 智能问答联网 + 三级菜单（exe 与网页版同步）：
+  ① **重装方案（新模块）**：重装前备份方案 3 阶段 27 项、重装后还原方案 5 步 27 项，逐项可勾选并自动保存；
+  「一键备份」可导出系统信息、驱动包（pnputil / DISM 兜底）、软件清单 CSV、网络配置（IP/路由/WiFi/hosts/映射驱动器/代理）、
+  注册表关键项、用户资料清单、激活信息、共享与打印、计划任务与服务，并自动生成《重装备份清单.md》《还原说明.md》；
+  支持把完整方案导出成 Markdown，备份记录可回看、可打开目录；
+  ② **智能问答联网**：本地知识库优先，答不上来时自动联网——内置免密钥通道用必应检索公开资料并整理成回答，
+  也可在「联网设置」里填自己的 OpenAI 兼容接口（DeepSeek / 通义 / Kimi / 本机 Ollama）走大模型对话；
+  exe 与网页版配置各自保存在本机 data 目录，接口失败自动降级到联网检索，仍失败则提示并可「教它」；
+  ③ **三级菜单**：模块重新整理为 5 个一级分类（网络与共享 / 设备与外设 / 系统维护 / 数据与备份 / 智能服务），
+  左侧导航按「分类 → 模块 → 模块内页签」组织，分类可折叠；首页卡片按分类分段展示，收藏 / 搜索 / Ctrl+1~9 保持不变；
+  ④ 版本号全链路同步到 v10.0（exe 文件名 / 窗口标题 / 程序集版本 / 编译与守护脚本 / 网页版 VERSION 与 Server.ps1 / 自检 / 关于窗口 / 本 README）
 
 - **v9.0**（2026-12-22）大版本：暗夜模式修复 + 智能问答千问式界面 + 自动更新（exe 与网页版同步）：
   ① **修暗夜模式**：点击月亮按钮原本只写设置、没套用调色板，重建界面后仍是旧主题；现在切换时立即 `Pal.Apply`，

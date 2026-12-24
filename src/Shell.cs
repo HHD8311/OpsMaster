@@ -523,16 +523,39 @@ namespace Fusion
     }
 
     // ── 左侧极窄图标栏（图一的左栏）──
+    // ── 左侧导航（v10.0）：一级分类 → 二级模块 → 模块内页签（三级）──
     class IconRail : Panel
     {
         public string[] Items = new string[0];
-        public int SelectedIndex = -1;          // -1 = 首页
-        int hover = -2;
+        public string[] Groups = new string[0];
+        public int[][] GroupMods = new int[0][];
+        public string Ver = "v10.0";
+        public int SelectedIndex = -1;          // 模块序号，-1 = 首页
         public string HoverTip = "";            // 当前悬停项的提示（顶栏右侧显示，不弹系统气泡）
 
         public event EventHandler SelectedIndexChanged;
         public event EventHandler SettingsRequested;
         public event EventHandler HoverChanged;
+
+        const int HeadH = 56;
+        const int FootH = 46;
+        const int RowH = 30;
+        const int GroupH = 26;
+        const int HomeH = 34;
+
+        int hover = -2;
+        int scroll = 0;
+        bool[] folded = new bool[0];
+
+        class Row
+        {
+            public int Kind;      // 0 首页 1 分组 2 模块 3 关于
+            public int Index;     // 分组序号 / 模块序号
+            public Rectangle Rect;
+        }
+
+        readonly System.Collections.Generic.List<Row> rows = new System.Collections.Generic.List<Row>();
+        int contentH = 0;
 
         public IconRail()
         {
@@ -541,23 +564,97 @@ namespace Fusion
             BackColor = Pal.Rail;
         }
 
-        Rectangle HomeRect { get { return new Rectangle(12, 12, 36, 36); } }
-        Rectangle GearRect { get { return new Rectangle(12, Math.Max(80, Height - 48), 36, 36); } }
-        Rectangle ItemRect(int i) { return new Rectangle(12, 66 + i * 44, 36, 36); }
+        public void SetGroups(string[] groups, int[][] members)
+        {
+            Groups = groups;
+            GroupMods = members;
+            folded = new bool[groups.Length];
+            BuildRows();
+            Invalidate();
+        }
+
+        bool Folded(int g)
+        {
+            return g >= 0 && g < folded.Length && folded[g];
+        }
+
+        Rectangle ViewRect
+        {
+            get { return new Rectangle(0, HeadH, Width, Math.Max(20, Height - HeadH - FootH)); }
+        }
+
+        void BuildRows()
+        {
+            rows.Clear();
+            int y = HeadH + 6 - scroll;
+            Row home = new Row();
+            home.Kind = 0;
+            home.Index = -1;
+            home.Rect = new Rectangle(9, y, Math.Max(40, Width - 18), HomeH);
+            rows.Add(home);
+            y += HomeH + 2;
+
+            for (int g = 0; g < Groups.Length; g++)
+            {
+                Row gh = new Row();
+                gh.Kind = 1;
+                gh.Index = g;
+                gh.Rect = new Rectangle(9, y, Math.Max(40, Width - 18), GroupH);
+                rows.Add(gh);
+                y += GroupH;
+                if (Folded(g)) continue;
+                if (g >= GroupMods.Length) continue;
+                int[] mem = GroupMods[g];
+                for (int i = 0; i < mem.Length; i++)
+                {
+                    int mi = mem[i];
+                    if (mi < 0 || mi >= Items.Length) continue;
+                    Row r = new Row();
+                    r.Kind = 2;
+                    r.Index = mi;
+                    r.Rect = new Rectangle(13, y, Math.Max(40, Width - 22), RowH);
+                    rows.Add(r);
+                    y += RowH + 1;
+                }
+                y += 4;
+            }
+
+            Row gear = new Row();
+            gear.Kind = 3;
+            gear.Index = -99;
+            gear.Rect = new Rectangle(9, Height - FootH + 4, Math.Max(40, Width - 18), 32);
+            rows.Add(gear);
+
+            contentH = y - (HeadH + 6 - scroll);
+            int maxScroll = Math.Max(0, contentH - ViewRect.Height + 8);
+            if (scroll > maxScroll) { scroll = maxScroll; }
+            if (scroll < 0) scroll = 0;
+        }
 
         int HitTest(Point p)
         {
-            if (HomeRect.Contains(p)) return -1;
-            for (int i = 0; i < Items.Length; i++) if (ItemRect(i).Contains(p)) return i;
-            if (GearRect.Contains(p)) return -99;
+            if (p.Y < HeadH || p.Y > Height - FootH + 40)
+            {
+                if (p.Y > Height - FootH + 40) return -2;
+            }
+            for (int i = 0; i < rows.Count; i++)
+            {
+                Row r = rows[i];
+                if (r.Kind == 3) { if (r.Rect.Contains(p)) return -99; continue; }
+                if (!r.Rect.Contains(p)) continue;
+                if (r.Kind == 0) return -1;
+                if (r.Kind == 1) return -200 - r.Index;
+                return r.Index;
+            }
             return -2;
         }
 
-        static string TipText(int idx, string[] items)
+        string TipText(int idx)
         {
-            if (idx == -1) return "首页";
-            if (idx == -99) return "关于 / 数据目录（Ctrl+0 回首页）";
-            if (idx >= 0 && idx < items.Length) return items[idx] + "（Ctrl+" + (idx + 1) + "）";
+            if (idx == -1) return "首页（Ctrl+0）";
+            if (idx == -99) return "关于 / 数据目录";
+            if (idx <= -200) return "展开 / 收起 " + Groups[-200 - idx];
+            if (idx >= 0 && idx < Items.Length) return Items[idx] + "（Ctrl+" + (idx + 1) + "）";
             return "";
         }
 
@@ -568,7 +665,7 @@ namespace Fusion
             {
                 hover = h;
                 Cursor = (h == -2) ? Cursors.Default : Cursors.Hand;
-                HoverTip = (h == -2) ? "" : TipText(h, Items);
+                HoverTip = (h == -2) ? "" : TipText(h);
                 if (HoverChanged != null) HoverChanged(this, EventArgs.Empty);
                 Invalidate();
             }
@@ -596,6 +693,18 @@ namespace Fusion
                 if (SettingsRequested != null) SettingsRequested(this, EventArgs.Empty);
                 return;
             }
+            if (h <= -200)
+            {
+                int g = -200 - h;
+                if (g >= 0 && g < folded.Length)
+                {
+                    folded[g] = !folded[g];
+                    scroll = 0;
+                    BuildRows();
+                    Invalidate();
+                }
+                return;
+            }
             if (h >= -1)
             {
                 if (SelectedIndex != h)
@@ -608,57 +717,158 @@ namespace Fusion
             base.OnMouseDown(e);
         }
 
+        protected override void OnMouseWheel(MouseEventArgs e)
+        {
+            int maxScroll = Math.Max(0, contentH - ViewRect.Height + 8);
+            if (maxScroll > 0)
+            {
+                scroll -= e.Delta / 120 * 36;
+                if (scroll < 0) scroll = 0;
+                if (scroll > maxScroll) scroll = maxScroll;
+                BuildRows();
+                Invalidate();
+            }
+            base.OnMouseWheel(e);
+        }
+
+        protected override void OnResize(EventArgs e)
+        {
+            BuildRows();
+            base.OnResize(e);
+        }
+
         protected override void OnPaint(PaintEventArgs e)
         {
             Graphics g = e.Graphics;
             g.SmoothingMode = SmoothingMode.AntiAlias;
             g.Clear(Pal.Rail);
-            if (Width < 24 || Height < 60) return;
+            if (Width < 40 || Height < 100) return;
+            BuildRows();
 
-            // 右缘发丝线，和白色内容区分开
+            // 右缘发丝线
             using (Pen p = new Pen(Pal.Line)) g.DrawLine(p, Width - 1, 0, Width - 1, Height);
 
-            DrawSlot(g, HomeRect, Icons.Home, Pal.Primary, SelectedIndex == -1, hover == -1);
-
-            using (Pen p = new Pen(Pal.LineSoft))
-                g.DrawLine(p, 16, 58, Width - 16, 58);
-
-            for (int i = 0; i < Items.Length; i++)
+            // 顶部品牌区
+            Rectangle logo = new Rectangle(14, 14, 28, 28);
+            using (GraphicsPath lp = Gfx.Round(logo, 8))
+            using (LinearGradientBrush lb = new LinearGradientBrush(logo, Color.FromArgb(246, 183, 92), Color.FromArgb(224, 146, 44), 45f))
             {
-                Color c = i < Pal.ModColors.Length ? Pal.ModColors[i] : Pal.Primary;
-                int kind = Icons.ForModule(i);   // 0 共享管家，1 智能问答，其余按模块映射
-                DrawSlot(g, ItemRect(i), kind, c, SelectedIndex == i, hover == i);
+                g.FillPath(lb, lp);
             }
-
-            Rectangle gr = GearRect;
+            using (Font lf = Pal.FontUI(10F, FontStyle.Bold))
+            using (SolidBrush wb = new SolidBrush(Color.White))
+                TextRenderer.DrawText(g, "运", lf, logo, Color.White, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+            using (Font bf = Pal.FontUI(10F, FontStyle.Bold))
+                TextRenderer.DrawText(g, "运维总管", bf, new Point(50, 13), Pal.Text);
+            using (Font sf = Pal.FontUI(7.5F, FontStyle.Regular))
+                TextRenderer.DrawText(g, "OpsMaster " + Ver, sf, new Point(51, 31), Pal.Sub);
             using (Pen p = new Pen(Pal.LineSoft))
-                g.DrawLine(p, 16, gr.Y - 12, Width - 16, gr.Y - 12);
-            DrawSlot(g, gr, Icons.Setting, Color.FromArgb(120, 126, 136), false, hover == -99);
+                g.DrawLine(p, 12, HeadH - 1, Width - 12, HeadH - 1);
+
+            // 滚动区域裁剪
+            Rectangle view = ViewRect;
+            Region oldClip = g.Clip;
+            g.SetClip(view);
+            for (int i = 0; i < rows.Count; i++)
+            {
+                Row r = rows[i];
+                if (r.Kind == 0) DrawHome(g, r.Rect, hover == -1);
+                else if (r.Kind == 1) DrawGroup(g, r.Rect, r.Index, hover == -200 - r.Index);
+                else if (r.Kind == 2) DrawModule(g, r.Rect, r.Index, hover == r.Index);
+            }
+            g.Clip = oldClip;
+
+            // 底部齿轮
+            for (int i = 0; i < rows.Count; i++)
+            {
+                if (rows[i].Kind == 3) DrawGear(g, rows[i].Rect, hover == -99);
+            }
+            using (Pen p = new Pen(Pal.LineSoft))
+                g.DrawLine(p, 12, Height - FootH, Width - 12, Height - FootH);
         }
 
-        // 一个图标位：选中 = 白色圆角片 + 淡边 + 左侧琥珀小条；悬停 = 浅灰圆角片
-        void DrawSlot(Graphics g, Rectangle r, int kind, Color color, bool sel, bool hot)
+        void DrawHome(Graphics g, Rectangle r, bool hot)
         {
-            if (sel)
+            bool sel = SelectedIndex == -1;
+            FillItem(g, r, sel, hot);
+            Color c = Pal.Primary;
+            Icons.Draw(g, Icons.Home, new Rectangle(r.X + 11, r.Y + 8, 17, 17), c, 1.6f);
+            using (Font f = Pal.FontUI(9F, FontStyle.Bold))
+                TextRenderer.DrawText(g, "首页", f, new Point(r.X + 38, r.Y + 8), sel ? Pal.Text : Pal.Primary);
+        }
+
+        void DrawGroup(Graphics g, Rectangle r, int gi, bool hot)
+        {
+            if (hot)
             {
-                using (GraphicsPath p = Gfx.Round(r, 10))
-                using (SolidBrush b = new SolidBrush(Color.White))
-                    g.FillPath(b, p);
-                using (GraphicsPath p = Gfx.Round(r, 10))
-                using (Pen pen = new Pen(Pal.Line))
-                    g.DrawPath(pen, p);
-                using (GraphicsPath bar = Gfx.Round(new Rectangle(0, r.Y + 10, 3, r.Height - 20), 2))
-                using (SolidBrush bb = new SolidBrush(Pal.Primary))
-                    g.FillPath(bb, bar);
-            }
-            else if (hot)
-            {
-                using (GraphicsPath p = Gfx.Round(r, 10))
+                using (GraphicsPath p = Gfx.Round(r, 7))
                 using (SolidBrush b = new SolidBrush(Pal.RailHover))
                     g.FillPath(b, p);
             }
-            Color ic = sel ? color : Color.FromArgb(235, color);
-            Icons.Draw(g, kind, new Rectangle(r.X + 8, r.Y + 8, 20, 20), ic, 1.55f);
+            Color gc = Pal.Sub;
+            int mod0 = (gi < GroupMods.Length && GroupMods[gi].Length > 0) ? GroupMods[gi][0] : 0;
+            Color dot = mod0 < Pal.ModColors.Length ? Pal.ModColors[mod0] : Pal.Primary;
+            using (SolidBrush b = new SolidBrush(dot))
+                g.FillEllipse(b, r.X + 12, r.Y + 11, 5, 5);
+            using (Font f = Pal.FontUI(8.25F, FontStyle.Bold))
+                TextRenderer.DrawText(g, Groups[gi], f, new Point(r.X + 24, r.Y + 5), gc);
+            // 折叠箭头：展开时朝下，折叠时朝右
+            int cx = r.Right - 17, cy = r.Y + 13;
+            Point[] pts;
+            if (Folded(gi)) pts = new Point[] { new Point(cx - 3, cy - 4), new Point(cx + 2, cy), new Point(cx - 3, cy + 4) };
+            else pts = new Point[] { new Point(cx - 4, cy - 3), new Point(cx + 4, cy - 3), new Point(cx, cy + 2) };
+            using (SolidBrush b = new SolidBrush(Color.FromArgb(150, Pal.Sub)))
+                g.FillPolygon(b, pts);
+        }
+
+        void DrawModule(Graphics g, Rectangle r, int mi, bool hot)
+        {
+            bool sel = SelectedIndex == mi;
+            FillItem(g, r, sel, hot);
+            Color c = mi < Pal.ModColors.Length ? Pal.ModColors[mi] : Pal.Primary;
+            int kind = Icons.ForModule(mi);
+            Icons.Draw(g, kind, new Rectangle(r.X + 11, r.Y + 8, 14, 14), c, 1.5f);
+            using (Font f = Pal.FontUI(9F, sel ? FontStyle.Bold : FontStyle.Regular))
+                TextRenderer.DrawText(g, Items[mi], f, new Point(r.X + 34, r.Y + 6), sel ? Pal.Text : Color.FromArgb(72, 76, 84));
+            if (sel)
+            {
+                using (GraphicsPath bar = Gfx.Round(new Rectangle(r.X - 9, r.Y + 8, 3, r.Height - 16), 2))
+                using (SolidBrush bb = new SolidBrush(Pal.Primary))
+                    g.FillPath(bb, bar);
+            }
+        }
+
+        void DrawGear(Graphics g, Rectangle r, bool hot)
+        {
+            if (hot)
+            {
+                using (GraphicsPath p = Gfx.Round(r, 8))
+                using (SolidBrush b = new SolidBrush(Pal.RailHover))
+                    g.FillPath(b, p);
+            }
+            Icons.Draw(g, Icons.Setting, new Rectangle(r.X + 11, r.Y + 8, 15, 15), Color.FromArgb(126, 132, 142), 1.5f);
+            using (Font f = Pal.FontUI(8.75F, FontStyle.Regular))
+                TextRenderer.DrawText(g, "关于 / 数据目录", f, new Point(r.X + 34, r.Y + 8), Pal.Sub);
+        }
+
+        // 选中 = 白色圆角片 + 淡边；悬停 = 浅灰圆角片
+        void FillItem(Graphics g, Rectangle r, bool sel, bool hot)
+        {
+            if (sel)
+            {
+                using (GraphicsPath p = Gfx.Round(r, 9))
+                using (SolidBrush b = new SolidBrush(Pal.Card))
+                    g.FillPath(b, p);
+                using (GraphicsPath p = Gfx.Round(r, 9))
+                using (Pen pen = new Pen(Pal.Line))
+                    g.DrawPath(pen, p);
+            }
+            else if (hot)
+            {
+                using (GraphicsPath p = Gfx.Round(r, 9))
+                using (SolidBrush b = new SolidBrush(Pal.RailHover))
+                    g.FillPath(b, p);
+            }
         }
     }
 
@@ -668,7 +878,7 @@ namespace Fusion
         Form owner;
         int hover = -1;
         public string Title = "运维总管";
-        public string Ver = "v9.0";
+        public string Ver = "v10.0";
         public string Crumb = "首页";
         public string Hint = "";
         public TextBox Search;
@@ -1043,6 +1253,11 @@ namespace Fusion
         int hoverSeg = -1;
         int hoverQuick = -1;
 
+        public string[] Groups = new string[0];
+        public int[][] GroupMods = new int[0][];
+        Rectangle[] secRects = new Rectangle[0];
+        string[] secTexts = new string[0];
+
         Rectangle heroRect, segAll, segFav;
         int[] shown = new int[0];
         Rectangle[] cards = new Rectangle[0];
@@ -1058,11 +1273,13 @@ namespace Fusion
             TabStop = false;
         }
 
-        public void Init(string[] titles, string[] descs, string[] tags, string favFile)
+        public void Init(string[] titles, string[] descs, string[] tags, string favFile, string[] groups, int[][] groupMods)
         {
             Titles = titles;
             Descs = descs;
             Tags = tags;
+            Groups = groups;
+            GroupMods = groupMods;
             this.favFile = favFile;
             LoadFav();
             Relayout();
@@ -1141,26 +1358,70 @@ namespace Fusion
             segFav = new Rectangle(segAll.Right + 8, segY, 112, 32);
 
             int secY = segAll.Bottom + 22;
-
-            List<int> list = new List<int>();
-            for (int i = 0; i < Titles.Length; i++)
-            {
-                if (favOnly && !fav.Contains(i)) continue;
-                if (Filter.Length > 0 && !Match(i)) continue;
-                list.Add(i);
-            }
-            shown = list.ToArray();
-
             int cols = Math.Max(2, Math.Min(6, (avail + Gap) / (236 + Gap)));
             int cw = (avail - (cols - 1) * Gap) / cols;
-            int top = secY + 28;
-            cards = new Rectangle[shown.Length];
-            for (int k = 0; k < shown.Length; k++)
+
+            List<int> order = new List<int>();
+            List<Rectangle> rects = new List<Rectangle>();
+            List<Rectangle> secs = new List<Rectangle>();
+            List<string> names = new List<string>();
+
+            bool flat = favOnly || Filter.Length > 0 || Groups.Length == 0;
+            int y = secY;
+
+            if (flat)
             {
-                int r = k / cols, c = k % cols;
-                cards[k] = new Rectangle(Pad + c * (cw + Gap), top + r * (CardH + Gap), cw, CardH);
+                for (int i = 0; i < Titles.Length; i++)
+                {
+                    if (favOnly && !fav.Contains(i)) continue;
+                    if (Filter.Length > 0 && !Match(i)) continue;
+                    order.Add(i);
+                }
+                if (order.Count > 0)
+                {
+                    names.Add((favOnly ? "收藏" : (Filter.Length > 0 ? "搜索结果" : "全部模块")) + " · " + order.Count + " 个模块");
+                    secs.Add(new Rectangle(Pad + 2, y, avail - 4, 22));
+                    y += 28;
+                    for (int k = 0; k < order.Count; k++)
+                    {
+                        int r = k / cols, c = k % cols;
+                        rects.Add(new Rectangle(Pad + c * (cw + Gap), y + r * (CardH + Gap), cw, CardH));
+                    }
+                    y += ((order.Count - 1) / cols) * (CardH + Gap) + CardH;
+                }
             }
-            contentH = (shown.Length == 0) ? top : top + ((shown.Length - 1) / cols) * (CardH + Gap) + CardH;
+            else
+            {
+                for (int g = 0; g < Groups.Length && g < GroupMods.Length; g++)
+                {
+                    List<int> mem = new List<int>();
+                    for (int i = 0; i < GroupMods[g].Length; i++)
+                    {
+                        int mi = GroupMods[g][i];
+                        if (mi < 0 || mi >= Titles.Length) continue;
+                        if (favOnly && !fav.Contains(mi)) continue;
+                        if (Filter.Length > 0 && !Match(mi)) continue;
+                        mem.Add(mi);
+                    }
+                    if (mem.Count == 0) continue;
+                    names.Add(Groups[g] + " · " + mem.Count + " 个模块");
+                    secs.Add(new Rectangle(Pad + 2, y, avail - 4, 22));
+                    y += 28;
+                    for (int k = 0; k < mem.Count; k++)
+                    {
+                        int r = k / cols, c = k % cols;
+                        rects.Add(new Rectangle(Pad + c * (cw + Gap), y + r * (CardH + Gap), cw, CardH));
+                        order.Add(mem[k]);
+                    }
+                    y += ((mem.Count - 1) / cols) * (CardH + Gap) + CardH + 10;
+                }
+            }
+
+            shown = order.ToArray();
+            cards = rects.ToArray();
+            secRects = secs.ToArray();
+            secTexts = names.ToArray();
+            contentH = (shown.Length == 0) ? secY + 34 : y;
 
             // 运维工具：卡片网格下方一排四块快捷入口
             int qy = contentH + 26;
@@ -1303,14 +1564,26 @@ namespace Fusion
             DrawSegments(g);
 
             int secY = segAll.Bottom + 22;
+            string headHint = "点击卡片进入模块 · 星标收藏 · Ctrl+1~9 快速切换";
             using (Font hf = Pal.FontUI(10F, FontStyle.Bold))
-                TextRenderer.DrawText(g, (favOnly ? "收藏" : "全部模块") + " · " + shown.Length + " 个模块", hf,
-                    new Rectangle(Pad + 2, secY, 300, 22), Pal.Text,
-                    TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
             using (Font sf = Pal.FontUI(8.25F, FontStyle.Regular))
-                TextRenderer.DrawText(g, "点击卡片进入模块 · 星标收藏 · Ctrl+1~9 快速切换", sf,
-                    new Rectangle(Pad + 2, secY, Math.Max(60, Width - Pad * 2 - 4), 22), Pal.Sub,
-                    TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+            {
+                for (int s = 0; s < secRects.Length; s++)
+                {
+                    Rectangle sr = secRects[s];
+                    int hw = TextRenderer.MeasureText(g, secTexts[s], hf, Size.Empty, TextFormatFlags.NoPrefix).Width;
+                    TextRenderer.DrawText(g, secTexts[s], hf, new Rectangle(sr.X, sr.Y, hw + 4, sr.Height), Pal.Text,
+                        TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+
+                    int rightEnd = Math.Max(Pad, Width - Pad - 2);
+                    int hintW = TextRenderer.MeasureText(g, headHint, sf, Size.Empty, TextFormatFlags.NoPrefix).Width;
+                    int hintX = sr.X + hw + 16;
+                    if (s == 0 && rightEnd - hintX >= hintW)
+                        TextRenderer.DrawText(g, headHint, sf,
+                            new Rectangle(hintX, sr.Y, rightEnd - hintX, sr.Height), Pal.Sub,
+                            TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+                }
+            }
 
             for (int k = 0; k < cards.Length; k++) DrawCard(g, cards[k], shown[k]);
 
@@ -1352,17 +1625,17 @@ namespace Fusion
                 TextRenderer.DrawText(g, "运维总管", tf, new Rectangle(r.X + 26, r.Y + 20, 320, 38), Pal.Text,
                     TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
             using (Font sf = Pal.FontUI(9.5F, FontStyle.Regular))
-                TextRenderer.DrawText(g, "OpsMaster · 十二合一桌面运维工具箱", sf,
+                TextRenderer.DrawText(g, "OpsMaster · 十三合一桌面运维工具箱", sf,
                     new Rectangle(r.X + 27, r.Y + 60, 420, 20), Pal.Sub,
                     TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
             using (Font sf = Pal.FontUI(8.25F, FontStyle.Regular))
-                TextRenderer.DrawText(g, "共享管家 · 智能问答 · 扫描搭档 · 打印雷达 · USB 值守 · 网络管家 · 日志哨兵 · 系统修复 · 驱动备份 · 注册表管理 · 目录管家 · 运行库医生", sf,
+                TextRenderer.DrawText(g, "网络与共享 · 设备与外设 · 系统维护 · 数据与备份 · 智能服务　｜　共享管家 · 智能问答 · 扫描搭档 · 打印雷达 · USB 值守 · 网络管家 · 日志哨兵 · 系统修复 · 驱动备份 · 注册表管理 · 目录管家 · 运行库医生 · 重装方案", sf,
                     new Rectangle(r.X + 27, r.Y + 82, Math.Max(80, r.Width - 300), 18), Pal.Sub,
                     TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
 
             // 右侧版本 / 权限胶囊（管理员权限用绿色高光渲染）
             bool admin = Sys.IsAdmin;
-            string[] chips = new string[] { "v9.0", admin ? "管理员权限" : "普通权限" };
+            string[] chips = new string[] { "v10.0", admin ? "管理员权限" : "普通权限" };
             int right = r.Right - 22;
             for (int i = chips.Length - 1; i >= 0; i--)
             {
@@ -1412,12 +1685,21 @@ namespace Fusion
 
             int ty = quick[0].Y - 26;
             using (Font hf = Pal.FontUI(10F, FontStyle.Bold))
+            using (Font sf = Pal.FontUI(8.25F, FontStyle.Regular))
+            {
                 TextRenderer.DrawText(g, "运维工具", hf, new Rectangle(Pad + 2, ty, 200, 22), Pal.Text,
                     TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
-            using (Font sf = Pal.FontUI(8.25F, FontStyle.Regular))
-                TextRenderer.DrawText(g, "体检 · 任务 · 审计 · 配置包", sf,
-                    new Rectangle(Pad + 2, ty, Math.Max(60, Width - Pad * 2 - 4), 22), Pal.Sub,
-                    TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+
+                // 同首页分节标题：右侧提示仅在剩余宽度足够时绘制，避免窄窗口下文字互相压盖
+                int hw = TextRenderer.MeasureText(g, "运维工具", hf, Size.Empty, TextFormatFlags.NoPrefix).Width;
+                int rightEnd = Math.Max(Pad, Width - Pad - 2);
+                int hintX = Pad + 2 + hw + 16;
+                string hint = "体检 · 任务 · 审计 · 配置包";
+                int hintW = TextRenderer.MeasureText(g, hint, sf, Size.Empty, TextFormatFlags.NoPrefix).Width;
+                if (rightEnd - hintX >= hintW)
+                    TextRenderer.DrawText(g, hint, sf, new Rectangle(hintX, ty, rightEnd - hintX, 22), Pal.Sub,
+                        TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+            }
 
             Color tint = Color.FromArgb(140, 146, 158);
             for (int i = 0; i < 4; i++)

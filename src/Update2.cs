@@ -259,9 +259,9 @@ namespace Fusion
 
             Label sub = new Label
             {
-                Text = "十二合一桌面运维工具箱\r\n共享管家 · 智能问答 · 扫描搭档 · 打印雷达 · USB 值守 · 网络管家\r\n日志哨兵 · 系统修复 · 驱动备份 · 注册表管理 · 目录管家 · 运行库医生\r\n\r\n快捷键：Ctrl+1~9 切换模块，Ctrl+0 / Esc 回首页，Ctrl+T 切换主题\r\n数据目录：" + OpsEnv.DataDir,
+                Text = "十三合一桌面运维工具箱\r\n网络与共享｜设备与外设｜系统维护｜数据与备份｜智能服务\r\n共享管家 · 智能问答（可联网）· 扫描搭档 · 打印雷达 · USB 值守 · 网络管家\r\n日志哨兵 · 系统修复 · 驱动备份 · 注册表管理 · 目录管家 · 运行库医生 · 重装方案\r\n\r\n快捷键：Ctrl+1~9 切换模块，Ctrl+0 / Esc 回首页，Ctrl+T 切换主题\r\n数据目录：" + OpsEnv.DataDir,
                 AutoSize = false,
-                Size = new Size(472, 150),
+                Size = new Size(472, 168),
                 Location = new Point(24, 56),
                 ForeColor = Pal.Sub
             };

@@ -1132,6 +1132,30 @@ namespace ShareManager
 
         [DllImport("netapi32.dll", CharSet = CharSet.Unicode)]
         public static extern int NetShareSetInfo(string server, string netname, int level, IntPtr buf, out int parm_err);
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct SERVICE_STATUS
+        {
+            public uint dwServiceType;
+            public uint dwCurrentState;
+            public uint dwControlsAccepted;
+            public uint dwWin32ExitCode;
+            public uint dwServiceSpecificExitCode;
+            public uint dwCheckPoint;
+            public uint dwWaitHint;
+        }
+
+        [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+        public static extern IntPtr OpenSCManager(string machine, string db, uint access);
+
+        [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+        public static extern IntPtr OpenService(IntPtr scm, string name, uint access);
+
+        [DllImport("advapi32.dll", SetLastError = true)]
+        public static extern bool QueryServiceStatus(IntPtr svc, ref SERVICE_STATUS st);
+
+        [DllImport("advapi32.dll", SetLastError = true)]
+        public static extern bool CloseServiceHandle(IntPtr h);
     }
 
     class AclEntry
@@ -1143,6 +1167,35 @@ namespace ShareManager
     static class ShareService
     {
         public static string ComputerName { get { return Environment.MachineName; } }
+
+        // Server 服务（LanmanServer）停止时，NetShareEnum 会卡 40 秒才返回 1723；先快速判掉，给出能照着做的提示
+        public static bool ServerServiceRunning()
+        {
+            const uint SC_MANAGER_CONNECT = 0x0001;
+            const uint SERVICE_QUERY_STATUS = 0x0004;
+            IntPtr scm = IntPtr.Zero;
+            IntPtr svc = IntPtr.Zero;
+            try
+            {
+                scm = Native.OpenSCManager(null, null, SC_MANAGER_CONNECT);
+                if (scm == IntPtr.Zero) return true;
+                svc = Native.OpenService(scm, "LanmanServer", SERVICE_QUERY_STATUS);
+                if (svc == IntPtr.Zero) return false;
+                Native.SERVICE_STATUS st = new Native.SERVICE_STATUS();
+                if (!Native.QueryServiceStatus(svc, ref st)) return true;
+                return st.dwCurrentState == 4;   // SERVICE_RUNNING
+            }
+            catch { return true; }
+            finally
+            {
+                if (svc != IntPtr.Zero) Native.CloseServiceHandle(svc);
+                if (scm != IntPtr.Zero) Native.CloseServiceHandle(scm);
+            }
+        }
+
+        public const string ServerStoppedTip = "Windows 的「Server」服务（LanmanServer）没有运行，本机共享列表读不出来。\r\n" +
+            "处理方法：Win+R 输入 services.msc → 找到 Server → 右键启动；能长期用的机器把启动类型改成「自动」。\r\n" +
+            "提示：这个服务被停掉时，别人也访问不到这台电脑上的共享。";
 
         public static bool IsAdmin
         {
@@ -1176,6 +1229,7 @@ namespace ShareManager
 
         public static List<ShareInfo> EnumShares()
         {
+            if (!ServerServiceRunning()) throw new Exception(ServerStoppedTip);
             List<ShareInfo> list = new List<ShareInfo>();
             IntPtr buf;
             int read, total;
@@ -1505,6 +1559,7 @@ namespace ShareManager
         public static Dictionary<string, string> GetShareAclMap()
         {
             Dictionary<string, string> map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            if (!ServerServiceRunning()) return map;
             string outp = RunPS(
                 "foreach($s in Get-SmbShare){\r\n" +
                 "  $n=$s.Name;\r\n" +
@@ -2755,7 +2810,8 @@ namespace ShareManager
             catch (Exception ex)
             {
                 AddLog(ex.Message, true);
-                UiMsg.Show(ex.Message, "操作失败", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                if (ex.Message.IndexOf("LanmanServer", StringComparison.Ordinal) < 0)
+                    UiMsg.Show(ex.Message, "操作失败", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
             finally
             {

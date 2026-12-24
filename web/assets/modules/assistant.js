@@ -11,15 +11,20 @@
         async render(host) {
             let init = { stats: {}, hot: [], actions: [], modules: [] };
             try { init = await A.api('/api/assistant/init'); } catch (e) { }
+            // 联网问答配置（v10.0）
+            let online = { enabled: false, custom: false, model: '', endpoint: '', hasKey: false };
+            try { online = await A.api('/api/assistant/online/config'); } catch (e) { }
+            let mode = 'auto';   // auto：本地优先、答不上来联网；online：直接联网
             const actions = init.actions || [];
             const modules = init.modules || [];
             const stats = () => init.stats || {};
 
             const p = A.page(host, {
                 title: '智能问答',
-                sub: '回答来自本机知识库（不联网）· 答不上来就教它 · 答案里可直接执行安全维护动作',
+                sub: '本地知识库 + 联网大模型：能聊天、能出排查方案、答不上来还能教它',
                 actions: [
                     { text: '清空对话', icon: 'refresh', onClick: () => clearChat() },
+                    { text: '联网设置', icon: 'settings', onClick: () => onlineSettings() },
                     { text: '去教它', icon: 'plus', kind: 'primary', onClick: () => showTab('teach') }
                 ]
             });
@@ -67,15 +72,37 @@
             function drawChat() {
                 const wrap = A.h(`<div class="asst-wrap">
                     <div class="asst-chat" id="asstChat"></div>
+                    <div class="asst-mode">
+                        <button class="asst-mode-chip" data-mode="auto">智能（本地优先 · 答不上来联网）</button>
+                        <button class="asst-mode-chip" data-mode="online">直接联网</button>
+                        <span class="hint" data-model></span>
+                    </div>
                     <div class="asst-composer">
                         <textarea placeholder="有问题，尽管问……（Enter 发送，Shift+Enter 换行）" rows="2"></textarea>
                         <button class="asst-send" data-send title="发送">${A.icon('arrow', 16)}</button>
                     </div>
-                    <div class="asst-composer-hint">内容来自本地知识库 · 不联网 · Enter 发送，Shift+Enter 换行</div>
+                    <div class="asst-composer-hint">本地知识库可直接命中常见故障 · 联网大模型可聊通用问题并给方案 · Enter 发送，Shift+Enter 换行</div>
                 </div>`);
                 view.appendChild(wrap);
                 chatEl = A.$('.asst-chat', wrap);
                 heroEl = null;
+
+                function paintMode() {
+                    A.$$('.asst-mode-chip', wrap).forEach(b => b.classList.toggle('on', b.dataset.mode === mode));
+                    const m = A.$('[data-model]', wrap);
+                    if (!m) return;
+                    if (!online.enabled) m.textContent = '联网已关闭（可在「联网设置」里打开）';
+                    else m.textContent = (online.custom ? '自有大模型 · ' + (online.model || '自定义接口') : '联网检索 · 免密钥') + (mode === 'online' ? ' · 直接联网' : ' · 智能兜底');
+                }
+                A.$$('.asst-mode-chip', wrap).forEach(b => b.addEventListener('click', () => {
+                    if (b.dataset.mode === 'online' && !online.enabled) {
+                        A.toast('联网问答已关闭，先在「联网设置」里打开', 'err');
+                        return;
+                    }
+                    mode = b.dataset.mode;
+                    paintMode();
+                }));
+                paintMode();
 
                 if (!history.length) addHero();
                 else { history.forEach(m => renderMessage(m)); scrollChat(); }
@@ -97,7 +124,7 @@
                 const descs = ['脱机 / 队列 / 驱动', '空间分析 / 缓存清理', '权限 / 映射 / 会话', 'DNS / IP / hosts', '识别 / 弹出 / 白名单', '扫描到 PC / 设备注册', '0xc000007b / 运行库', '实时读机器状态'];
                 const hero = A.h(`<div class="asst-hero">
                     <div class="asst-hero-title">你好，我是运维问答助手</div>
-                    <div class="asst-hero-sub">本机知识库问答，不联网；答不上来就教我，下次就会了</div>
+                    <div class="asst-hero-sub">常见故障走本机知识库（快、不联网）；其它问题可联网让大模型给方案</div>
                     <div class="asst-cards"></div>
                     <div class="asst-hero-note">已内置 ${stats().builtin} 条知识 · 已学会 ${stats().learned} 条 · 答得不准点「没用」，我会调整排序</div>
                 </div>`);
@@ -113,6 +140,7 @@
 
             function clearChat() {
                 history.length = 0;
+                conv.length = 0;
                 if (tab === 'chat') { view.innerHTML = ''; drawChat(); }
                 A.toast('对话已清空');
             }
@@ -168,18 +196,63 @@
                 }
             }
 
+            // 对话上下文（只保留最近若干轮，避免越聊越慢）
+            const conv = [];
+
             async function ask(q) {
                 if (!q) return;
                 if (heroEl) { heroEl.remove(); heroEl = null; }
                 addBubble(true, '我', q, '', []);
+                conv.push({ role: 'user', content: q });
+                if (conv.length > 16) conv.splice(0, conv.length - 16);
+
+                let local = null;
                 try {
-                    const r = await A.api('/api/assistant/ask', { q: q });
-                    paintStats(r.stats);
-                    if (r.matched) showAnswer(r);
-                    else showUnknown(q);
-                } catch (e) {
-                    addBubble(false, '出错了', e.message || String(e), '', []);
+                    local = await A.api('/api/assistant/ask', { q: q });
+                    paintStats(local.stats);
+                } catch (e) { }
+
+                const strong = !!(local && local.matched && (local.checkup || (local.score || 0) >= 8));
+                if (mode !== 'online' && strong) {
+                    showAnswer(local);
+                    if (local.entry && local.entry.answer) conv.push({ role: 'assistant', content: local.entry.answer });
+                    return;
                 }
+
+                if (online.enabled) {
+                    A.toast('正在联网思考…');
+                    try {
+                        const r = await A.api('/api/assistant/online/ask', { q: q, history: conv.slice(0, conv.length - 1) });
+                        if (r && r.ok && r.answer) {
+                            conv.push({ role: 'assistant', content: r.answer });
+                            addBubble(false, '联网回答', mdLite(r.answer),
+                                '联网大模型 · ' + (r.model || '') + ' · ' + ((r.ms || 0) / 1000).toFixed(1) + ' 秒', [
+                                    { text: '复制回答', icon: 'copy', onClick: () => A.copyText(r.answer) },
+                                    { text: '再问一次', icon: 'refresh', onClick: () => ask(q) }
+                                ], true);
+                            return;
+                        }
+                        const err = (r && r.error) || '联网没有返回结果';
+                        if (local && local.matched) {
+                            A.toast('联网失败：' + err + '（已用本地知识库回答）', 'err');
+                            showAnswer(local);
+                        } else {
+                            showUnknown(q, err);
+                        }
+                        return;
+                    } catch (e) {
+                        if (local && local.matched) {
+                            A.toast('联网失败：' + e.message + '（已用本地知识库回答）', 'err');
+                            showAnswer(local);
+                        } else {
+                            showUnknown(q, e.message);
+                        }
+                        return;
+                    }
+                }
+
+                if (local && local.matched) { showAnswer(local); return; }
+                showUnknown(q, '');
             }
 
             function showAnswer(r) {
@@ -222,15 +295,21 @@
                 }).catch(e => A.toast(e.message, 'err'));
             }
 
-            function showUnknown(q) {
-                const body = '这句我还没学会。可以试试：\n1) 换个说法，例如“打印机脱机”“共享打不开”“C 盘满了”“缺少 dll”“蓝屏”；\n2) 点下面「教它」，把正确做法写一遍，我立刻记住并在下次优先回答；\n3) 也可以直接问“体检一下”，我读一遍机器现状再给建议。';
-                addBubble(false, '这个问题我还不会', body, '已记入「待学习」', [
+            function showUnknown(q, err) {
+                let body = '这句我还没学会。可以试试：\n1) 换个说法，例如“打印机脱机”“共享打不开”“C 盘满了”“缺少 dll”“蓝屏”；\n2) 点下面「教它」，把正确做法写一遍，我立刻记住并在下次优先回答；\n3) 也可以直接问“体检一下”，我读一遍机器现状再给建议。';
+                if (err) body = '联网没有成功：' + err + '\n\n' + body;
+                const acts = [
                     {
                         text: '教它这个问题', kind: 'primary', icon: 'plus',
                         onClick: () => { showTab('teach'); prefillTeach(q); }
                     },
                     { text: '顺便体检', icon: 'shield', onClick: () => ask('体检一下') }
-                ]);
+                ];
+                if (online.enabled) acts.unshift({ text: '重新联网回答', icon: 'refresh', onClick: () => ask(q) });
+                if (!online.enabled) {
+                    acts.unshift({ text: '打开联网设置', icon: 'settings', onClick: () => onlineSettings() });
+                }
+                addBubble(false, '这个问题我还不会', body, online.enabled ? '已记入「待学习」' : '联网未开启 · 已记入「待学习」', acts);
             }
 
             async function runAction(act) {
@@ -462,6 +541,112 @@
                         load();
                     } catch (e) { A.toast(e.message, 'err'); }
                 });
+            }
+
+            /* ═══════════ ⑤ 联网设置 / 轻量 Markdown ═══════════ */
+            function onlineSettings() {
+                const body = `<div style="display:flex;flex-direction:column;gap:11px">
+                    <label class="check"><input type="checkbox" data-en ${online.enabled ? 'checked' : ''}> 启用联网问答（关掉后只查本地知识库）</label>
+                    <label class="field"><span>接口地址（OpenAI 兼容；留空 = 内置免密钥联网检索）</span>
+                        <input class="input mono" data-ep value="${A.esc(online.custom ? online.endpoint : '')}" placeholder="https://api.deepseek.com/v1"></label>
+                    <label class="field"><span>模型名称</span>
+                        <input class="input" data-md value="${A.esc(online.custom ? (online.model || '') : '')}" placeholder="deepseek-chat / qwen-plus / gpt-4o-mini（留空用默认）"></label>
+                    <label class="field"><span>接口密钥（只保存在本机 data 目录，不上传）</span>
+                        <input class="input mono" type="password" data-key placeholder="${online.hasKey ? '已保存，留空表示不修改' : 'sk-...（只做联网检索可留空）'}"></label>
+                    <div class="hint">不填接口时走内置「联网检索」：用必应检索公开资料并整理成回答，免密钥、开箱可用；填了自己的接口则走大模型对话，更连贯更准。</div>
+                    <div class="notice" data-test><div>点「测试」可以先验证接口能不能通。</div></div>
+                </div>`;
+                const m = A.modal({
+                    title: '联网问答设置', sub: '内置免密钥通道开箱可用，也可以填自己的接口', icon: 'settings', width: 620,
+                    body: body,
+                    buttons: [
+                        {
+                            text: '恢复内置', onClick: async (close, btn) => {
+                                try {
+                                    const r = await A.api('/api/assistant/online/config', { reset: true, enabled: true, key: '' });
+                                    online = Object.assign(online, r);
+                                    A.toast('已恢复内置联网通道');
+                                    close();
+                                } catch (e) { A.toast(e.message, 'err'); }
+                            }
+                        },
+                        {
+                            text: '测试', onClick: async (close, btn, dlg) => {
+                                const box = A.$('[data-test]', dlg);
+                                box.className = 'notice';
+                                box.innerHTML = '<div>正在测试联网……</div>';
+                                try {
+                                    const r = await A.api('/api/assistant/online/test', {});
+                                    box.className = 'notice ' + (r.ok ? 'teal' : 'err');
+                                    box.innerHTML = r.ok
+                                        ? `<div><b>联网正常</b><br>模型 ${A.esc(r.model || '')} · ${A.esc(String(r.ms || 0))} 毫秒<br>返回示例：${A.esc((r.sample || '').slice(0, 120))}</div>`
+                                        : `<div><b>联网失败</b><br>${A.esc(r.error || '未知错误')}</div>`;
+                                } catch (e) {
+                                    box.className = 'notice err';
+                                    box.innerHTML = '<div><b>联网失败</b><br>' + A.esc(e.message) + '</div>';
+                                }
+                            }
+                        },
+                        {
+                            text: '保存', kind: 'primary', onClick: async (close, btn, dlg) => {
+                                const payload = {
+                                    enabled: A.$('[data-en]', dlg).checked,
+                                    endpoint: A.$('[data-ep]', dlg).value.trim(),
+                                    model: A.$('[data-md]', dlg).value.trim()
+                                };
+                                const k = A.$('[data-key]', dlg).value;
+                                if (k) payload.key = k;
+                                try {
+                                    const r = await A.api('/api/assistant/online/config', payload);
+                                    online = Object.assign(online, r);
+                                    A.toast(r.enabled ? '联网设置已保存并生效' : '已关闭联网，只查本地知识库');
+                                    close();
+                                    if (tab === 'chat') { view.innerHTML = ''; drawChat(); }
+                                } catch (e) { A.toast(e.message, 'err'); }
+                            }
+                        }
+                    ]
+                });
+                return m;
+            }
+
+            function mdLite(text) {
+                const codes = [];
+                let s = String(text || '').replace(/\r\n/g, '\n');
+                s = s.replace(/```[a-zA-Z]*\n?([\s\S]*?)```/g, (mm, c) => {
+                    codes.push(c.replace(/\n$/, ''));
+                    return '\u0001' + (codes.length - 1) + '\u0001';
+                });
+                s = A.esc(s);
+                s = s.replace(/\*\*([^*\n]+)\*\*/g, '<b>$1</b>');
+                s = s.replace(/`([^`\n]+)`/g, '<code>$1</code>');
+                s = s.replace(/(https?:\/\/[^\s<>"']+)/g, '<a href="$1" target="_blank" rel="noreferrer">$1</a>');
+                const lines = s.split('\n');
+                const out = [];
+                let list = null;
+                const closeList = () => { if (list) { out.push('</' + list + '>'); list = null; } };
+                lines.forEach(line => {
+                    const t = line.trim();
+                    if (!t) { closeList(); return; }
+                    const ph = /^\u0001(\d+)\u0001$/.exec(t);
+                    if (ph) {
+                        closeList();
+                        out.push('<pre>' + A.esc(codes[Number(ph[1])] || '') + '</pre>');
+                        return;
+                    }
+                    if (/^#{1,4}\s+/.test(t)) { closeList(); out.push('<h4>' + t.replace(/^#{1,4}\s+/, '') + '</h4>'); return; }
+                    const li = /^(?:[-*•]|\d+[.)、])\s+(.*)$/.exec(t);
+                    if (li) {
+                        const want = /^\d/.test(t) ? 'ol' : 'ul';
+                        if (list !== want) { closeList(); list = want; out.push('<' + want + '>'); }
+                        out.push('<li>' + li[1] + '</li>');
+                        return;
+                    }
+                    closeList();
+                    out.push('<p>' + t + '</p>');
+                });
+                closeList();
+                return out.join('');
             }
 
             showTab('chat');
