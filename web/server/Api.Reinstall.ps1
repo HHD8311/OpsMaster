@@ -221,8 +221,26 @@ Register-Route 'POST' '/api/reinstall/backup' {
     if ([string]::IsNullOrWhiteSpace($dir)) {
         $dir = Join-Path $script:ReDir ("重装备份_{0}_{1}" -f $env:COMPUTERNAME, (Get-Date -Format 'yyyyMMdd_HHmmss'))
     }
+    # 新任务开始前清掉上一次的取消标记
+    try {
+        $flag = Join-Path ([IO.Path]::GetTempPath()) 'opsmaster_reinstall_cancel.flag'
+        if (Test-Path -LiteralPath $flag) { Remove-Item -LiteralPath $flag -Force -ErrorAction SilentlyContinue }
+    } catch { }
     $task = Start-BackgroundTask 'reinstallbackup' '重装前备份' ([pscustomobject]@{ dir = $dir; items = @($list) })
     return OkJson $task
+}
+
+# 取消备份：写取消标记，后台执行器在当前步骤结束后停止并删除本次已备份的目录
+Register-Route 'POST' '/api/reinstall/cancel' {
+    param($ctx)
+    $flag = Join-Path ([IO.Path]::GetTempPath()) 'opsmaster_reinstall_cancel.flag'
+    $dir = [string](B $ctx 'dir' '')
+    try {
+        [IO.File]::WriteAllText($flag, $dir, $script:Utf8)
+        return OkJson ([pscustomobject]@{ cancel = $true; dir = $dir })
+    } catch {
+        throw ('写入取消标记失败：' + $_.Exception.Message)
+    }
 }
 
 Register-Route 'GET' '/api/reinstall/history' {

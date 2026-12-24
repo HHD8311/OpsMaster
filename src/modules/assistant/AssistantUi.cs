@@ -219,7 +219,7 @@ namespace SmartAssist
             {
                 AutoSize = false,
                 Height = 18,
-                Text = "本地知识库优先 · 答不上来联网检索/大模型 · Enter 发送，Shift+Enter 换行",
+                Text = "本地知识库优先 · 答不上来联网（豆包 / 千问 / 免密钥检索） · Enter 发送，Shift+Enter 换行",
                 Font = FSmall,
                 ForeColor = Fusion.Pal.Sub,
                 BackColor = Color.Transparent,
@@ -372,7 +372,7 @@ namespace SmartAssist
             {
                 if (AssistantOnline.Enabled)
                 {
-                    Bubble nb = AddAi("联网解答", "正在联网检索，请稍候……", AssistantOnline.ModelLabel, new List<Control>());
+                    Bubble nb = AddAi("联网解答", "正在联网回答（" + AssistantOnline.ProviderLabel + "），请稍候……", AssistantOnline.ModelLabel, new List<Control>());
                     string qq = q;
                     Fusion.Async2.Run(this, delegate
                     {
@@ -385,7 +385,7 @@ namespace SmartAssist
                                 if (text != null && text.Length > 0)
                                 {
                                     nb.SetBody(text);
-                                    nb.SetNote(AssistantOnline.ModelLabel);
+                                    nb.SetNote(AssistantOnline.LastLabel);
                                     SetStatus("联网回答完成");
                                 }
                                 else

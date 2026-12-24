@@ -6,7 +6,7 @@ const App = (function () {
     const modules = [];
     const state = { env: null, current: null, home: true, query: '', favOnly: false, fav: [], timers: [], clockTimer: null, theme: 'light', keyWarned: false, group: null, groupOpen: {}, tabs: null, sideCompact: false };
 
-    const VERSION = 'v10.3';
+    const VERSION = 'v10.6';
 
     // 一级分类（三级菜单：分类 → 模块 → 模块内页签）
     const GROUPS = [

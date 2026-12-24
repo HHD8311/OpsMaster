@@ -17,7 +17,7 @@ namespace WinSysRepair
 
         private TreeView _tree;
         private RichTextBox _log;
-        private ProgressBar _progress;
+        private FlatProgress _progress;
         private Label _status;
         private Label _detail;
         private Button _btnStart;
@@ -42,12 +42,17 @@ namespace WinSysRepair
         private int _doneCount;
         private int _totalCount;
 
-        private static readonly Color ClrBg = Fusion.Pal.Bg;
-        private static readonly Color ClrHeader = Fusion.Pal.Card;
-        private static readonly Color ClrPrimary = Fusion.Pal.Primary;
-        private static readonly Color ClrDanger = Fusion.Pal.Danger;
-        private static readonly Color ClrOk = Fusion.Pal.Ok;
-        private static readonly Color ClrWarn = Fusion.Pal.Warn;
+        // v10.6：改为实时读取调色板。原来用 static readonly，首次加载后即使切换深浅色也不会更新，
+        //        导致深色模式下本页仍是浅色底 + 近白文字（白底白字看不见）。
+        private static Color ClrBg { get { return Fusion.Pal.Bg; } }
+        private static Color ClrHeader { get { return Fusion.Pal.Card; } }
+        private static Color ClrPrimary { get { return Fusion.Pal.Primary; } }
+        private static Color ClrDanger { get { return Fusion.Pal.Danger; } }
+        private static Color ClrOk { get { return Fusion.Pal.Ok; } }
+        private static Color ClrWarn { get { return Fusion.Pal.Warn; } }
+
+        // 浅色 / 深色两套取色，避免深色下出现白底白字或过暗看不清
+        private static Color Tone(Color light, Color dark) { return Fusion.Pal.IsDark ? dark : light; }
 
         // ---- 预设模式：按 Tasks.cs 中 RepairTask.Name 的标题关键字匹配 ----
         //      关键字越多越宽松；某个关键字当前没有对应修复项时，该预设只是少勾几项，不会报错。
@@ -153,10 +158,9 @@ namespace WinSysRepair
             info.BackColor = Fusion.Pal.Card;
             info.Padding = new Padding(0, 8, 20, 0);
 
-            _progress = new ProgressBar();
+            _progress = new FlatProgress();
             _progress.Dock = DockStyle.Top;
             _progress.Height = 14;
-            _progress.Style = ProgressBarStyle.Continuous;
 
             _status = new Label();
             _status.Text = "就绪：请勾选要执行的修复项后点击“开始修复”。";
@@ -191,7 +195,7 @@ namespace WinSysRepair
             _btnStop.Click += delegate { StopRepair(); };
             rowMain.Controls.Add(_btnStop);
 
-            _btnReport = MakeButton("生成报告", Color.White, Fusion.Pal.Text, 0, 0, 108, 34);
+            _btnReport = MakeButton("生成报告", Fusion.Pal.Btn, Fusion.Pal.Text, 0, 0, 108, 34);
             _btnReport.Margin = new Padding(8, 0, 0, 0);
             _btnReport.Click += delegate { GenerateReport(); };
             rowMain.Controls.Add(_btnReport);
@@ -201,22 +205,22 @@ namespace WinSysRepair
             rowSub.SetBounds(0, 42, 452, 34);
             btnCol.Controls.Add(rowSub);
 
-            _btnOpenLog = MakeButton("日志目录", Color.White, Fusion.Pal.Text, 0, 0, 96, 34);
+            _btnOpenLog = MakeButton("日志目录", Fusion.Pal.Btn, Fusion.Pal.Text, 0, 0, 96, 34);
             _btnOpenLog.Margin = new Padding(8, 0, 0, 0);
             _btnOpenLog.Click += delegate { OpenFolder(Paths.LogDir); };
             rowSub.Controls.Add(_btnOpenLog);
 
-            _btnHelp = MakeButton("使用说明 / 修复指南", Color.White, Fusion.Pal.Text, 0, 0, 152, 34);
+            _btnHelp = MakeButton("使用说明 / 修复指南", Fusion.Pal.Btn, Fusion.Pal.Text, 0, 0, 152, 34);
             _btnHelp.Margin = new Padding(8, 0, 0, 0);
             _btnHelp.Click += delegate { ShowHelp(); };
             rowSub.Controls.Add(_btnHelp);
 
-            _btnExclude = MakeButton("加入安全中心排除项", Color.White, Fusion.Pal.Text, 0, 0, 150, 34);
+            _btnExclude = MakeButton("加入安全中心排除项", Fusion.Pal.Btn, Fusion.Pal.Text, 0, 0, 150, 34);
             _btnExclude.Margin = new Padding(8, 0, 0, 0);
             _btnExclude.Click += delegate { ApplyDefenderExclusion(); };
             rowSub.Controls.Add(_btnExclude);
 
-            Button btnHistory = MakeButton("修复记录", Color.White, Fusion.Pal.Text, 0, 0, 96, 34);
+            Button btnHistory = MakeButton("修复记录", Fusion.Pal.Btn, Fusion.Pal.Text, 0, 0, 96, 34);
             btnHistory.Margin = new Padding(8, 0, 0, 0);
             btnHistory.Click += delegate
             {
@@ -279,13 +283,13 @@ namespace WinSysRepair
             _btnRecommend.Click += delegate { CheckRecommended(); };
             tools.Controls.Add(_btnRecommend);
 
-            _btnAll = MakeButton("全选", Color.White, Fusion.Pal.Text, 0, 0, 62, 30);
+            _btnAll = MakeButton("全选", Fusion.Pal.Btn, Fusion.Pal.Text, 0, 0, 62, 30);
             _btnAll.Font = new Font("Microsoft YaHei UI", 8.5F);
             _btnAll.Margin = new Padding(0, 0, 6, 6);
             _btnAll.Click += delegate { CheckAll(true); };
             tools.Controls.Add(_btnAll);
 
-            _btnNone = MakeButton("清空", Color.White, Fusion.Pal.Text, 0, 0, 62, 30);
+            _btnNone = MakeButton("清空", Fusion.Pal.Btn, Fusion.Pal.Text, 0, 0, 62, 30);
             _btnNone.Font = new Font("Microsoft YaHei UI", 8.5F);
             _btnNone.Margin = new Padding(0, 0, 6, 6);
             _btnNone.Click += delegate { CheckAll(false); };
@@ -319,6 +323,8 @@ namespace WinSysRepair
             _tree.HideSelection = false;
             _tree.ItemHeight = 24;
             _tree.BackColor = Fusion.Pal.Card;
+            _tree.ForeColor = Fusion.Pal.Text;
+            _tree.LineColor = Fusion.Pal.Line;
             _tree.Font = new Font("Microsoft YaHei UI", 9F);
             _tree.AfterCheck += TreeAfterCheck;
             _tree.AfterSelect += delegate(object s, TreeViewEventArgs e)
@@ -365,7 +371,7 @@ namespace WinSysRepair
             logBtns.Width = 180;
             logHead.Controls.Add(logBtns);
 
-            Button btnSave = MakeButton("保存日志", Color.White, Fusion.Pal.Text, 0, 0, 82, 28);
+            Button btnSave = MakeButton("保存日志", Fusion.Pal.Btn, Fusion.Pal.Text, 0, 0, 82, 28);
             btnSave.Font = new Font("Microsoft YaHei UI", 8.5F);
             btnSave.Margin = new Padding(8, 0, 0, 0);
             btnSave.Click += delegate
@@ -378,7 +384,7 @@ namespace WinSysRepair
             };
             logBtns.Controls.Add(btnSave);
 
-            Button btnClear = MakeButton("清空显示", Color.White, Fusion.Pal.Text, 0, 0, 82, 28);
+            Button btnClear = MakeButton("清空显示", Fusion.Pal.Btn, Fusion.Pal.Text, 0, 0, 82, 28);
             btnClear.Font = new Font("Microsoft YaHei UI", 8.5F);
             btnClear.Margin = new Padding(8, 0, 0, 0);
             btnClear.Click += delegate { _log.Clear(); };
@@ -442,8 +448,9 @@ namespace WinSysRepair
             b.ForeColor = fore;
             b.FlatStyle = FlatStyle.Flat;
             b.FlatAppearance.BorderColor = Fusion.Pal.Line;
-            b.FlatAppearance.BorderSize = back == Color.White ? 1 : 0;
-            b.FlatAppearance.MouseOverBackColor = back == Color.White ? Fusion.Pal.Hover : back;
+            bool neutral = (back == Fusion.Pal.Btn);
+            b.FlatAppearance.BorderSize = neutral ? 1 : 0;
+            b.FlatAppearance.MouseOverBackColor = neutral ? Fusion.Pal.Hover : back;
             b.Location = new Point(x, y);
             b.Size = new Size(w, h);
             b.Cursor = Cursors.Hand;
@@ -454,7 +461,7 @@ namespace WinSysRepair
         /// <summary>创建预设模式按钮（白底 + 1px Pal.Line，高度 30，与「全选/清空」一致）</summary>
         private void AddPresetButton(FlowLayoutPanel host, string text, int width, string[] keywords)
         {
-            Button b = MakeButton(text, Color.White, Fusion.Pal.Text, 0, 0, width, 30);
+            Button b = MakeButton(text, Fusion.Pal.Btn, Fusion.Pal.Text, 0, 0, width, 30);
             b.Font = new Font("Microsoft YaHei UI", 8.5F);
             b.Margin = new Padding(0, 0, 6, 6);
             b.Click += delegate { ApplyPreset(text, keywords); };
@@ -483,7 +490,7 @@ namespace WinSysRepair
                 if (!groups.ContainsKey(t.Group))
                 {
                     g = new TreeNode(t.Group);
-                    g.ForeColor = Color.FromArgb(30, 41, 59);
+                    g.ForeColor = Fusion.Pal.Text;
                     g.NodeFont = new Font("Microsoft YaHei UI", 9F, FontStyle.Bold);
                     _tree.Nodes.Add(g);
                     groups[t.Group] = g;
@@ -496,8 +503,8 @@ namespace WinSysRepair
                 TreeNode n = new TreeNode(t.Display);
                 n.Tag = t;
                 n.Checked = t.DefaultChecked;
-                if (t.Risk == RiskLevel.Sensitive) n.ForeColor = Color.FromArgb(180, 40, 40);
-                else if (t.Risk == RiskLevel.Caution) n.ForeColor = Color.FromArgb(150, 90, 10);
+                if (t.Risk == RiskLevel.Sensitive) n.ForeColor = Fusion.Pal.DangerText;
+                else if (t.Risk == RiskLevel.Caution) n.ForeColor = Tone(Color.FromArgb(150, 90, 10), Color.FromArgb(224, 169, 74));
                 g.Nodes.Add(n);
             }
 
@@ -862,10 +869,10 @@ namespace WinSysRepair
                 return;
             }
             Color c = Fusion.Pal.Text;
-            if (level == LogLevel.Ok) c = Color.FromArgb(14, 116, 92);
-            else if (level == LogLevel.Warn) c = Color.FromArgb(172, 96, 12);
+            if (level == LogLevel.Ok) c = Tone(Color.FromArgb(14, 116, 92), Color.FromArgb(79, 211, 163));
+            else if (level == LogLevel.Warn) c = Tone(Color.FromArgb(172, 96, 12), Color.FromArgb(224, 174, 90));
             else if (level == LogLevel.Error) c = Fusion.Pal.DangerText;
-            else if (level == LogLevel.Cmd) c = Color.FromArgb(28, 92, 152);
+            else if (level == LogLevel.Cmd) c = Tone(Color.FromArgb(28, 92, 152), Color.FromArgb(126, 176, 226));
             else if (level == LogLevel.Output) c = Fusion.Pal.Sub;
 
             try
@@ -1163,6 +1170,50 @@ namespace WinSysRepair
         }
     }
 
+    // ==================== 主题化进度条 ====================
+    // 系统 ProgressBar 不受深浅色控制（深色页面上会留一条刺眼的白底），这里自绘一条轻量进度条
+
+    public sealed class FlatProgress : Control
+    {
+        private int _value;
+
+        public int Value
+        {
+            get { return _value; }
+            set
+            {
+                int v = value < 0 ? 0 : (value > 100 ? 100 : value);
+                if (v == _value) return;
+                _value = v;
+                Invalidate();
+            }
+        }
+
+        public FlatProgress()
+        {
+            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint |
+                     ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            Graphics g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            Rectangle track = new Rectangle(0, 0, Width - 1, Height - 1);
+            if (track.Width < 4 || track.Height < 4) return;
+            using (GraphicsPath p = Fusion.Gfx.Round(track, Height / 2))
+            using (SolidBrush b = new SolidBrush(Fusion.Pal.CardAlt))
+                g.FillPath(b, p);
+
+            int w = (int)Math.Round((Width - 2) * _value / 100.0);
+            if (w < 3) return;
+            Rectangle done = new Rectangle(1, 1, w, Height - 2);
+            using (GraphicsPath p = Fusion.Gfx.Round(done, (Height - 2) / 2))
+            using (SolidBrush b = new SolidBrush(Fusion.Pal.Primary))
+                g.FillPath(b, p);
+        }
+    }
+
     // ==================== 帮助窗口 ====================
 
     public class HelpForm : Form
@@ -1173,7 +1224,8 @@ namespace WinSysRepair
             Width = 860;
             Height = 660;
             StartPosition = FormStartPosition.CenterParent;
-            BackColor = Color.White;
+            BackColor = Fusion.Pal.Card;
+            ForeColor = Fusion.Pal.Text;
             Font = new Font("Microsoft YaHei UI", 9F);
             MinimizeBox = false;
 
@@ -1181,7 +1233,8 @@ namespace WinSysRepair
             rtb.Dock = DockStyle.Fill;
             rtb.ReadOnly = true;
             rtb.BorderStyle = BorderStyle.None;
-            rtb.BackColor = Color.White;
+            rtb.BackColor = Fusion.Pal.Card;
+            rtb.ForeColor = Fusion.Pal.Text;
             rtb.Font = new Font("Microsoft YaHei UI", 9.5F);
             rtb.Text = HelpText;
             Controls.Add(rtb);
@@ -1189,15 +1242,16 @@ namespace WinSysRepair
             Panel bar = new Panel();
             bar.Dock = DockStyle.Bottom;
             bar.Height = 52;
-            bar.BackColor = Color.FromArgb(248, 250, 252);
+            bar.BackColor = Fusion.Pal.CardAlt;
             Controls.Add(bar);
 
             Button close = new Button();
             close.Text = "关闭";
             close.Size = new Size(96, 30);
             close.FlatStyle = FlatStyle.Flat;
-            close.BackColor = Color.White;
-            close.FlatAppearance.BorderColor = Color.FromArgb(203, 213, 225);
+            close.BackColor = Fusion.Pal.Btn;
+            close.ForeColor = Fusion.Pal.Text;
+            close.FlatAppearance.BorderColor = Fusion.Pal.Line;
             close.Location = new Point(740, 11);
             close.Anchor = AnchorStyles.Top | AnchorStyles.Right;
             close.Click += delegate { Close(); };

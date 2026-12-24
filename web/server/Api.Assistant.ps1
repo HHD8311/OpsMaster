@@ -699,24 +699,36 @@ Register-Route 'POST' '/api/assistant/action' {
 }
 
 # ═══════════════════════════════════════════════════════════
-#  联网问答（v10.0）
-#  · 内置免密钥通道：text.pollinations.ai（OpenAI 兼容格式）
-#  · 也可在设置里填自己的 OpenAI 兼容接口（DeepSeek / 通义 / Kimi / Ollama 等）
+#  联网问答（v10.5：豆包 / 千问 / 自动）
+#  · 对话提供方：豆包（火山方舟）/ 千问（阿里云百炼）/ 自定义 OpenAI 兼容接口
+#  · 默认「自动」：先豆包、再千问，都不可用才退回内置免密钥联网检索
 # ═══════════════════════════════════════════════════════════
 $script:AssistOnlineCfg = Join-Path $script:AssistDir 'online.json'
 $script:AssistOnlineBuiltin = 'https://text.pollinations.ai/openai'
 $script:AssistOnlineBuiltinModel = 'openai'
+$script:DoubaoUrl = 'https://ark.cn-beijing.volces.com/api/v3/chat/completions'
+$script:DoubaoDefaultModel = 'doubao-seed-1-6-flash-250828'
+$script:QwenUrl = 'https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions'
+$script:QwenDefaultModel = 'qwen-flash'
 try { [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 } catch { }
 
 function Get-OnlineConfig {
-    $def = [pscustomobject]@{ enabled = $true; endpoint = ''; key = ''; model = ''; builtin = $true }
+    $def = [pscustomobject]@{
+        enabled = $true; provider = 'auto'
+        endpoint = ''; key = ''; model = ''; builtin = $true
+        doubaoKey = ''; doubaoModel = $script:DoubaoDefaultModel
+        qwenKey = ''; qwenModel = $script:QwenDefaultModel
+    }
     if (-not (Test-Path $script:AssistOnlineCfg)) { return $def }
     try {
         $o = [IO.File]::ReadAllText($script:AssistOnlineCfg, $script:Utf8) | ConvertFrom-Json
-        foreach ($p in @('enabled', 'endpoint', 'key', 'model', 'builtin')) {
+        foreach ($p in @('enabled', 'provider', 'endpoint', 'key', 'model', 'builtin', 'doubaoKey', 'doubaoModel', 'qwenKey', 'qwenModel')) {
             $v = $o.PSObject.Properties[$p]
             if ($null -ne $v -and $null -ne $v.Value) { $def.$p = $v.Value }
         }
+        if (@('auto', 'doubao', 'qwen', 'custom') -notcontains [string]$def.provider) { $def.provider = 'auto' }
+        if ([string]::IsNullOrWhiteSpace([string]$def.doubaoModel)) { $def.doubaoModel = $script:DoubaoDefaultModel }
+        if ([string]::IsNullOrWhiteSpace([string]$def.qwenModel)) { $def.qwenModel = $script:QwenDefaultModel }
         return $def
     } catch { return $def }
 }
@@ -725,19 +737,70 @@ function Save-OnlineConfig($cfg) {
     [IO.File]::WriteAllText($script:AssistOnlineCfg, (ConvertTo-Json -InputObject $cfg -Depth 4 -Compress), $script:Utf8)
 }
 
+# 当前配置的文字说明（顶栏 / 弹窗共用）
+function Get-OnlineLabel($c) {
+    if ($null -eq $c) { $c = Get-OnlineConfig }
+    if (-not [bool]$c.enabled) { return '联网已关闭' }
+    $p = [string]$c.provider
+    if ($p -eq 'doubao') {
+        if ([string]::IsNullOrWhiteSpace([string]$c.doubaoKey)) { return '豆包 · 未填密钥' }
+        return '豆包 · ' + [string]$c.doubaoModel
+    }
+    if ($p -eq 'qwen') {
+        if ([string]::IsNullOrWhiteSpace([string]$c.qwenKey)) { return '千问 · 未填密钥' }
+        return '千问 · ' + [string]$c.qwenModel
+    }
+    if ($p -eq 'custom') {
+        if ([string]::IsNullOrWhiteSpace([string]$c.endpoint)) { return '自定义 · 未配置' }
+        return '自定义 · ' + $(if ([string]::IsNullOrWhiteSpace([string]$c.model)) { '接口' } else { [string]$c.model })
+    }
+    $parts = @()
+    if (-not [string]::IsNullOrWhiteSpace([string]$c.doubaoKey)) { $parts += '豆包' }
+    if (-not [string]::IsNullOrWhiteSpace([string]$c.qwenKey)) { $parts += '千问' }
+    if (-not [string]::IsNullOrWhiteSpace([string]$c.endpoint)) { $parts += '自定义' }
+    if ($parts.Count -eq 0) { return '自动 · 免密钥检索（未填密钥）' }
+    return '自动 · ' + ($parts -join ' → ')
+}
+
+# 按当前选择拼出要尝试的对话通道（没填密钥的跳过）
+function Get-OnlineCands($c) {
+    $list = New-Object System.Collections.ArrayList
+    if ($null -eq $c) { $c = Get-OnlineConfig }
+    $p = [string]$c.provider
+    if (@('auto', 'doubao', 'qwen', 'custom') -notcontains $p) { $p = 'auto' }
+    if (($p -eq 'doubao' -or $p -eq 'auto') -and -not [string]::IsNullOrWhiteSpace([string]$c.doubaoKey)) {
+        [void]$list.Add([pscustomobject]@{ name = '豆包'; url = $script:DoubaoUrl; key = [string]$c.doubaoKey; model = [string]$c.doubaoModel })
+    }
+    if (($p -eq 'qwen' -or $p -eq 'auto') -and -not [string]::IsNullOrWhiteSpace([string]$c.qwenKey)) {
+        [void]$list.Add([pscustomobject]@{ name = '千问'; url = $script:QwenUrl; key = [string]$c.qwenKey; model = [string]$c.qwenModel })
+    }
+    if (($p -eq 'custom' -or $p -eq 'auto') -and -not [string]::IsNullOrWhiteSpace([string]$c.endpoint)) {
+        $md = [string]$c.model
+        if ([string]::IsNullOrWhiteSpace($md)) { $md = 'gpt-4o-mini' }
+        [void]$list.Add([pscustomobject]@{ name = '自定义接口'; url = [string]$c.endpoint; key = [string]$c.key; model = $md })
+    }
+    return ,$list
+}
+
 Register-Route 'GET' '/api/assistant/online/config' {
     param($ctx)
     $c = Get-OnlineConfig
     $custom = -not [string]::IsNullOrWhiteSpace([string]$c.endpoint)
-    $modelOut = $(if ($custom) { $(if ([string]::IsNullOrWhiteSpace([string]$c.model)) { '自定义接口' } else { [string]$c.model }) } else { '联网检索（免密钥）' })
     return OkJson ([pscustomobject]@{
-        enabled    = [bool]$c.enabled
-        endpoint   = $(if ($custom) { [string]$c.endpoint } else { '' })
-        model      = $modelOut
-        hasKey     = -not [string]::IsNullOrWhiteSpace([string]$c.key)
-        custom     = $custom
-        builtinMode = 'search'
-        builtinUrl = '必应检索（Bing RSS）'
+        enabled      = [bool]$c.enabled
+        provider     = [string]$c.provider
+        providerLabel = $(switch ([string]$c.provider) { 'doubao' { '豆包' } 'qwen' { '千问' } 'custom' { '自定义接口' } default { '自动' } })
+        doubaoModel  = [string]$c.doubaoModel
+        qwenModel    = [string]$c.qwenModel
+        hasDoubaoKey = -not [string]::IsNullOrWhiteSpace([string]$c.doubaoKey)
+        hasQwenKey   = -not [string]::IsNullOrWhiteSpace([string]$c.qwenKey)
+        endpoint     = $(if ($custom) { [string]$c.endpoint } else { '' })
+        model        = [string]$c.model
+        label        = (Get-OnlineLabel $c)
+        hasKey       = -not [string]::IsNullOrWhiteSpace([string]$c.key)
+        custom       = $custom
+        builtinMode  = 'search'
+        builtinUrl   = '必应检索（Bing RSS）'
     })
 }
 
@@ -745,68 +808,133 @@ Register-Route 'POST' '/api/assistant/online/config' {
     param($ctx)
     $c = Get-OnlineConfig
     if ($null -ne (B $ctx 'enabled' $null)) { $c.enabled = [bool](B $ctx 'enabled') }
+    $pv = [string](B $ctx 'provider' '')
+    if ($pv -and @('auto', 'doubao', 'qwen', 'custom') -contains $pv) { $c.provider = $pv }
     $ep = [string](B $ctx 'endpoint' '')
     $md = [string](B $ctx 'model' '')
     $ky = B $ctx 'key' $null
+    $dk = B $ctx 'doubaoKey' $null
+    $qk = B $ctx 'qwenKey' $null
+    $dm = [string](B $ctx 'doubaoModel' '')
+    $qm = [string](B $ctx 'qwenModel' '')
     if ($ep) {
         $ep = $ep.Trim().TrimEnd('/')
         if ($ep -notmatch '^https?://') { return ErrJson '接口地址必须以 http:// 或 https:// 开头' }
         $c.endpoint = $ep
         $c.builtin = $false
-    } elseif ((B $ctx 'reset' $false)) {
-        $c.endpoint = ''
-        $c.model = ''
-        $c.key = ''
-        $c.builtin = $true
+    }
+    if ((B $ctx 'reset' $false)) {
+        $c.provider = 'auto'
+        $c.endpoint = ''; $c.model = ''; $c.key = ''; $c.builtin = $true
+        $c.doubaoKey = ''; $c.doubaoModel = $script:DoubaoDefaultModel
+        $c.qwenKey = ''; $c.qwenModel = $script:QwenDefaultModel
     }
     if ($md) { $c.model = $md.Trim() }
     if ($null -ne $ky) { $c.key = [string]$ky }
+    if ($null -ne $dk) { $c.doubaoKey = ([string]$dk).Trim() }
+    if ($null -ne $qk) { $c.qwenKey = ([string]$qk).Trim() }
+    if ($dm) { $c.doubaoModel = $dm.Trim() } elseif ([string]::IsNullOrWhiteSpace([string]$c.doubaoModel)) { $c.doubaoModel = $script:DoubaoDefaultModel }
+    if ($qm) { $c.qwenModel = $qm.Trim() } elseif ([string]::IsNullOrWhiteSpace([string]$c.qwenModel)) { $c.qwenModel = $script:QwenDefaultModel }
     Save-OnlineConfig $c
-    Write-Audit '智能问答' '保存联网配置' $(if ($c.endpoint) { $c.endpoint } else { $script:AssistOnlineBuiltin }) $true ''
+    Write-Audit '智能问答' '保存联网配置' ('provider=' + [string]$c.provider) $true ''
     $cfg = Get-OnlineConfig
     $customNow = -not [string]::IsNullOrWhiteSpace([string]$cfg.endpoint)
     return OkJson ([pscustomobject]@{
-        enabled = [bool]$cfg.enabled
-        endpoint = $(if ($customNow) { [string]$cfg.endpoint } else { '' })
-        model = $(if ($customNow) { $(if ($cfg.model) { [string]$cfg.model } else { '自定义接口' }) } else { '联网检索（免密钥）' })
-        hasKey = -not [string]::IsNullOrWhiteSpace([string]$cfg.key)
-        custom = $customNow
+        enabled      = [bool]$cfg.enabled
+        provider     = [string]$cfg.provider
+        providerLabel = $(switch ([string]$cfg.provider) { 'doubao' { '豆包' } 'qwen' { '千问' } 'custom' { '自定义接口' } default { '自动' } })
+        doubaoModel  = [string]$cfg.doubaoModel
+        qwenModel    = [string]$cfg.qwenModel
+        hasDoubaoKey = -not [string]::IsNullOrWhiteSpace([string]$cfg.doubaoKey)
+        hasQwenKey   = -not [string]::IsNullOrWhiteSpace([string]$cfg.qwenKey)
+        endpoint     = $(if ($customNow) { [string]$cfg.endpoint } else { '' })
+        model        = [string]$cfg.model
+        label        = (Get-OnlineLabel $cfg)
+        hasKey       = -not [string]::IsNullOrWhiteSpace([string]$cfg.key)
+        custom       = $customNow
     })
 }
 
 # 调一次 OpenAI 兼容接口；返回 { ok, text, model, error }
-function Invoke-OnlineChat($messages, [int]$timeoutSec = 90) {
-    $cfg = Get-OnlineConfig
-    $endpoint = [string]$cfg.endpoint
-    $model = [string]$cfg.model
-    if ([string]::IsNullOrWhiteSpace($endpoint)) {
-        $endpoint = $script:AssistOnlineBuiltin
-        if ([string]::IsNullOrWhiteSpace($model)) { $model = $script:AssistOnlineBuiltinModel }
-    }
-    if ([string]::IsNullOrWhiteSpace($model)) { $model = 'deepseek-chat' }
+function Invoke-OnlineChat($messages, [string]$endpoint, [string]$apiKey, [string]$model, [int]$timeoutSec = 90) {
     $url = $endpoint
     if ($url -notmatch '/chat/completions$') { $url = $url + '/chat/completions' }
 
     $body = @{ model = $model; messages = @($messages); temperature = 0.4; max_tokens = 1200 } | ConvertTo-Json -Depth 8 -Compress
-    $headers = @{}
-    if (-not [string]::IsNullOrWhiteSpace([string]$cfg.key)) { $headers['Authorization'] = 'Bearer ' + [string]$cfg.key }
 
     $sw = [Diagnostics.Stopwatch]::StartNew()
+    $resp = $null; $rd = $null
     try {
-        $r = Invoke-RestMethod -Uri $url -Method Post -Body $body -ContentType 'application/json; charset=utf-8' -Headers $headers -TimeoutSec $timeoutSec -ErrorAction Stop
-        $text = ''
-        if ($r.choices -and $r.choices.Count -gt 0) { $text = [string]$r.choices[0].message.content }
-        if ([string]::IsNullOrWhiteSpace($text) -and $r.PSObject.Properties['response']) { $text = [string]$r.response }
+        # 用 HttpWebRequest 而不是 Invoke-RestMethod：后者在 4xx 时拿不到响应体，
+        # 就没法把「模型未开通 / 密钥无效」这类真实原因显示给用户
+        $req = [Net.HttpWebRequest]::Create($url)
+        $req.Method = 'POST'
+        $req.ContentType = 'application/json; charset=utf-8'
+        $req.Timeout = $timeoutSec * 1000
+        $req.ReadWriteTimeout = $timeoutSec * 1000
+        $req.UserAgent = 'OpsMaster/10.6'
+        if (-not [string]::IsNullOrWhiteSpace($apiKey)) { $req.Headers.Add('Authorization', 'Bearer ' + $apiKey) }
+        $bytes = $script:Utf8.GetBytes($body)
+        $req.ContentLength = $bytes.Length
+        $st = $req.GetRequestStream()
+        $st.Write($bytes, 0, $bytes.Length)
+        $st.Close()
+
+        $resp = $req.GetResponse()
+        $rd = New-Object IO.StreamReader($resp.GetResponseStream(), $script:Utf8)
+        $raw = $rd.ReadToEnd()
+        $rd.Close(); $rd = $null
+        $resp.Close(); $resp = $null
         $sw.Stop()
+
+        $o = $raw | ConvertFrom-Json
+        $text = ''
+        if ($o.choices -and $o.choices.Count -gt 0) { $text = [string]$o.choices[0].message.content }
+        if ([string]::IsNullOrWhiteSpace($text) -and $o.PSObject.Properties['response']) { $text = [string]$o.response }
         if ([string]::IsNullOrWhiteSpace($text)) { return [pscustomobject]@{ ok = $false; text = ''; model = $model; error = '接口没有返回有效内容'; ms = $sw.ElapsedMilliseconds } }
         return [pscustomobject]@{ ok = $true; text = $text.Trim(); model = $model; error = ''; ms = $sw.ElapsedMilliseconds }
     } catch {
         $sw.Stop()
-        $msg = $_.Exception.Message
-        if ($msg -match '401|403') { $msg = '接口拒绝访问（密钥无效或没有权限）：' + $msg }
-        elseif ($msg -match 'timed out|超时|Timeout') { $msg = '联网请求超时，请稍后重试或换一个接口' }
+        $code = 0; $respBody = ''
+        try {
+            # GetResponse 抛出的 WebException 会被包在 MethodInvocationException 里，往里剥一层
+            $ex = $_.Exception
+            while ($null -ne $ex -and -not ($ex -is [Net.WebException]) -and $null -ne $ex.InnerException) { $ex = $ex.InnerException }
+            if ($null -ne $ex -and $null -ne $ex.Response) {
+                $resp = $ex.Response
+                $code = [int]$resp.StatusCode
+                $stream = $resp.GetResponseStream()
+                if ($null -ne $stream) {
+                    $sr = New-Object IO.StreamReader($stream, $script:Utf8)
+                    $respBody = $sr.ReadToEnd()
+                    $sr.Close()
+                }
+            }
+        } catch { }
+        try { if ($null -ne $rd) { $rd.Close() } } catch { }
+        try { if ($null -ne $resp) { $resp.Close() } } catch { }
+        $msg = Get-OnlineFriendlyError $code $respBody $model $_.Exception.Message
         return [pscustomobject]@{ ok = $false; text = ''; model = $model; error = $msg; ms = $sw.ElapsedMilliseconds }
     }
+}
+
+# 把大模型接口的错误翻译成用户能看懂的一句话
+function Get-OnlineFriendlyError([int]$code, [string]$body, [string]$model, [string]$fallback) {
+    $b = [string]$body
+    if ($b -match 'ModelNotOpen') {
+        return ('账号还没开通模型「' + $model + '」：到火山方舟控制台 → 模型广场 → 开通服务（有免费额度），开通后再试')
+    }
+    if ($b -match 'InvalidEndpointOrModel|model_not_found') {
+        return ('模型名「' + $model + '」不存在或未开通：检查「模型名称」是否写错')
+    }
+    if ($code -eq 401 -or $code -eq 403) { return ('密钥无效或没有权限（HTTP ' + $code + '）：确认 API Key 复制完整、没有多余空格') }
+    if ($code -eq 429) { return '请求太频繁或免费额度已用完（HTTP 429）：等一会儿再试' }
+    if ($code -ge 500) { return ('服务端暂时异常（HTTP ' + $code + '）：稍后再试') }
+    $m = [regex]::Match($b, '"message"\s*:\s*"([^"]{0,200})"')
+    if ($m.Success) { return ('接口返回 ' + $code + '：' + $m.Groups[1].Value) }
+    if ($code -gt 0) { return ('接口返回 HTTP ' + $code + '（' + $fallback + '）') }
+    if ($fallback -match 'timed out|超时|Timeout') { return '联网请求超时，请稍后重试或换一个模型' }
+    return $fallback
 }
 
 # 内置免密钥联网通道：必应 RSS 检索 + 摘要整理（不依赖任何大模型密钥）
@@ -908,10 +1036,10 @@ Register-Route 'POST' '/api/assistant/online/ask' {
     if (-not $q) { return ErrJson '问题不能为空' }
     $cfg = Get-OnlineConfig
     if (-not [bool]$cfg.enabled) { return ErrJson '联网问答已在设置里关闭' }
-    $custom = -not [string]::IsNullOrWhiteSpace([string]$cfg.endpoint)
+    $cands = Get-OnlineCands $cfg
 
-    # ① 填了自己的大模型接口：走对话
-    if ($custom) {
+    # ① 大模型：按「自动 / 豆包 / 千问 / 自定义」拼出的通道依次尝试
+    if ($cands.Count -gt 0) {
         $sys = @'
 你是「运维总管 OpsMaster」内置的 Windows 桌面运维助手，服务对象是不太懂电脑的一线使用者。
 回答要求：
@@ -938,23 +1066,30 @@ Register-Route 'POST' '/api/assistant/online/ask' {
         }
         [void]$msgs.Add(@{ role = 'user'; content = $q })
 
-        $r = Invoke-OnlineChat $msgs
-        if ($r.ok) {
-            Add-AssistHistory $true 0 'online' $q
-            return OkJson ([pscustomobject]@{ ok = $true; online = $true; mode = 'llm'; answer = $r.text; model = $r.model; ms = $r.ms; sources = @() })
+        $errs = @()
+        $lastMs = 0
+        foreach ($c in $cands) {
+            $r = Invoke-OnlineChat $msgs $c.url $c.key $c.model
+            $lastMs = $r.ms
+            if ($r.ok) {
+                Add-AssistHistory $true 0 'online' $q
+                return OkJson ([pscustomobject]@{ ok = $true; online = $true; mode = 'llm'; provider = $c.name; answer = $r.text; model = ($c.name + ' · ' + $c.model); ms = $r.ms; sources = @() })
+            }
+            $errs += ($c.name + '：' + $r.error)
         }
-        # 大模型失败：自动退到联网检索
+        # 大模型都没通：自动退到联网检索
         $s = Invoke-WebSearchDigest $q
         if ($s.ok) {
             Add-AssistHistory $true 0 'online-search' $q
-            $text = "大模型接口没有响应（" + $r.error + "），已自动改用联网检索：`r`n`r`n" + $s.text
-            return OkJson ([pscustomobject]@{ ok = $true; online = $true; mode = 'search'; answer = $text; model = '联网检索'; ms = $s.ms; sources = @($s.sources); note = $r.error })
+            $note = ($errs -join '；')
+            $text = "大模型接口没有响应（" + $note + "），已自动改用联网检索：`r`n`r`n" + $s.text
+            return OkJson ([pscustomobject]@{ ok = $true; online = $true; mode = 'search'; answer = $text; model = '联网检索'; ms = $s.ms; sources = @($s.sources); note = $note })
         }
         Add-AssistHistory $false 0 '' $q
-        return OkJson ([pscustomobject]@{ ok = $false; online = $true; error = ($r.error + ' / ' + $s.error); model = $r.model; ms = $r.ms })
+        return OkJson ([pscustomobject]@{ ok = $false; online = $true; error = (($errs -join '；') + ' / ' + $s.error); model = ([string]$cfg.provider); ms = $lastMs })
     }
 
-    # ② 免密钥：联网检索
+    # ② 没填任何密钥：免密钥联网检索
     $s = Invoke-WebSearchDigest $q
     if (-not $s.ok) {
         Add-AssistHistory $false 0 '' $q
@@ -967,18 +1102,27 @@ Register-Route 'POST' '/api/assistant/online/ask' {
 Register-Route 'POST' '/api/assistant/online/test' {
     param($ctx)
     $cfg = Get-OnlineConfig
-    $custom = -not [string]::IsNullOrWhiteSpace([string]$cfg.endpoint)
-    if ($custom) {
+    $cands = Get-OnlineCands $cfg
+    if ($cands.Count -gt 0) {
+        $c = $cands[0]
         $msgs = @(
             @{ role = 'system'; content = '你是测试助手，只回答"联网正常"四个字。' },
             @{ role = 'user'; content = '测试' }
         )
-        $r = Invoke-OnlineChat $msgs 45
-        return OkJson ([pscustomobject]@{ ok = $r.ok; mode = 'llm'; model = $r.model; ms = $r.ms; sample = $r.text; error = $r.error })
+        $r = Invoke-OnlineChat $msgs $c.url $c.key $c.model 45
+        return OkJson ([pscustomobject]@{ ok = $r.ok; mode = 'llm'; provider = $c.name; model = ($c.name + ' · ' + $c.model); ms = $r.ms; sample = $r.text; error = $r.error })
+    }
+    if (@('doubao', 'qwen', 'custom') -contains [string]$cfg.provider) {
+        $tip = $(switch ([string]$cfg.provider) {
+            'doubao' { '豆包还没填 API Key：去火山方舟控制台拿密钥后填进来' }
+            'qwen' { '千问还没填 API Key：去阿里云百炼控制台拿密钥后填进来' }
+            default { '自定义接口还没填地址' }
+        })
+        return OkJson ([pscustomobject]@{ ok = $false; mode = 'llm'; model = ''; ms = 0; sample = ''; error = $tip })
     }
     $s = Invoke-WebSearchDigest 'Windows 打印机脱机 解决方法'
     $sample = ''
     if ($s.ok) { $sample = (($s.text -split "`r`n") | Select-Object -First 6) -join ' ' }
-    return OkJson ([pscustomobject]@{ ok = $s.ok; mode = 'search'; model = '联网检索'; ms = $s.ms; sample = $sample; error = $s.error })
+    return OkJson ([pscustomobject]@{ ok = $s.ok; mode = 'search'; model = '联网检索（豆包 / 千问未填密钥）'; ms = $s.ms; sample = $sample; error = $s.error })
 }
 

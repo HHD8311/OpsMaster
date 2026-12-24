@@ -156,7 +156,15 @@ namespace FolderSteward
             return total;
         }
 
-        // 复制整棵目录（保留时间戳），返回是否成功
+        // ── 复制计划项（多线程复制用） ──
+        private class CopyTask
+        {
+            public string Src;
+            public string Dst;
+            public long Len;
+        }
+
+        // 复制整棵目录（多线程并发复制，参考 FastCopy；保留时间戳），返回是否成功
         public static bool CopyTree(string src, string dst, Func<bool> cancel,
                                     Action<long, long, int> progress,
                                     out string err, out int files, out long bytes,
@@ -164,21 +172,17 @@ namespace FolderSteward
         {
             err = ""; files = 0; bytes = 0;
             if (!Directory.Exists(src)) { err = "源目录不存在：" + src; return false; }
-            long total = 0;
             try { Directory.CreateDirectory(dst); }
             catch (Exception ex) { err = "创建目标目录失败：" + ex.Message; return false; }
 
-            List<string> errors = new List<string>();
+            // ① 枚举源目录（跳过 Junction），同时建好目标子目录
+            List<CopyTask> plan = new List<CopyTask>();
+            long total = 0;
             Stack<string> stack = new Stack<string>();
             stack.Push(src);
-            long done = 0;
             while (stack.Count > 0)
             {
-                if (cancel != null && cancel())
-                {
-                    err = "已取消（已复制 " + Human(done) + "，目标目录保留，可手工删除）";
-                    return false;
-                }
+                if (cancel != null && cancel()) { err = "已取消（目标目录保留，可手工删除）"; return false; }
                 string cur = stack.Pop();
                 string rel = cur.Substring(src.Length).TrimStart('\\');
                 string target = rel.Length == 0 ? dst : System.IO.Path.Combine(dst, rel);
@@ -188,29 +192,20 @@ namespace FolderSteward
                 try { fs = Directory.GetFiles(cur); } catch { }
                 foreach (string f in fs)
                 {
-                    if (cancel != null && cancel()) { err = "已取消"; return false; }
-                    string tf = System.IO.Path.Combine(target, System.IO.Path.GetFileName(f));
                     try
                     {
                         if ((File.GetAttributes(f) & FileAttributes.ReparsePoint) != 0) continue;
+                        string tf = System.IO.Path.Combine(target, System.IO.Path.GetFileName(f));
                         // 合并到已有文件夹时：同名文件保留目标里那份，不覆盖
                         if (skipExisting && File.Exists(tf)) continue;
-                        File.Copy(f, tf, true);
-                        try
-                        {
-                            File.SetCreationTime(tf, File.GetCreationTime(f));
-                            File.SetLastWriteTime(tf, File.GetLastWriteTime(f));
-                            File.SetAttributes(tf, File.GetAttributes(f) & ~FileAttributes.ReadOnly);
-                        }
-                        catch { }
-                        long len = new FileInfo(tf).Length;
-                        done += len; bytes += len; files++;
-                        if (progress != null && (files % 24) == 0) progress(done, total, files);
+                        CopyTask t = new CopyTask();
+                        t.Src = f;
+                        t.Dst = tf;
+                        try { t.Len = new FileInfo(f).Length; } catch { t.Len = 0; }
+                        total += t.Len;
+                        plan.Add(t);
                     }
-                    catch (Exception ex)
-                    {
-                        if (errors.Count < 40) errors.Add(System.IO.Path.GetFileName(f) + "：" + ex.Message);
-                    }
+                    catch { }
                 }
 
                 string[] ds = new string[0];
@@ -226,22 +221,101 @@ namespace FolderSteward
                 }
             }
 
-            try { Directory.SetLastWriteTime(dst, Directory.GetLastWriteTime(src)); } catch { }
-            if (errors.Count > 0)
+            if (plan.Count == 0)
             {
-                err = "有 " + errors.Count + " 个文件复制失败：" + string.Join("；", errors.ToArray());
+                if (progress != null) progress(0, 0, 0);
+                return true;
+            }
+
+            // ② 多线程并发复制：同时开 2~8 个流，SSD / 大量小文件提速明显
+            long done = 0;
+            int copied = 0;
+            int failed = 0;
+            object gate = new object();
+            DateTime last = DateTime.Now;
+            List<string> errors = new List<string>();
+            System.Threading.CancellationTokenSource cts = new System.Threading.CancellationTokenSource();
+            System.Threading.Tasks.ParallelOptions po = new System.Threading.Tasks.ParallelOptions();
+            po.MaxDegreeOfParallelism = Math.Max(2, Math.Min(8, Environment.ProcessorCount));
+            po.CancellationToken = cts.Token;
+            try
+            {
+                System.Threading.Tasks.Parallel.ForEach<CopyTask>(plan, po,
+                    delegate(CopyTask t)
+                    {
+                        if (cancel != null && cancel()) { cts.Cancel(); return; }
+                        try
+                        {
+                            File.Copy(t.Src, t.Dst, true);
+                            try
+                            {
+                                File.SetCreationTime(t.Dst, File.GetCreationTime(t.Src));
+                                File.SetLastWriteTime(t.Dst, File.GetLastWriteTime(t.Src));
+                                File.SetAttributes(t.Dst, File.GetAttributes(t.Src) & ~FileAttributes.ReadOnly);
+                            }
+                            catch { }
+                            System.Threading.Interlocked.Add(ref done, t.Len);
+                            System.Threading.Interlocked.Increment(ref copied);
+                            if (progress != null)
+                            {
+                                lock (gate)
+                                {
+                                    if ((DateTime.Now - last).TotalMilliseconds >= 400)
+                                    {
+                                        last = DateTime.Now;
+                                        progress(done, total, copied);
+                                    }
+                                }
+                            }
+                        }
+                        catch (Exception ex)
+                        {
+                            System.Threading.Interlocked.Increment(ref failed);
+                            lock (errors)
+                            {
+                                if (errors.Count < 40) errors.Add(System.IO.Path.GetFileName(t.Src) + "：" + ex.Message);
+                            }
+                        }
+                    });
+            }
+            catch (OperationCanceledException) { }
+
+            files = copied;
+            bytes = done;
+            if (cancel != null && cancel())
+            {
+                err = "已取消（已复制 " + Human(done) + "，目标目录保留，可手工删除）";
+                return false;
+            }
+            try { Directory.SetLastWriteTime(dst, Directory.GetLastWriteTime(src)); } catch { }
+            if (failed > 0)
+            {
+                string detail;
+                lock (errors) { detail = string.Join("；", errors.ToArray()); }
+                err = "有 " + failed + " 个文件复制失败：" + detail;
                 return false;
             }
             if (progress != null) progress(done, total, files);
             return true;
         }
 
-        // 删除整棵目录（清只读属性，尽量删干净），返回剩余是否为空
+        // 删除整棵目录（多线程并发删除，参考 FastCopy；清只读属性，尽量删干净）
         public static bool DeleteTree(string path, out string err)
         {
             err = "";
             if (!Directory.Exists(path)) return true;
-            bool ok = true;
+            try
+            {
+                if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0)
+                {
+                    Directory.Delete(path, false);   // 只删链接本身
+                    return true;
+                }
+            }
+            catch { }
+
+            List<string> files = new List<string>();
+            List<string> dirs = new List<string>();
             Stack<string> stack = new Stack<string>();
             stack.Push(path);
             while (stack.Count > 0)
@@ -251,12 +325,7 @@ namespace FolderSteward
                 {
                     foreach (string f in Directory.GetFiles(cur))
                     {
-                        try
-                        {
-                            File.SetAttributes(f, FileAttributes.Normal);
-                            File.Delete(f);
-                        }
-                        catch { ok = false; }
+                        try { files.Add(f); } catch { }
                     }
                 }
                 catch { }
@@ -271,16 +340,46 @@ namespace FolderSteward
                                 Directory.Delete(d, false);   // 只删链接本身
                                 continue;
                             }
+                            dirs.Add(d);
                             stack.Push(d);
                         }
-                        catch { ok = false; }
+                        catch { }
                     }
                 }
                 catch { }
-                try { Directory.Delete(cur, false); } catch { ok = false; }
             }
-            if (!ok) err = "部分文件被占用，未能删除";
-            return ok && !Directory.Exists(path);
+
+            int failed = 0;
+            try
+            {
+                System.Threading.Tasks.ParallelOptions po = new System.Threading.Tasks.ParallelOptions();
+                po.MaxDegreeOfParallelism = Math.Max(2, Math.Min(8, Environment.ProcessorCount));
+                System.Threading.Tasks.Parallel.ForEach<string>(files, po,
+                    delegate(string f)
+                    {
+                        try
+                        {
+                            FileAttributes at = File.GetAttributes(f);
+                            if ((at & FileAttributes.ReadOnly) != 0) File.SetAttributes(f, at & ~FileAttributes.ReadOnly);
+                            File.Delete(f);
+                        }
+                        catch { System.Threading.Interlocked.Increment(ref failed); }
+                    });
+            }
+            catch { failed++; }
+
+            // 目录按深度由深到浅删除
+            dirs.Sort(delegate(string a, string b) { return b.Length.CompareTo(a.Length); });
+            foreach (string d in dirs)
+            {
+                try { Directory.Delete(d, false); }
+                catch { failed++; }
+            }
+            try { Directory.Delete(path, false); }
+            catch { failed++; }
+
+            if (failed > 0) err = "部分文件被占用，未能删除";
+            return !Directory.Exists(path);
         }
 
         // 目标根下取一个不冲突的子目录名

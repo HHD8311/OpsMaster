@@ -65,9 +65,12 @@ namespace ReinstallPlan
         private TextBox _log;
         private CheckedListBox _optList;
         private GButton _btnStart;
+        private GButton _btnCancel;
         private ListView _history;
         private int _tab;
         private int _busy;
+        private volatile int _cancelBackup;
+        private volatile string _currentBackupDir;
 
         public MainForm()
         {
@@ -269,23 +272,27 @@ namespace ReinstallPlan
             sub.Location = new Point(24, 44);
             header.Controls.Add(sub);
 
+            // 右上按钮用右侧停靠的流式布局，避免窗口宽度未确定时按钮跑到可视区外被挡住
+            FlowLayoutPanel right = new FlowLayoutPanel();
+            right.Dock = DockStyle.Right;
+            right.Width = 218;
+            right.FlowDirection = FlowDirection.LeftToRight;
+            right.WrapContents = false;
+            right.BackColor = Fusion.Pal.Bg;
+            right.Padding = new Padding(0, 20, 16, 0);
+            header.Controls.Add(right);
+
             GButton export = new GButton("导出方案");
-            export.SetBounds(header.Width - 200, 20, 86, 32);
-            export.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+            export.Size = new Size(86, 32);
+            export.Margin = new Padding(0, 0, 8, 0);
             export.Click += delegate { ExportPlan(); };
-            header.Controls.Add(export);
+            right.Controls.Add(export);
 
             GButton open = new GButton("数据目录");
-            open.SetBounds(header.Width - 106, 20, 86, 32);
-            open.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+            open.Size = new Size(86, 32);
+            open.Margin = new Padding(0, 0, 0, 0);
             open.Click += delegate { OpenFolder(_dataDir); };
-            header.Controls.Add(open);
-
-            header.Resize += delegate
-            {
-                open.Left = header.ClientSize.Width - open.Width - 22;
-                export.Left = open.Left - export.Width - 8;
-            };
+            right.Controls.Add(open);
         }
 
         private void BuildStatus()
@@ -571,8 +578,8 @@ namespace ReinstallPlan
             optsCard.Controls.Add(h);
 
             _optList = new CheckedListBox();
-            _optList.SetBounds(12, 56, optsCard.Width - 24, 188);
-            _optList.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+            _optList.SetBounds(12, 56, 760, 188);
+            _optList.Anchor = AnchorStyles.Top | AnchorStyles.Left;
             _optList.BorderStyle = BorderStyle.None;
             _optList.BackColor = Fusion.Pal.Card;
             _optList.ForeColor = Fusion.Pal.Text;
@@ -586,17 +593,28 @@ namespace ReinstallPlan
             }
             optsCard.Controls.Add(_optList);
 
+            _btnStart = new GButton("开始备份");
+            _btnStart.Kind = 1;
+            _btnStart.SetBounds(14, 250, 112, 30);
+            _btnStart.Click += delegate { StartBackup(); };
+            optsCard.Controls.Add(_btnStart);
+
+            _btnCancel = new GButton("取消备份");
+            _btnCancel.SetBounds(134, 250, 96, 30);
+            _btnCancel.Enabled = false;
+            _btnCancel.Click += delegate { CancelBackup(); };
+            optsCard.Controls.Add(_btnCancel);
+
             Label dl = new Label();
             dl.Text = "备份到";
             dl.AutoSize = true;
             dl.Font = FBody;
             dl.ForeColor = Fusion.Pal.Sub;
-            dl.SetBounds(14, 254, 50, 24);
+            dl.SetBounds(246, 254, 50, 24);
             optsCard.Controls.Add(dl);
 
             _dirBox = new TextBox();
-            _dirBox.SetBounds(66, 252, optsCard.Width - 300, 26);
-            _dirBox.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+            _dirBox.SetBounds(300, 252, 320, 26);
             _dirBox.BorderStyle = BorderStyle.FixedSingle;
             _dirBox.BackColor = Fusion.Pal.Card;
             _dirBox.ForeColor = Fusion.Pal.Text;
@@ -604,23 +622,29 @@ namespace ReinstallPlan
             _dirBox.Text = DefaultBackupDir();
             optsCard.Controls.Add(_dirBox);
 
-            GButton pick = new GButton("选择目录");
-            pick.SetBounds(optsCard.Width - 226, 250, 96, 30);
-            pick.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+            GButton pick = new GButton("自定义位置…");
+            pick.SetBounds(700, 250, 116, 30);
             pick.Click += delegate { PickDir(); };
             optsCard.Controls.Add(pick);
 
             GButton open = new GButton("打开");
-            open.SetBounds(optsCard.Width - 122, 250, 76, 30);
-            open.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+            open.SetBounds(824, 250, 72, 30);
             open.Click += delegate { OpenFolder(_dirBox.Text.Trim()); };
             optsCard.Controls.Add(open);
 
-            _btnStart = new GButton("开始备份");
-            _btnStart.Kind = 1;
-            _btnStart.SetBounds(14, 250, 118, 30);
-            _btnStart.Click += delegate { StartBackup(); };
-            optsCard.Controls.Add(_btnStart);
+            // 按钮与输入框按卡片实际宽度重新排布，窗口缩小时也不会互相遮挡
+            EventHandler rowLayout = delegate
+            {
+                int w = optsCard.ClientSize.Width;
+                if (w < 460) return;
+                open.Left = w - open.Width - 16;
+                pick.Left = open.Left - pick.Width - 8;
+                _dirBox.Left = 300;
+                _dirBox.Width = Math.Max(120, pick.Left - 10 - _dirBox.Left);
+                if (_optList != null) _optList.Width = Math.Max(320, w - 26);
+            };
+            optsCard.Resize += rowLayout;
+            rowLayout(null, EventArgs.Empty);
 
             Panel logCard = NewCard();
             logCard.Padding = new Padding(12);
@@ -645,23 +669,62 @@ namespace ReinstallPlan
             };
             _content.Resize += layout;
             layout(null, EventArgs.Empty);
-            _status.Text = "备份默认目录：" + _dataDir;
+            _status.Text = "默认备份位置：" + BackupBaseDir() + "（可点「自定义位置…」更改）";
+        }
+
+        // 上次选择的备份根目录（持久化，默认 data\重装方案）
+        private string BackupBaseDir()
+        {
+            try
+            {
+                string f = Path.Combine(_dataDir, "备份位置.txt");
+                if (File.Exists(f))
+                {
+                    string s = File.ReadAllText(f, Encoding.UTF8).Trim();
+                    if (s.Length > 2 && Path.IsPathRooted(s)) return s;
+                }
+            }
+            catch { }
+            return _dataDir;
+        }
+
+        private void SaveBackupBase(string dir)
+        {
+            try
+            {
+                if (string.IsNullOrEmpty(dir) || !Path.IsPathRooted(dir)) return;
+                Fusion.OpsEnv.Ensure(_dataDir);
+                File.WriteAllText(Path.Combine(_dataDir, "备份位置.txt"), dir, new UTF8Encoding(true));
+            }
+            catch { }
         }
 
         private string DefaultBackupDir()
         {
-            return Path.Combine(_dataDir, "重装备份_" + Environment.MachineName + "_" + DateTime.Now.ToString("yyyyMMdd_HHmmss"));
+            return Path.Combine(BackupBaseDir(), "重装备份_" + Environment.MachineName + "_" + DateTime.Now.ToString("yyyyMMdd_HHmmss"));
         }
 
         private void PickDir()
         {
             using (FolderBrowserDialog d = new FolderBrowserDialog())
             {
-                d.Description = "选择备份目录（建议选移动硬盘）";
+                d.Description = "选择自定义存放位置（建议选移动硬盘，可另建子目录）";
                 d.ShowNewFolderButton = true;
-                try { if (Directory.Exists(_dirBox.Text)) d.SelectedPath = _dirBox.Text; }
+                try
+                {
+                    string cur = _dirBox.Text.Trim();
+                    if (Directory.Exists(cur)) d.SelectedPath = cur;
+                    else if (Directory.Exists(Path.GetDirectoryName(cur))) d.SelectedPath = Path.GetDirectoryName(cur);
+                }
                 catch { }
-                if (d.ShowDialog(this) == DialogResult.OK) _dirBox.Text = d.SelectedPath;
+                if (d.ShowDialog(this) == DialogResult.OK)
+                {
+                    // 选中的位置作为存放根目录，本次仍按 重装备份_计算机_时间 建子目录，避免覆盖旧备份
+                    SaveBackupBase(d.SelectedPath);
+                    _dirBox.Text = Path.Combine(d.SelectedPath,
+                        "重装备份_" + Environment.MachineName + "_" + DateTime.Now.ToString("yyyyMMdd_HHmmss"));
+                    _status.Text = "自定义存放位置：" + d.SelectedPath;
+                }
             }
         }
 
@@ -687,7 +750,10 @@ namespace ReinstallPlan
                     PageTitle, MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
             }
             _busy = 1;
+            _cancelBackup = 0;
+            _currentBackupDir = dir;
             _btnStart.Enabled = false;
+            _btnCancel.Enabled = true;
             _log.Text = "";
             LogLine("备份目录：" + dir);
             LogLine("勾选项目：" + string.Join("、", items.ToArray()));
@@ -696,8 +762,58 @@ namespace ReinstallPlan
             {
                 _busy = 0;
                 _btnStart.Enabled = true;
-                _status.Text = "备份结束 · " + dir;
+                _btnCancel.Enabled = false;
+                string del = _currentBackupDir;
+                _currentBackupDir = null;
+                if (_cancelBackup != 0)
+                {
+                    _cancelBackup = 0;
+                    if (!string.IsNullOrEmpty(del))
+                    {
+                        LogLine("已取消，正在删除已备份的目录：" + del);
+                        _status.Text = "正在删除已备份的目录…";
+                        string target = del;
+                        Fusion.Async2.Run(this, delegate { DeleteBackupDir(target); }, delegate
+                        {
+                            bool gone = !Directory.Exists(target);
+                            _status.Text = gone ? "已取消，已删除本次备份目录：" + target
+                                                : "已取消，但目录未完全删除（被占用）：" + target;
+                            LogLine(_status.Text);
+                        });
+                    }
+                }
+                else
+                {
+                    _status.Text = "备份结束 · " + dir;
+                }
             });
+        }
+
+        private void CancelBackup()
+        {
+            if (_busy != 1) return;
+            string dir = _currentBackupDir == null ? "" : _currentBackupDir;
+            string msg = "取消备份并删除已经备份的目录？\r\n\r\n当前步骤结束后立即停止，随后删除：\r\n" + dir +
+                         "\r\n（本次已生成的文件会一起删除）";
+            if (Fusion.Dlg.Show(this, msg, PageTitle, MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
+            _cancelBackup = 1;
+            _btnCancel.Enabled = false;
+            LogLine("已请求取消：当前步骤结束后停止，并删除已备份的目录");
+            _status.Text = "正在取消备份…";
+        }
+
+        private static void DeleteBackupDir(string dir)
+        {
+            if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir)) return;
+            try
+            {
+                foreach (string f in Directory.GetFiles(dir, "*", SearchOption.AllDirectories))
+                {
+                    try { File.SetAttributes(f, FileAttributes.Normal); } catch { }
+                }
+            }
+            catch { }
+            try { Directory.Delete(dir, true); } catch { }
         }
 
         private void LogLine(string s)
@@ -754,7 +870,7 @@ namespace ReinstallPlan
             bar.Controls.Add(open);
 
             Label tip = new Label();
-            tip.Text = "列出 data\\重装方案 下生成的备份目录（双击打开）";
+            tip.Text = "列出默认位置与自定义位置下生成的备份目录（双击打开）";
             tip.AutoSize = true;
             tip.Font = FSmall;
             tip.ForeColor = Fusion.Pal.Sub;
@@ -770,10 +886,20 @@ namespace ReinstallPlan
             _history.Items.Clear();
             try
             {
-                DirectoryInfo di = new DirectoryInfo(_dataDir);
-                DirectoryInfo[] dirs = di.GetDirectories("重装备份_*");
-                Array.Sort(dirs, delegate(DirectoryInfo a, DirectoryInfo b) { return b.LastWriteTime.CompareTo(a.LastWriteTime); });
-                for (int i = 0; i < dirs.Length; i++)
+                List<DirectoryInfo> dirs = new List<DirectoryInfo>();
+                List<string> roots = new List<string>();
+                roots.Add(_dataDir);
+                string custom = BackupBaseDir();
+                if (!string.Equals(custom.TrimEnd('\\'), _dataDir.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase))
+                    roots.Add(custom);
+                foreach (string root in roots)
+                {
+                    if (!Directory.Exists(root)) continue;
+                    try { dirs.AddRange(new DirectoryInfo(root).GetDirectories("重装备份_*")); }
+                    catch { }
+                }
+                dirs.Sort(delegate(DirectoryInfo a, DirectoryInfo b) { return b.LastWriteTime.CompareTo(a.LastWriteTime); });
+                for (int i = 0; i < dirs.Count; i++)
                 {
                     ListViewItem it = new ListViewItem(dirs[i].Name);
                     it.SubItems.Add(dirs[i].LastWriteTime.ToString("yyyy-MM-dd HH:mm"));
@@ -837,6 +963,11 @@ namespace ReinstallPlan
 
                 for (int i = 0; i < items.Length; i++)
                 {
+                    if (_cancelBackup != 0)
+                    {
+                        LogLine("已取消，停止后续备份项目");
+                        break;
+                    }
                     string k = items[i];
                     if (k == "system")
                     {
@@ -963,6 +1094,12 @@ namespace ReinstallPlan
                         summary.Add("计划任务与服务：计划任务 / 自启服务");
                         LogLine("  已导出计划任务与服务");
                     }
+                }
+
+                if (_cancelBackup != 0)
+                {
+                    LogLine("备份已取消，等待删除本次已备份的目录…");
+                    return;
                 }
 
                 LogLine("▶ 生成备份清单与还原说明");

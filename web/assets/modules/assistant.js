@@ -11,8 +11,12 @@
         async render(host) {
             let init = { stats: {}, hot: [], actions: [], modules: [] };
             try { init = await A.api('/api/assistant/init'); } catch (e) { }
-            // 联网问答配置（v10.0）
-            let online = { enabled: false, custom: false, model: '', endpoint: '', hasKey: false };
+            // 联网问答配置（v10.5：豆包 / 千问 / 自动）
+            let online = {
+                enabled: false, provider: 'auto', providerLabel: '自动', label: '',
+                doubaoModel: '', qwenModel: '', hasDoubaoKey: false, hasQwenKey: false,
+                custom: false, model: '', endpoint: '', hasKey: false
+            };
             try { online = await A.api('/api/assistant/online/config'); } catch (e) { }
             let mode = 'auto';   // auto：本地优先、答不上来联网；online：直接联网
             const actions = init.actions || [];
@@ -92,7 +96,7 @@
                     const m = A.$('[data-model]', wrap);
                     if (!m) return;
                     if (!online.enabled) m.textContent = '联网已关闭（可在「联网设置」里打开）';
-                    else m.textContent = (online.custom ? '自有大模型 · ' + (online.model || '自定义接口') : '联网检索 · 免密钥') + (mode === 'online' ? ' · 直接联网' : ' · 智能兜底');
+                    else m.textContent = (online.label || '自动 · 免密钥检索') + (mode === 'online' ? ' · 直接联网' : ' · 智能兜底');
                 }
                 A.$$('.asst-mode-chip', wrap).forEach(b => b.addEventListener('click', () => {
                     if (b.dataset.mode === 'online' && !online.enabled) {
@@ -226,7 +230,7 @@
                         if (r && r.ok && r.answer) {
                             conv.push({ role: 'assistant', content: r.answer });
                             addBubble(false, '联网回答', mdLite(r.answer),
-                                '联网大模型 · ' + (r.model || '') + ' · ' + ((r.ms || 0) / 1000).toFixed(1) + ' 秒', [
+                                '联网 · ' + (r.model || '联网检索') + ' · ' + ((r.ms || 0) / 1000).toFixed(1) + ' 秒', [
                                     { text: '复制回答', icon: 'copy', onClick: () => A.copyText(r.answer) },
                                     { text: '再问一次', icon: 'refresh', onClick: () => ask(q) }
                                 ], true);
@@ -545,28 +549,70 @@
 
             /* ═══════════ ⑤ 联网设置 / 轻量 Markdown ═══════════ */
             function onlineSettings() {
-                const body = `<div style="display:flex;flex-direction:column;gap:11px">
+                const provs = [
+                    ['auto', '自动（推荐：先豆包，再千问，都不可用退回免密钥检索）'],
+                    ['doubao', '豆包 · 火山方舟（对话免费模型）'],
+                    ['qwen', '千问 · 阿里云百炼（对话免费模型）'],
+                    ['custom', '自定义 OpenAI 兼容接口']
+                ];
+                const prov = online.provider || 'auto';
+                const opts = provs.map(o => `<option value="${o[0]}"${prov === o[0] ? ' selected' : ''}>${A.esc(o[1])}</option>`).join('');
+                const sec = t => `<div style="font-size:11px;font-weight:700;color:var(--sub);letter-spacing:.4px;margin-top:4px">${t}</div>`;
+                const body = `<div style="display:flex;flex-direction:column;gap:10px">
                     <label class="check"><input type="checkbox" data-en ${online.enabled ? 'checked' : ''}> 启用联网问答（关掉后只查本地知识库）</label>
-                    <label class="field"><span>接口地址（OpenAI 兼容；留空 = 内置免密钥联网检索）</span>
+                    <label class="field"><span>对话提供方</span>
+                        <select class="input" data-prov>${opts}</select></label>
+                    ${sec('豆包 · 火山方舟（免费对话模型）')}
+                    <label class="field"><span>豆包 API Key（火山方舟控制台获取）</span>
+                        <input class="input mono" type="password" data-dkey placeholder="${online.hasDoubaoKey ? '已保存，留空表示不修改' : '未填写'}"></label>
+                    <label class="field"><span>豆包模型名称</span>
+                        <input class="input mono" data-dmodel value="${A.esc(online.doubaoModel || '')}" placeholder="doubao-seed-1-6-flash-250828"></label>
+                    ${sec('千问 · 阿里云百炼（免费对话模型）')}
+                    <label class="field"><span>千问 API Key（阿里云百炼控制台获取）</span>
+                        <input class="input mono" type="password" data-qkey placeholder="${online.hasQwenKey ? '已保存，留空表示不修改' : '未填写'}"></label>
+                    <label class="field"><span>千问模型名称</span>
+                        <input class="input mono" data-qmodel value="${A.esc(online.qwenModel || '')}" placeholder="qwen-flash"></label>
+                    ${sec('自定义接口（可选，OpenAI 兼容）')}
+                    <label class="field"><span>接口地址</span>
                         <input class="input mono" data-ep value="${A.esc(online.custom ? online.endpoint : '')}" placeholder="https://api.deepseek.com/v1"></label>
                     <label class="field"><span>模型名称</span>
-                        <input class="input" data-md value="${A.esc(online.custom ? (online.model || '') : '')}" placeholder="deepseek-chat / qwen-plus / gpt-4o-mini（留空用默认）"></label>
-                    <label class="field"><span>接口密钥（只保存在本机 data 目录，不上传）</span>
-                        <input class="input mono" type="password" data-key placeholder="${online.hasKey ? '已保存，留空表示不修改' : 'sk-...（只做联网检索可留空）'}"></label>
-                    <div class="hint">不填接口时走内置「联网检索」：用必应检索公开资料并整理成回答，免密钥、开箱可用；填了自己的接口则走大模型对话，更连贯更准。</div>
-                    <div class="notice" data-test><div>点「测试」可以先验证接口能不能通。</div></div>
+                        <input class="input mono" data-md value="${A.esc(online.custom ? (online.model || '') : '')}" placeholder="deepseek-chat / qwen-plus / gpt-4o-mini（留空用默认）"></label>
+                    <label class="field"><span>接口密钥</span>
+                        <input class="input mono" type="password" data-key placeholder="${online.hasKey ? '已保存，留空表示不修改' : '未填写'}"></label>
+                    <div class="hint">默认「自动」：填了豆包密钥先走豆包，再走千问；两家都没配密钥时自动用内置「联网检索」（必应公开资料整理，免密钥）。密钥只保存在本机 data 目录，不上传。</div>
+                    <div class="notice" data-test><div>点「测试」可以先验证当前选中的提供方能不能通。</div></div>
                 </div>`;
+
+                function collect(dlg) {
+                    const payload = {
+                        enabled: A.$('[data-en]', dlg).checked,
+                        provider: A.$('[data-prov]', dlg).value,
+                        doubaoModel: A.$('[data-dmodel]', dlg).value.trim(),
+                        qwenModel: A.$('[data-qmodel]', dlg).value.trim(),
+                        endpoint: A.$('[data-ep]', dlg).value.trim(),
+                        model: A.$('[data-md]', dlg).value.trim()
+                    };
+                    const dk = A.$('[data-dkey]', dlg).value;
+                    const qk = A.$('[data-qkey]', dlg).value;
+                    const ck = A.$('[data-key]', dlg).value;
+                    if (dk) payload.doubaoKey = dk;
+                    if (qk) payload.qwenKey = qk;
+                    if (ck) payload.key = ck;
+                    return payload;
+                }
+
                 const m = A.modal({
-                    title: '联网问答设置', sub: '内置免密钥通道开箱可用，也可以填自己的接口', icon: 'settings', width: 620,
+                    title: '联网问答设置', sub: '豆包 / 千问免费对话模型，默认自动', icon: 'settings', width: 640,
                     body: body,
                     buttons: [
                         {
-                            text: '恢复内置', onClick: async (close, btn) => {
+                            text: '恢复默认', onClick: async (close, btn) => {
                                 try {
-                                    const r = await A.api('/api/assistant/online/config', { reset: true, enabled: true, key: '' });
+                                    const r = await A.api('/api/assistant/online/config', { reset: true, enabled: true, doubaoKey: '', qwenKey: '', key: '' });
                                     online = Object.assign(online, r);
-                                    A.toast('已恢复内置联网通道');
+                                    A.toast('已恢复默认：自动（免密钥检索兜底）');
                                     close();
+                                    if (tab === 'chat') { view.innerHTML = ''; drawChat(); }
                                 } catch (e) { A.toast(e.message, 'err'); }
                             }
                         },
@@ -576,6 +622,8 @@
                                 box.className = 'notice';
                                 box.innerHTML = '<div>正在测试联网……</div>';
                                 try {
+                                    const r0 = await A.api('/api/assistant/online/config', collect(dlg));
+                                    online = Object.assign(online, r0);
                                     const r = await A.api('/api/assistant/online/test', {});
                                     box.className = 'notice ' + (r.ok ? 'teal' : 'err');
                                     box.innerHTML = r.ok
@@ -589,15 +637,8 @@
                         },
                         {
                             text: '保存', kind: 'primary', onClick: async (close, btn, dlg) => {
-                                const payload = {
-                                    enabled: A.$('[data-en]', dlg).checked,
-                                    endpoint: A.$('[data-ep]', dlg).value.trim(),
-                                    model: A.$('[data-md]', dlg).value.trim()
-                                };
-                                const k = A.$('[data-key]', dlg).value;
-                                if (k) payload.key = k;
                                 try {
-                                    const r = await A.api('/api/assistant/online/config', payload);
+                                    const r = await A.api('/api/assistant/online/config', collect(dlg));
                                     online = Object.assign(online, r);
                                     A.toast(r.enabled ? '联网设置已保存并生效' : '已关闭联网，只查本地知识库');
                                     close();

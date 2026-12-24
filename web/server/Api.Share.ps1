@@ -561,27 +561,47 @@ Register-Route 'GET' '/api/share/health' {
     $srv = Get-Service LanmanServer -ErrorAction SilentlyContinue
     $items += HC 'Server 服务' $(if ($srv -and $srv.Status -eq 'Running') { 'pass' } else { 'fail' }) $(if ($srv) { $srv.Status.ToString() } else { '未找到' })
 
+    # v10.6：这里原来用 Get-NetTCPConnection / Get-NetConnectionProfile / Get-NetFirewallRule / Get-SmbShare，
+    #        本机 WinRM 未启动时每条要卡 40 秒（整个页面像卡死），改用 .NET + DCOM WMI + 注册表后就很快。
     $listen = $false
-    try { $listen = [bool](Get-NetTCPConnection -LocalPort 445 -State Listen -ErrorAction Stop) } catch { }
+    try {
+        $tc = New-Object System.Net.Sockets.TcpClient
+        try {
+            $ar = $tc.BeginConnect('127.0.0.1', 445, $null, $null)
+            $listen = $ar.AsyncWaitHandle.WaitOne(500)
+        } finally { $tc.Close() }
+    } catch { }
     $items += HC 'SMB 445 端口' $(if ($listen) { 'pass' } else { 'warn' }) $(if ($listen) { '正在监听' } else { '未监听，客户端无法访问共享' })
 
     $profiles = @()
-    try { $profiles = @(Get-NetConnectionProfile -ErrorAction Stop) } catch { }
-    $public = @($profiles | Where-Object { $_.NetworkCategory -eq 'Public' })
+    try {
+        $profiles = @(Get-WmiObject -Namespace 'root/StandardCimv2' -Class MSFT_NetConnectionProfile -ErrorAction Stop)
+    } catch { }
+    # NetworkCategory：0 公用 / 1 专用 / 2 域
+    $public = @($profiles | Where-Object { [int]$_.NetworkCategory -eq 0 })
     if ($profiles.Count -eq 0) { $items += HC '网络位置' 'warn' '未获取到网络配置' }
     elseif ($public.Count -gt 0) { $items += HC '网络位置' 'warn' ("有 $($public.Count) 个网络为「公用」，共享默认被阻止，建议改为「专用」") }
     else { $items += HC '网络位置' 'pass' '均为专用网络' }
 
     $fwOk = $false
     try {
-        $fw = Get-NetFirewallRule -DisplayGroup '文件和打印机共享' -ErrorAction Stop | Where-Object { $_.Enabled -eq 'True' }
-        $fwOk = @($fw).Count -gt 0
+        $fwAll = @(Get-WmiObject -Namespace 'root/StandardCimv2' -Class MSFT_NetFirewallRule -ErrorAction Stop)
+        $fwOk = @($fwAll | Where-Object { $_.DisplayGroup -like '*打印机共享*' -and [int]$_.Enabled -eq 1 }).Count -gt 0
     } catch { }
     $items += HC '共享防火墙规则' $(if ($fwOk) { 'pass' } else { 'warn' }) $(if ($fwOk) { '已启用' } else { '未启用「文件和打印机共享」入站规则' })
 
     $count = 0
-    try { $count = @(Get-SmbShare -ErrorAction Stop | Where-Object { -not $_.Special }).Count } catch { }
-    $items += HC '自定义共享' 'pass' "当前 $count 个（不含系统默认共享）"
+    try {
+        $sk = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey('SYSTEM\CurrentControlSet\Services\LanmanServer\Shares')
+        if ($sk -ne $null) {
+            foreach ($n in $sk.GetValueNames()) {
+                if ([string]::IsNullOrWhiteSpace($n) -or $n -eq 'Security' -or $n.EndsWith('$')) { continue }
+                $count++
+            }
+            $sk.Close()
+        }
+    } catch { }
+    $items += HC '自定义共享' $(if ($srv -and $srv.Status -eq 'Running') { 'pass' } else { 'warn' }) "当前 $count 个（不含系统默认共享）"
 
     $hosts = Join-Path $env:SystemRoot 'System32\drivers\etc\hosts'
     $hw = $false

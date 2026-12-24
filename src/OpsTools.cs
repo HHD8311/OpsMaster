@@ -25,7 +25,7 @@ namespace Fusion
         public static string ExeDir { get { return Path.GetDirectoryName(Application.ExecutablePath); } }
         public static string DataDir { get { return Path.Combine(ExeDir, "data"); } }
         public static string LogDir { get { return Path.Combine(ExeDir, "logs"); } }
-        public const string Ver = "v10.3";
+        public const string Ver = "v10.6";
 
         public static void Ensure(string dir)
         {
@@ -877,9 +877,11 @@ namespace Fusion
                 Item s = new Item();
                 s.Group = "共享";
                 s.Name = "Server 共享服务（LanmanServer）";
-                s.Value = Svc("LanmanServer");
-                s.Level = IsRunning("LanmanServer") ? 0 : 2;
-                s.Tip = IsRunning("LanmanServer") ? "共享功能可用。" : "共享服务未运行，局域网无法访问本机共享。";
+                string srvState = Svc("LanmanServer");      // v10.6：只查一次，避免同一服务重复查询拖慢体检
+                bool srvUp = srvState.IndexOf("Running", StringComparison.OrdinalIgnoreCase) >= 0;
+                s.Value = srvState;
+                s.Level = srvUp ? 0 : 2;
+                s.Tip = srvUp ? "共享功能可用。" : "共享服务未运行，局域网无法访问本机共享。";
                 items.Add(s);
 
                 // 3 共享数量
@@ -909,9 +911,11 @@ namespace Fusion
                 Item p = new Item();
                 p.Group = "打印";
                 p.Name = "打印后台服务（Spooler）";
-                p.Value = Svc("Spooler");
-                p.Level = IsRunning("Spooler") ? 0 : 2;
-                p.Tip = IsRunning("Spooler") ? "打印功能可用。" : "打印服务未运行，打印与共享打印机都会失败。";
+                string spoolState = Svc("Spooler");
+                bool spoolUp = spoolState.IndexOf("Running", StringComparison.OrdinalIgnoreCase) >= 0;
+                p.Value = spoolState;
+                p.Level = spoolUp ? 0 : 2;
+                p.Tip = spoolUp ? "打印功能可用。" : "打印服务未运行，打印与共享打印机都会失败。";
                 items.Add(p);
 
                 // 5 打印机数量
@@ -1091,7 +1095,17 @@ namespace Fusion
             OpsTask.End(id, true, "得分 " + score + " 分" + (file == null ? "" : "，报告已生成"));
             OpsAudit.Write("体检", "一键体检", Environment.MachineName, true, "得分 " + score + " 分" + (file == null ? "" : "，报告 " + Path.GetFileName(file)));
 
-            if (file != null) OpsEnv.OpenInShell(file);
+            // v10.6：报告不再在弹窗之前同步拉起浏览器（冷启动浏览器要好几秒，体检看起来“很慢”），
+            //        先给结论，再后台打开报告。
+            string toOpen = file;
+            if (toOpen != null)
+            {
+                System.Threading.ThreadPool.QueueUserWorkItem(delegate
+                {
+                    try { System.Threading.Thread.Sleep(120); OpsEnv.OpenInShell(toOpen); }
+                    catch { }
+                });
+            }
 
             int bad = 0, warn = 0;
             foreach (Item it in items)
@@ -1100,7 +1114,7 @@ namespace Fusion
                 else if (it.Level == 1) warn++;
             }
             Dlg.Show(owner, "体检完成，健康评分 " + score + " 分。\r\n\r\n异常 " + bad + " 项 · 注意 " + warn + " 项 · 共检查 " + items.Count + " 项"
-                + (file == null ? "" : "\r\n\r\n报告已生成并在浏览器中打开：\r\n" + file),
+                + (file == null ? "" : "\r\n\r\n报告已生成，随后会自动在浏览器中打开：\r\n" + file),
                 "一键体检", MessageBoxButtons.OK,
                 bad > 0 ? MessageBoxIcon.Warning : MessageBoxIcon.Information);
         }
@@ -1138,7 +1152,7 @@ namespace Fusion
             {
                 using (System.Net.NetworkInformation.Ping p = new System.Net.NetworkInformation.Ping())
                 {
-                    PingReply r = p.Send(host, 1200);
+                    PingReply r = p.Send(host, 700);
                     return r != null && r.Status == IPStatus.Success;
                 }
             }

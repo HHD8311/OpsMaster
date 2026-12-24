@@ -117,63 +117,96 @@ Register-Route 'POST' '/api/task/clear' {
 }
 
 # ── 一键体检 ──
+#   v10.6：不再使用 Get-SmbShare / Get-Printer / Get-NetIPConfiguration / Test-Connection
+#   这类 CIM 命令。本机 WinRM 未启动时，它们每条都要卡 40 秒左右（体检像“失效”一样一直转圈），
+#   这里统一改用 .NET / 注册表查询，整轮体检测试约 1 秒完成。
 Register-Route 'POST' '/api/checkup/run' {
     param($ctx)
-    $items = @()
+    $items = New-Object System.Collections.ArrayList
     function Add-Item([string]$gruop, [string]$name, [string]$value, [int]$level, [string]$tip) {
-        return [pscustomobject]@{ group = $gruop; name = $name; value = $value; level = $level; tip = $tip }
+        [void]$items.Add([pscustomobject]@{ group = $gruop; name = $name; value = $value; level = $level; tip = $tip })
     }
 
-    $admin = Test-Admin
-    $items += Add-Item '运行环境' '管理员权限' $(if ($admin) { '已提权' } else { '普通权限' }) $(if ($admin) { 0 } else { 1 }) `
+    # 1 运行环境
+    $admin = $false
+    try { $admin = Test-Admin } catch { }
+    Add-Item '运行环境' '管理员权限' $(if ($admin) { '已提权' } else { '普通权限' }) $(if ($admin) { 0 } else { 1 }) `
         $(if ($admin) { '删除共享、卸载驱动等操作可正常执行。' } else { '部分操作会失败，建议以管理员身份启动服务。' })
 
-    $srv = ''
-    try { $srv = (Get-Service -Name 'LanmanServer' -ErrorAction Stop).Status.ToString() } catch { $srv = '未知' }
-    $items += Add-Item '共享' 'Server 共享服务' $srv $(if ($srv -eq 'Running') { 0 } else { 2 }) `
-        $(if ($srv -eq 'Running') { '共享功能可用。' } else { '共享服务未运行，局域网无法访问本机共享。' })
+    # 2 共享服务
+    $srvStatus = '未知'
+    try { $srvStatus = (Get-Service -Name 'LanmanServer' -ErrorAction Stop).Status.ToString() } catch { }
+    $srvUp = ($srvStatus -eq 'Running')
+    Add-Item '共享' 'Server 共享服务' $srvStatus $(if ($srvUp) { 0 } else { 2 }) `
+        $(if ($srvUp) { '共享功能可用。' } else { '共享服务未运行，局域网无法访问本机共享。' })
 
-    $shareText = ''
-    $shareLevel = 0
+    # 3 共享数量：直接读注册表配置（服务停止时也能立即返回，不会卡在 SMB 查询上）
+    $custom = 0; $hiddenShares = 0; $shareNote = '共享配置读取正常。'
     try {
-        $shares = @(Get-SmbShare -ErrorAction Stop | Where-Object { -not $_.Special })
-        $inUse = @($shares | Where-Object { $_.CurrentUsers -gt 0 }).Count
-        $shareText = $shares.Count.ToString() + ' 个（正在使用 ' + $inUse + ' 个）'
-    } catch {
-        $shareText = '读取失败：' + $_.Exception.Message
-        $shareLevel = 2
-    }
-    $items += Add-Item '共享' '共享文件夹' $shareText $shareLevel $(if ($shareLevel -eq 0) { '共享列表可正常枚举。' } else { '无法枚举共享，检查权限或共享服务。' })
+        $sk = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey('SYSTEM\CurrentControlSet\Services\LanmanServer\Shares')
+        if ($sk -ne $null) {
+            foreach ($n in $sk.GetValueNames()) {
+                if ([string]::IsNullOrWhiteSpace($n) -or $n -eq 'Security') { continue }
+                if ($n.EndsWith('$')) { $hiddenShares++ } else { $custom++ }
+            }
+            $sk.Close()
+        }
+    } catch { $shareNote = '读取共享配置失败：' + $_.Exception.Message }
+    Add-Item '共享' '共享文件夹' ($custom.ToString() + ' 个（隐藏共享 ' + $hiddenShares + ' 个）') $(if ($srvUp) { 0 } else { 2 }) `
+        $(if ($srvUp) { $shareNote } else { '服务未运行，共享暂时不可用；到「共享管家」把 Server 服务启动即可。' })
 
-    $spool = ''
-    try { $spool = (Get-Service -Name 'Spooler' -ErrorAction Stop).Status.ToString() } catch { $spool = '未知' }
-    $items += Add-Item '打印' '打印后台服务' $spool $(if ($spool -eq 'Running') { 0 } else { 2 }) `
+    # 4 打印后台服务
+    $spool = '未知'
+    try { $spool = (Get-Service -Name 'Spooler' -ErrorAction Stop).Status.ToString() } catch { }
+    Add-Item '打印' '打印后台服务' $spool $(if ($spool -eq 'Running') { 0 } else { 2 }) `
         $(if ($spool -eq 'Running') { '打印功能可用。' } else { '打印服务未运行，打印与共享打印都会失败。' })
 
+    # 5 打印机数量：读注册表中已安装的打印机
     $pn = 0
-    try { $pn = @(Get-Printer -ErrorAction SilentlyContinue).Count } catch { }
-    $items += Add-Item '打印' '已安装打印机' ($pn.ToString() + ' 台') $(if ($pn -gt 0) { 0 } else { 1 }) `
+    try {
+        $pk = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey('SYSTEM\CurrentControlSet\Control\Print\Printers')
+        if ($pk -ne $null) { $pn = @($pk.GetSubKeyNames()).Count; $pk.Close() }
+    } catch { }
+    Add-Item '打印' '已安装打印机' ($pn.ToString() + ' 台') $(if ($pn -gt 0) { 0 } else { 1 }) `
         $(if ($pn -gt 0) { '驱动与队列正常。' } else { '没有检测到打印机，可在「打印雷达」里添加。' })
 
+    # 6 USB 白名单
     $wl = @(Read-DataJson 'usb_whitelist.json' @())
     $hist = @(Read-DataJson 'usb_history.json' @())
-    $items += Add-Item 'USB' 'USB 白名单' ($wl.Count.ToString() + ' 条（历史 ' + $hist.Count + ' 条）') $(if ($wl.Count -gt 0) { 0 } else { 1 }) `
+    Add-Item 'USB' 'USB 白名单' ($wl.Count.ToString() + ' 条（历史 ' + $hist.Count + ' 条）') $(if ($wl.Count -gt 0) { 0 } else { 1 }) `
         $(if ($wl.Count -gt 0) { '插入未登记设备会产生告警。' } else { '白名单为空时不告警，建议把常用 U 盘加入白名单。' })
 
+    # 7 默认网关 + 连通性（.NET 网络接口 + ICMP，替代 CIM 命令）
     $gw = $null
     try {
-        $cfg = Get-NetIPConfiguration -ErrorAction SilentlyContinue | Where-Object { $_.IPv4DefaultGateway -ne $null } | Select-Object -First 1
-        if ($cfg) { $gw = $cfg.IPv4DefaultGateway.NextHop }
+        foreach ($ni in [System.Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces()) {
+            if ($ni.OperationalStatus -ne [System.Net.NetworkInformation.OperationalStatus]::Up) { continue }
+            if ($ni.NetworkInterfaceType -eq [System.Net.NetworkInformation.NetworkInterfaceType]::Loopback) { continue }
+            foreach ($g in $ni.GetIPProperties().GatewayAddresses) {
+                if ($g -eq $null -or $g.Address -eq $null) { continue }
+                $s = $g.Address.ToString()
+                if ($s -eq '0.0.0.0') { continue }
+                $gw = $s
+                break
+            }
+            if ($gw) { break }
+        }
     } catch { }
     if (-not $gw) {
-        $items += Add-Item '网络' '默认网关连通性' '未找到默认网关' 2 '本机没有默认网关，检查网线 / 无线连接。'
+        Add-Item '网络' '默认网关连通性' '未找到默认网关' 2 '本机没有默认网关，检查网线 / 无线连接。'
     } else {
         $okPing = $false
-        try { $okPing = Test-Connection -ComputerName $gw -Count 2 -Quiet -ErrorAction SilentlyContinue } catch { }
-        $items += Add-Item '网络' '默认网关连通性' ($gw + $(if ($okPing) { ' 可达' } else { ' 不通' })) $(if ($okPing) { 0 } else { 2 }) `
+        try {
+            $ping = New-Object System.Net.NetworkInformation.Ping
+            $reply = $ping.Send($gw, 900)
+            $okPing = ($reply -ne $null -and $reply.Status -eq [System.Net.NetworkInformation.IPStatus]::Success)
+            $ping.Dispose()
+        } catch { }
+        Add-Item '网络' '默认网关连通性' ($gw + $(if ($okPing) { ' 可达' } else { ' 不通' })) $(if ($okPing) { 0 } else { 2 }) `
             $(if ($okPing) { '内网出口正常。' } else { '网关不通，可能是网线、IP 配置或交换机问题。' })
     }
 
+    # 8 日志哨兵采集情况
     $latest = Join-Path $script:DataDir 'log_latest.json'
     $hasLog = Test-Path $latest
     $errCnt = 0
@@ -183,25 +216,36 @@ Register-Route 'POST' '/api/checkup/run' {
             $errCnt = ([regex]::Matches($txt, '"严重"|"错误"')).Count
         } catch { }
     }
-    $items += Add-Item '日志' '日志哨兵采集数据' $(if ($hasLog) { '已采集 · 严重/错误约 ' + $errCnt + ' 条' } else { '尚未采集' }) `
+    Add-Item '日志' '日志哨兵采集数据' $(if ($hasLog) { '已采集 · 严重/错误约 ' + $errCnt + ' 条' } else { '尚未采集' }) `
         $(if (-not $hasLog) { 1 } elseif ($errCnt -gt 40) { 2 } elseif ($errCnt -gt 8) { 1 } else { 0 }) `
         $(if (-not $hasLog) { '还没有采集系统日志，可到「日志哨兵」点「采集并分析」。' } else { '可按问题分组排查高发事件。' })
 
-    $pkgs = @(Get-ChildItem -LiteralPath $script:ProjectDir -Directory -Filter '驱动备份_*' -ErrorAction SilentlyContinue)
-    $items += Add-Item '驱动' '驱动备份包' ($pkgs.Count.ToString() + ' 个') $(if ($pkgs.Count -gt 0) { 0 } else { 1 }) `
-        $(if ($pkgs.Count -gt 0) { '已留有驱动备份，可用于重装后恢复。' } else { '还没有驱动备份，建议在「驱动备份」里导出一次。' })
-
+    # 9 驱动备份
+    $pkgs = 0
     try {
-        foreach ($d in (Get-PSDrive -PSProvider FileSystem -ErrorAction SilentlyContinue)) {
-            if ($d.Free -eq $null -or $d.Used -eq $null) { continue }
-            $total = [double]$d.Free + [double]$d.Used
+        $dirs = Get-ChildItem -LiteralPath $script:ProjectDir -Directory -Filter '驱动备份_*' -ErrorAction SilentlyContinue
+        $pkgs += @($dirs).Count
+        $zips = Get-ChildItem -LiteralPath $script:ProjectDir -File -Filter '驱动备份_*.zip' -ErrorAction SilentlyContinue
+        $pkgs += @($zips).Count
+    } catch { }
+    Add-Item '驱动' '驱动备份包' ($pkgs.ToString() + ' 个') $(if ($pkgs -gt 0) { 0 } else { 1 }) `
+        $(if ($pkgs -gt 0) { '已留有驱动备份，可用于重装后恢复。' } else { '还没有驱动备份，建议在「驱动备份」里导出一次。' })
+
+    # 10 磁盘剩余空间（.NET DriveInfo，比 Get-PSDrive 更稳，遇到未就绪设备立即跳过）
+    try {
+        foreach ($d in [System.IO.DriveInfo]::GetDrives()) {
+            if (-not $d.IsReady) { continue }
+            if ($d.DriveType -ne [System.IO.DriveType]::Fixed) { continue }
+            $total = [double]$d.TotalSize
             if ($total -le 0) { continue }
-            $pct = [math]::Round([double]$d.Free * 100 / $total)
-            $items += Add-Item '磁盘' ($d.Name + ': 剩余空间') ((Format-OpsSize ([double]$d.Free)) + '（' + $pct + '%）') `
+            $free = [double]$d.AvailableFreeSpace
+            $pct = [math]::Round($free * 100 / $total)
+            Add-Item '磁盘' ($d.Name.TrimEnd('\') + ' 剩余空间') ((Format-OpsSize $free) + ' / ' + (Format-OpsSize $total) + '（' + $pct + '%）') `
                 $(if ($pct -lt 8) { 2 } elseif ($pct -lt 18) { 1 } else { 0 }) `
                 $(if ($pct -lt 8) { '剩余空间过小，更新与驱动安装可能失败。' } elseif ($pct -lt 18) { '空间偏紧，建议清理临时文件与旧备份。' } else { '空间充足。' })
         }
     } catch { }
+
 
     $score = 100
     foreach ($it in $items) { if ($it.level -eq 2) { $score -= 12 } elseif ($it.level -eq 1) { $score -= 5 } }

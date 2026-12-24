@@ -132,6 +132,7 @@
 
             /* ── ③ 一键备份 ── */
             let dirInput = null, runLog = null, runBar = null, runState = null;
+            let cancelBtn = null, cancelRequested = false, curRunDir = '';
 
             function drawBackup() {
                 const opts = init.options || [];
@@ -153,7 +154,8 @@
                         </div>
                         <div class="btn-row">
                             <button class="btn primary" data-start>开始备份</button>
-                            <span class="hint">备份会读取系统信息、驱动、软件清单、网络配置等，全部在本机完成，不上传任何数据。</span>
+                            <button class="btn" data-cancel disabled>取消备份</button>
+                            <span class="hint">取消会停止当前备份，并删除已经备份的目录。备份全部在本机完成，不上传任何数据。</span>
                         </div>
                     </div>
                     <div class="card re-run">
@@ -170,6 +172,7 @@
                 runLog = A.$('[data-log]', wrap);
                 runBar = A.$('[data-bar]', wrap);
                 runState = A.$('[data-state]', wrap);
+                cancelBtn = A.$('[data-cancel]', wrap);
 
                 A.$('[data-pick]', wrap).addEventListener('click', async () => {
                     const d = await A.pickPath({ title: '选择备份目录', mode: 'dir', start: dirInput.value || '' });
@@ -187,6 +190,9 @@
                     if (!items.length) { A.toast('至少勾选一项备份内容', 'err'); return; }
                     const btn = A.$('[data-start]', wrap);
                     btn.disabled = true;
+                    cancelRequested = false;
+                    curRunDir = dirInput.value.trim();
+                    cancelBtn.disabled = false;
                     runState.textContent = '正在创建任务…';
                     runLog.innerHTML = '';
                     runBar.style.width = '0%';
@@ -204,11 +210,19 @@
                             },
                             onDone(st) {
                                 btn.disabled = false;
+                                cancelBtn.disabled = true;
                                 if (st.state === 'error') {
-                                    runState.textContent = '失败';
-                                    A.toast('备份失败：' + (st.stage || ''), 'err');
+                                    if (cancelRequested) {
+                                        runState.textContent = '已取消';
+                                        A.toast('已取消备份，本次备份目录已删除', 'info');
+                                    } else {
+                                        runState.textContent = '失败';
+                                        A.toast('备份失败：' + (st.stage || ''), 'err');
+                                    }
+                                    cancelRequested = false;
                                     return;
                                 }
+                                cancelRequested = false;
                                 runState.textContent = '已完成';
                                 runBar.style.width = '100%';
                                 const r = st.result || {};
@@ -231,7 +245,25 @@
                         });
                     } catch (e) {
                         btn.disabled = false;
+                        cancelBtn.disabled = true;
                         runState.textContent = '创建任务失败';
+                        A.toast(e.message, 'err');
+                    }
+                });
+
+                // 取消备份：通知后台停止，并在当前步骤结束后删除本次已备份的目录
+                cancelBtn.addEventListener('click', async () => {
+                    if (!cancelRequested) {
+                        const yes = await A.confirm('取消备份',
+                            '停止当前备份，并删除已经备份的目录？\r\n\r\n' + (curRunDir || '') + '\r\n（本次已生成的文件会一起删除）');
+                        if (!yes) return;
+                        cancelRequested = true;
+                    }
+                    try {
+                        await A.api('/api/reinstall/cancel', { dir: curRunDir });
+                        runState.textContent = '已请求取消，当前步骤结束后删除已备份目录…';
+                        A.toast('已请求取消，稍后自动删除本次备份目录', 'info');
+                    } catch (e) {
                         A.toast(e.message, 'err');
                     }
                 });

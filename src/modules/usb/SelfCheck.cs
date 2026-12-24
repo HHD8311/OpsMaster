@@ -154,7 +154,7 @@ namespace UsbPortMonitor
                 try
                 {
                     WqlEventQuery q = new WqlEventQuery(
-                        "SELECT * FROM __InstanceOperationEvent WITHIN 1 WHERE TargetInstance ISA 'Win32_PnPEntity'");
+                        "SELECT * FROM __InstanceCreationEvent WITHIN 30 WHERE TargetInstance ISA 'Win32_PnPEntity'");
                     using (ManagementEventWatcher w = new ManagementEventWatcher(q))
                     {
                         w.Start();
@@ -166,7 +166,7 @@ namespace UsbPortMonitor
                 catch (Exception ex)
                 {
                     warn++;
-                    sb.AppendLine("[注意] WMI 事件订阅失败（将退化为仅每秒轮询）：" + ex.Message);
+                    sb.AppendLine("[注意] WMI 事件订阅失败（插拔仍可由 1 秒快照差分识别）：" + ex.Message);
                 }
             }
 

@@ -6,15 +6,27 @@
 $script:RegBackupDir = Join-Path $script:DataDir 'regbackup'
 if (-not (Test-Path $script:RegBackupDir)) { New-Item -ItemType Directory -Force -Path $script:RegBackupDir | Out-Null }
 
+# v10.6：PowerShell 默认只挂载 HKLM: / HKCU: 两个驱动器，HKCR: / HKU: / HKCC: 并不存在，
+#        所以选这几个根键时 Test-Path 恒为 False，会误报「注册表项不存在」。这里补齐挂载。
+foreach ($rd in @(@('HKCR', 'HKEY_CLASSES_ROOT'), @('HKU', 'HKEY_USERS'), @('HKCC', 'HKEY_CURRENT_CONFIG'))) {
+    try {
+        if (-not (Get-PSDrive -Name $rd[0] -ErrorAction SilentlyContinue)) {
+            New-PSDrive -Name $rd[0] -PSProvider Registry -Root $rd[1] -Scope Global -ErrorAction Stop | Out-Null
+        }
+    } catch {
+        Write-SrvLog "挂载注册表根键 $($rd[0]) 失败：$($_.Exception.Message)" 'WARN'
+    }
+}
+
 function ConvertTo-ProviderPath([string]$p) {
-    if ([string]::IsNullOrWhiteSpace($p)) { return 'HKLM:\' }
+    if ([string]::IsNullOrWhiteSpace($p)) { return 'HKLM:' }
     $t = $p.Trim()
     $t = $t -replace '^HKEY_LOCAL_MACHINE', 'HKLM' -replace '^HKEY_CURRENT_USER', 'HKCU' -replace '^HKEY_CLASSES_ROOT', 'HKCR' -replace '^HKEY_USERS', 'HKU' -replace '^HKEY_CURRENT_CONFIG', 'HKCC'
     $t = $t -replace '^(HKLM|HKCU|HKCR|HKU|HKCC):', '$1'
     if ($t -match '^(HKLM|HKCU|HKCR|HKU|HKCC)\\?(.*)$') {
-        $rest = $matches[2]
-        if (-not $rest.StartsWith('\')) { $rest = '\' + $rest }
-        return $matches[1] + ':' + $rest
+        $rest = $matches[2].Trim('\')
+        if ($rest -eq '') { return $matches[1] + ':' }          # 根键统一成 HKCU: 形式（带反斜杠在部分根键上 Test-Path 会失败）
+        return $matches[1] + ':\' + $rest
     }
     throw "注册表路径不合法：$p（应以 HKLM / HKCU / HKCR / HKU / HKCC 开头）"
 }
@@ -54,12 +66,13 @@ Register-Route 'GET' '/api/reg/keys' {
     param($ctx)
     $raw = Q $ctx 'path' 'HKLM:\'
     $pp = ConvertTo-ProviderPath $raw
-    if (-not (Test-Path -LiteralPath $pp)) { throw "注册表项不存在：$raw" }
+    if (-not (Test-Path -LiteralPath $pp)) { throw "注册表项不存在：$pp" }
 
     $subkeys = @()
     try {
-        foreach ($k in (Get-ChildItem -LiteralPath $pp -ErrorAction Stop)) {
-            $subkeys += [pscustomobject]@{ name = $k.PSChildName; path = (ConvertTo-RegPath $k.Name); hasChildren = $false }
+        foreach ($k in (Get-ChildItem -LiteralPath $pp -ErrorAction SilentlyContinue)) {
+            # path 统一成 HKxx:\Sub 形式，前端地址栏和“上一级/子项点击”都用它，避免出现 HKCU 这种不带冒号的写法
+            $subkeys += [pscustomobject]@{ name = $k.PSChildName; path = (ConvertTo-ProviderPath $k.Name); hasChildren = $false }
         }
     } catch { }
 
@@ -81,16 +94,19 @@ Register-Route 'GET' '/api/reg/keys' {
         }
     } catch { }
 
-    $regPath = (ConvertTo-RegPath $pp).TrimEnd('\')
+    # 展示用路径：根键 HKCU:\ ；子项 HKCU:\Software
+    $dispPath = $pp
+    if ($pp -match '^[A-Z]+:$') { $dispPath = $pp + '\' }
     $parent = $null
-    $segs = $regPath -split '\\'
-    if ($segs.Count -gt 1) {
-        if ($segs.Count -eq 2) { $parent = $segs[0] }
-        else { $parent = ($segs[0..($segs.Count - 2)] -join '\') }
+    if ($dispPath -match '^([A-Z]+):\\(.+)$') {
+        $rest = $matches[2].TrimEnd('\')
+        if ($rest -eq '') { $parent = $null }
+        elseif ($rest.Contains('\')) { $parent = $matches[1] + ':\' + $rest.Substring(0, $rest.LastIndexOf('\')) }
+        else { $parent = $matches[1] + ':\' }
     }
 
     return OkJson ([pscustomobject]@{
-            path = $regPath; display = $pp; parent = $parent
+            path = $dispPath; display = $pp; parent = $parent
             subkeys = @($subkeys); values = @($values)
             valueCount = @($values).Count; subkeyCount = @($subkeys).Count
         })
@@ -118,7 +134,7 @@ Register-Route 'POST' '/api/reg/newkey' {
     if (Test-Path -LiteralPath $target) { throw "子项已存在：$name" }
     $backup = Backup-RegKey $pp '新建子项'
     New-Item -Path $target -Force -ErrorAction Stop | Out-Null
-    return OkJson ([pscustomobject]@{ path = (ConvertTo-RegPath $target); backup = $backup })
+    return OkJson ([pscustomobject]@{ path = (ConvertTo-ProviderPath $target); backup = $backup })
 }
 
 Register-Route 'POST' '/api/reg/setvalue' {
@@ -150,7 +166,7 @@ Register-Route 'POST' '/api/reg/setvalue' {
         default { $value = $data }
     }
     New-ItemProperty -LiteralPath $pp -Name $name -Value $value -PropertyType $map[$type] -Force -ErrorAction Stop | Out-Null
-    return OkJson ([pscustomobject]@{ path = (ConvertTo-RegPath $pp); name = $(if ($name -eq '') { '(默认)' } else { $name }); type = $type; backup = $backup })
+    return OkJson ([pscustomobject]@{ path = (ConvertTo-ProviderPath $pp); name = $(if ($name -eq '') { '(默认)' } else { $name }); type = $type; backup = $backup })
 }
 
 Register-Route 'POST' '/api/reg/delvalue' {
@@ -177,7 +193,7 @@ Register-Route 'POST' '/api/reg/delkey' {
     if (-not (Test-Path -LiteralPath $pp)) { throw "注册表项不存在：$path" }
     $backup = Backup-RegKey $pp '删除子项'
     Remove-Item -LiteralPath $pp -Recurse -Force -ErrorAction Stop
-    return OkJson ([pscustomobject]@{ removed = $true; path = (ConvertTo-RegPath $pp); backup = $backup })
+    return OkJson ([pscustomobject]@{ removed = $true; path = (ConvertTo-ProviderPath $pp); backup = $backup })
 }
 
 Register-Route 'GET' '/api/reg/search' {
@@ -204,7 +220,7 @@ Register-Route 'GET' '/api/reg/search' {
 
         if ($mode -eq 'name' -or $mode -eq 'all') {
             if ($item.PSChildName -like "*$q*") {
-                $results += [pscustomobject]@{ type = 'key'; path = (ConvertTo-RegPath $item.Name); name = $item.PSChildName; data = '' }
+                $results += [pscustomobject]@{ type = 'key'; path = (ConvertTo-ProviderPath $item.Name); name = $item.PSChildName; data = '' }
             }
         }
         if ($mode -eq 'value' -or $mode -eq 'data' -or $mode -eq 'all') {
@@ -214,9 +230,9 @@ Register-Route 'GET' '/api/reg/search' {
                     $val = ''
                     try { $val = ConvertFrom-RegValue $item.GetValue($n) $item.GetValueKind($n).ToString() } catch { }
                     if ($mode -eq 'value' -or $mode -eq 'all') {
-                        if ($n -like "*$q*") { $results += [pscustomobject]@{ type = 'value'; path = (ConvertTo-RegPath $item.Name); name = $(if ($n -eq '') { '(默认)' } else { $n }); data = $val } }
+                        if ($n -like "*$q*") { $results += [pscustomobject]@{ type = 'value'; path = (ConvertTo-ProviderPath $item.Name); name = $(if ($n -eq '') { '(默认)' } else { $n }); data = $val } }
                     } elseif ($mode -eq 'data' -and $val -like "*$q*") {
-                        $results += [pscustomobject]@{ type = 'value'; path = (ConvertTo-RegPath $item.Name); name = $(if ($n -eq '') { '(默认)' } else { $n }); data = $val }
+                        $results += [pscustomobject]@{ type = 'value'; path = (ConvertTo-ProviderPath $item.Name); name = $(if ($n -eq '') { '(默认)' } else { $n }); data = $val }
                     }
                 }
             } catch { }

@@ -151,6 +151,12 @@
                 try {
                     data = await A.api('/api/reg/keys?path=' + encodeURIComponent(path));
                 } catch (e) {
+                    // v10.6：读取失败时把计数和右侧列表一起清空，避免出现「子项 12 个 + 报错」这种前后矛盾的显示
+                    A.$('#skCount', left).textContent = '—';
+                    A.$('#vlCount', right).textContent = '—';
+                    A.$('#valHost', right).innerHTML = '<div class="empty">路径无效，未读取到内容</div>';
+                    A.$('#regInfo', right).textContent = '当前项：' + path + '（读取失败）';
+                    data = null;
                     A.$('#skList', left).innerHTML = `<div class="notice err" style="margin:6px">${A.esc(e.message)}</div>`;
                     return;
                 }
@@ -175,9 +181,14 @@
                 const box = A.h('<div></div>');
                 list.appendChild(box);
                 function paint(q) {
-                    box.innerHTML = data.subkeys.filter(s => !q || s.name.toLowerCase().includes(q.toLowerCase())).map(s =>
+                    // v10.6：HKCR 这类根键有五千多个子项，全部塞进 DOM 会让页面卡住，这里只渲染前 500 个
+                    const MAX = 500;
+                    const all = data.subkeys.filter(s => !q || s.name.toLowerCase().includes(q.toLowerCase()));
+                    const part = all.slice(0, MAX);
+                    box.innerHTML = (part.map(s =>
                         `<div class="tree-item" data-p="${A.esc(s.path)}"><span class="ic">${A.icon('folder', 13)}</span><span style="flex:1;overflow:hidden;text-overflow:ellipsis">${A.esc(s.name)}</span>${A.icon('chevron', 12)}</div>`
-                    ).join('') || '<div class="empty">没有匹配的子项</div>';
+                    ).join('') || '<div class="empty">没有匹配的子项</div>')
+                        + (all.length > MAX ? `<div class="hint" style="padding:6px 2px">共 ${all.length} 个子项，仅显示前 ${MAX} 个，可用上方输入框筛选</div>` : '');
                     A.$$('.tree-item', box).forEach(it => it.addEventListener('click', () => load(it.dataset.p)));
                 }
                 filter.addEventListener('input', () => paint(filter.value.trim()));

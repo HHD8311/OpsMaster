@@ -26,8 +26,31 @@ function Get-TreeStat([string]$path) {
     return $r
 }
 
-function Add-WRecord($r) {
+# 快速删除整棵目录（robocopy 空目录镜像 + 多线程，参考 FastCopy；失败再退回 Remove-Item）
+function Remove-TreeFast([string]$path) {
+    if ([string]::IsNullOrWhiteSpace($path)) { return }
+    if (-not (Test-Path -LiteralPath $path)) { return }
+    $empty = Join-Path $env:TEMP ('opsempty_' + [Guid]::NewGuid().ToString('N'))
     try {
+        New-Item -ItemType Directory -Force -Path $empty | Out-Null
+        $psi = New-Object System.Diagnostics.ProcessStartInfo
+        $psi.FileName = 'robocopy.exe'
+        $psi.Arguments = "`"$empty`" `"$path`" /MIR /MT:32 /R:1 /W:1 /NFL /NDL /NP /NJH /NJS"
+        $psi.UseShellExecute = $false
+        $psi.CreateNoWindow = $true
+        $psi.RedirectStandardOutput = $true
+        $psi.RedirectStandardError = $true
+        $p = [System.Diagnostics.Process]::Start($psi)
+        $p.WaitForExit(900000) | Out-Null
+    } catch { } finally {
+        try { Remove-Item -LiteralPath $empty -Recurse -Force -ErrorAction SilentlyContinue } catch { }
+    }
+    if (Test-Path -LiteralPath $path) {
+        try { Remove-Item -LiteralPath $path -Recurse -Force -ErrorAction SilentlyContinue } catch { }
+    }
+}
+
+function Add-WRecord($r) {    try {
         $line = $r.time + "`t" + $r.id + "`t" + $r.name + "`t" + $r.from + "`t" + $r.to + "`t" + $r.raw + "`t" +
                 $r.mode + "`t" + $(if ($r.junction) { '1' } else { '0' }) + "`t" + $r.status
         [IO.File]::AppendAllText($script:FolderRecordFile, $line + "`r`n", $script:Utf8)
@@ -123,7 +146,7 @@ function Invoke-FolderMigrate {
     Set-Stage '复制文件' 8
     $psi = New-Object System.Diagnostics.ProcessStartInfo
     $psi.FileName = 'robocopy.exe'
-    $copyArgs = "`"$from`" `"$dst`" /E /COPY:DAT /DCOPY:T /XJ /R:1 /W:1 /NFL /NDL /NP /NJH /NJS"
+    $copyArgs = "`"$from`" `"$dst`" /E /COPY:DAT /DCOPY:T /XJ /R:1 /W:1 /MT:32 /NFL /NDL /NP /NJH /NJS"
     if ($merge) { $copyArgs += ' /XC /XN /XO' }   # 合并模式：已存在的同名文件一律保留目标那份
     $psi.Arguments = $copyArgs
     $psi.UseShellExecute = $false
@@ -179,8 +202,7 @@ function Invoke-FolderMigrate {
     $junction = $false
     if ($mode -eq 'junction' -or $mode -eq 'both') {
         Set-Stage '清理原位置' 82
-        try { Remove-Item -LiteralPath $from -Recurse -Force -ErrorAction Stop }
-        catch { Add-Log ("原位置部分文件被占用：" + $_.Exception.Message) 'warn' }
+        Remove-TreeFast $from
         if (-not (Test-Path -LiteralPath $from)) {
             Set-Stage '创建 Junction' 88
             $jr = Invoke-Capture 'cmd.exe' ("/c mklink /J `"$from`" `"$dst`"") 30000
@@ -195,8 +217,7 @@ function Invoke-FolderMigrate {
         }
     } else {
         Set-Stage '清理原位置' 85
-        try { Remove-Item -LiteralPath $from -Recurse -Force -ErrorAction SilentlyContinue }
-        catch { Add-Log '原位置部分文件未能删除（不影响已迁移数据）' 'warn' }
+        Remove-TreeFast $from
     }
 
     $rec = [pscustomobject]@{
@@ -243,7 +264,7 @@ function Invoke-FolderRollback {
     $srcStat = Get-TreeStat $to
     $psi2 = New-Object System.Diagnostics.ProcessStartInfo
     $psi2.FileName = 'robocopy.exe'
-    $psi2.Arguments = "`"$to`" `"$from`" /E /COPY:DAT /DCOPY:T /XJ /R:1 /W:1 /NFL /NDL /NP /NJH /NJS"
+    $psi2.Arguments = "`"$to`" `"$from`" /E /COPY:DAT /DCOPY:T /XJ /R:1 /W:1 /MT:32 /NFL /NDL /NP /NJH /NJS"
     $psi2.UseShellExecute = $false
     $psi2.CreateNoWindow = $true
     $psi2.RedirectStandardOutput = $true
@@ -281,7 +302,7 @@ function Invoke-FolderRollback {
     }
 
     Set-Stage '删除新位置' 88
-    try { Remove-Item -LiteralPath $to -Recurse -Force -ErrorAction SilentlyContinue } catch { Add-Log '新位置部分文件被占用，未删除' 'warn' }
+    Remove-TreeFast $to
 
     # 任务参数是 JSON 反序列化对象，直接赋新值可能不可写，这里重建一条记录再回写
     $rec2 = [pscustomobject]@{
@@ -338,7 +359,7 @@ function Invoke-FolderProfile {
     Set-Stage '复制用户配置（robocopy /COPYALL）' 8
     $psi = New-Object System.Diagnostics.ProcessStartInfo
     $psi.FileName = 'robocopy.exe'
-    $psi.Arguments = "`"$profile`" `"$dst`" /E /COPYALL /DCOPY:T /XJ /R:1 /W:1 /NFL /NDL /NP /NJH /NJS"
+    $psi.Arguments = "`"$profile`" `"$dst`" /E /COPYALL /DCOPY:T /XJ /R:1 /W:1 /MT:32 /NFL /NDL /NP /NJH /NJS"
     $psi.UseShellExecute = $false
     $psi.CreateNoWindow = $true
     $psi.RedirectStandardOutput = $true

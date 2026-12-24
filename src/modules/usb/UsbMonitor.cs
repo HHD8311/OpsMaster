@@ -526,11 +526,11 @@ namespace UsbPortMonitor
         private readonly AutoResetEvent wake = new AutoResetEvent(false);
         private volatile bool running = true;
         private volatile bool paused = false;
+        private volatile bool hidden = false;   // 切换到其它模块时暂停轮询，避免后台空转
         // 初始为 true：保证“第一次扫描”一定是建立基线（不产生接入/告警）。
         // 否则在启动较慢时，后台线程可能在 OnShown 之前就完成首次扫描，把现有设备全部误报为“新接入”。
         private volatile bool baselineReset = true;
         private Thread worker;
-        private ManagementEventWatcher watcher;
 
         private readonly object eventLock = new object();
         private readonly Dictionary<string, DateTime> recentlyLogged =
@@ -1383,15 +1383,9 @@ namespace UsbPortMonitor
             worker.IsBackground = true;
             worker.Start();
 
-            try
-            {
-                WqlEventQuery query = new WqlEventQuery(
-                    "SELECT * FROM __InstanceOperationEvent WITHIN 1 WHERE TargetInstance ISA 'Win32_PnPEntity'");
-                watcher = new ManagementEventWatcher(query);
-                watcher.EventArrived += OnDeviceEvent;
-                watcher.Start();
-            }
-            catch { }
+            // v10.6：不再订阅 WMI __InstanceOperationEvent（WITHIN 1 会每秒全量枚举一遍
+            //        Win32_PnPEntity，长时间运行会把 WMI 服务拖满，任务管理器/资源管理器
+            //        跟着卡死）。插拔识别改由下方的 1 秒快照差分完成，效果一样但开销极低。
         }
 
         private void WorkerLoop()
@@ -1400,69 +1394,10 @@ namespace UsbPortMonitor
             {
                 wake.WaitOne(ScanIntervalMs);
                 if (!running) break;
-                if (paused) continue;
+                if (paused || hidden) continue;
                 while (wake.WaitOne(0)) { }
                 DoScan();
             }
-        }
-
-        private void OnDeviceEvent(object sender, EventArrivedEventArgs args)
-        {
-            if (!running || paused) return;
-            try
-            {
-                if (args.NewEvent == null) return;
-                ManagementPath classPath = null;
-                try { classPath = args.NewEvent.ClassPath; } catch { }
-                if (classPath == null) return;
-
-                string cls = classPath.ClassName;
-                bool? isAdd = null;
-                if (cls.IndexOf("Creation", StringComparison.OrdinalIgnoreCase) >= 0) isAdd = true;
-                else if (cls.IndexOf("Deletion", StringComparison.OrdinalIgnoreCase) >= 0) isAdd = false;
-                if (isAdd == null) return;
-
-                // 启动基线尚未建立完成时，WMI 会把已有设备（含根集线器）当作“接入”事件上报。
-                // 这里对“创建”类事件直接忽略（不写日志、不计数、不告警）；“移除”类事件照常处理。
-                if (isAdd.Value && baselineReset)
-                {
-                    wake.Set();
-                    return;
-                }
-
-                ManagementBaseObject target = args.NewEvent["TargetInstance"] as ManagementBaseObject;
-                UsbDevice dev = BuildDevice(target);
-                if (dev == null) return;
-
-                bool add = isAdd.Value;
-                string key = (add ? "A:" : "R:") + dev.InstanceId;
-                lock (eventLock)
-                {
-                    DateTime last;
-                    if (recentlyLogged.TryGetValue(key, out last) && (DateTime.Now - last).TotalSeconds < 3)
-                    {
-                        wake.Set();
-                        return;
-                    }
-                    recentlyLogged[key] = DateTime.Now;
-                }
-                PostUi(delegate { LogDeviceEvent(dev, add); });
-                // WMI 事件能捕捉到定时扫描漏掉的快速重连，这里也作为“接入”计数来源
-                if (add)
-                {
-                    PostUi(delegate { CheckUnstableAfterAdd(dev); });
-                    PostUi(delegate { HighlightAddedFromEvent(dev); });
-                    // v6.8：托盘气泡提醒（窗口最小化到托盘时也能知道有设备接入）
-                    try
-                    {
-                        string nm = dev.Name == null ? "USB 设备" : dev.Name;
-                        Fusion.Tray2.Tip("有 USB 设备接入", nm);
-                    }
-                    catch { }
-                }
-            }
-            catch { }
-            wake.Set();
         }
 
         private void DoScan()
@@ -2515,11 +2450,26 @@ namespace UsbPortMonitor
             SetMonitoring(true);
         }
 
+        // v10.6：模块被切走（Visible=false）时停止每秒扫描，切回来再重新建立基线，
+        //        这样 USB 值守页常驻着也不会一直占 CPU。
+        protected override void OnVisibleChanged(EventArgs e)
+        {
+            base.OnVisibleChanged(e);
+            hidden = !Visible;
+            if (hidden)
+            {
+                baselineReset = true;
+            }
+            else if (running)
+            {
+                baselineReset = true;
+                wake.Set();
+            }
+        }
+
         protected override void OnFormClosing(FormClosingEventArgs e)
         {
             running = false;
-            try { if (watcher != null) { watcher.Stop(); watcher.Dispose(); } }
-            catch { }
             try { wake.Set(); }
             catch { }
             if (!paused) AppendLog("监听程序退出", CGray);

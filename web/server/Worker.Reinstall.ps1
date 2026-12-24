@@ -47,10 +47,17 @@ function Invoke-ReinstallBackup {
     $fail = New-Object System.Collections.ArrayList
     $i = 0
     $total = [Math]::Max(1, $items.Count)
+    $cancelFlag = Join-Path ([IO.Path]::GetTempPath()) 'opsmaster_reinstall_cancel.flag'
 
     foreach ($it in $items) {
         $i++
         $pct = [int](5 + 85 * ($i - 1) / $total)
+        if (Test-Path -LiteralPath $cancelFlag) {
+            Add-Log '已收到取消请求：停止后续项目，并删除本次已备份的目录' 'warn'
+            try { Remove-Item -LiteralPath $cancelFlag -Force -ErrorAction SilentlyContinue } catch { }
+            Remove-TreeFast $dir
+            throw '已取消备份（本次备份目录已删除）'
+        }
         switch ($it) {
             'system' {
                 Set-Stage '采集系统信息' $pct
@@ -289,6 +296,12 @@ function Invoke-ReinstallBackup {
     }
 
     # ── 生成清单与还原说明 ──
+    if (Test-Path -LiteralPath $cancelFlag) {
+        Add-Log '已收到取消请求：删除本次已备份的目录' 'warn'
+        try { Remove-Item -LiteralPath $cancelFlag -Force -ErrorAction SilentlyContinue } catch { }
+        Remove-TreeFast $dir
+        throw '已取消备份（本次备份目录已删除）'
+    }
     Set-Stage '生成重装备份清单' 94
     $md = New-Object System.Text.StringBuilder
     [void]$md.AppendLine('# 重装系统 备份清单')

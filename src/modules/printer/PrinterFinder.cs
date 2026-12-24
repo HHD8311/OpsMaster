@@ -2858,11 +2858,18 @@ exit 0
             string seg;
             NetScan.GetScanHosts(out seg);
             _txtSeg.Text = seg;
+            // 网段框保持可编辑：可填 192.168.1 / 192.168.1.0/24 / 192.168.1.10-192.168.1.90，留空按本机网段扫描
+            System.Windows.Forms.ToolTip segTip = new System.Windows.Forms.ToolTip();
+            segTip.SetToolTip(_txtSeg, "可填写：192.168.1 、192.168.1.0/24 、192.168.1.10-192.168.1.90\r\n留空或填写无效时，自动扫描本机所在网段");
+            _txtSeg.Enter += delegate { _txtSeg.SelectAll(); };
             Load += delegate
             {
                 string s2;
                 List<string> hosts = NetScan.GetScanHosts(out s2);
-                _txtSeg.Text = s2 + "    (共 " + hosts.Count + " 个地址)";
+                // 只在用户没有改动过时填入本机网段，避免覆盖手工填写的网段
+                if (_txtSeg.Text == s2 || _txtSeg.Text.Length == 0 || _txtSeg.Text.StartsWith("正在获取"))
+                    _txtSeg.Text = s2;
+                SetStatus("本机网段：" + s2 + "（共 " + hosts.Count + " 个地址，可在左侧框内修改）");
             };
         }
 
@@ -3192,8 +3199,8 @@ exit 0
             List<string> self = SelfIps();
             int removed = hosts.RemoveAll(delegate(string s) { return self.Contains(s); });
 
-            _txtSeg.Text = segText + "    (共 " + hosts.Count + " 个地址" +
-                (removed > 0 ? "，已排除本机" : "") + ")";
+            // 不覆盖用户填写的网段，只在自动探测时回填本机网段（保持输入框可编辑）
+            if (!manual) _txtSeg.Text = segText;
 
             _results.Clear();
             _lv.Items.Clear();

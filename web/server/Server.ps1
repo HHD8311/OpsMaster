@@ -18,7 +18,7 @@ $script:Utf8 = New-Object System.Text.UTF8Encoding($false)
 $script:ServerLogPath = Join-Path $script:LogDir 'server.log'
 $script:PidPath = Join-Path $script:LogDir 'server.pid'
 $script:StartedAt = Get-Date
-$script:Version = '10.3'
+$script:Version = '10.6'
 
 # 提速：放宽每主机连接数，联网检索/更新检查等请求可复用连接（默认 2 会排队）
 try {

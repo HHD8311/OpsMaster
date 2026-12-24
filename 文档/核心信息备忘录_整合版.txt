@@ -1,12 +1,131 @@
 ﻿========================================================
-  运维总管 OpsMaster v10.3 · 核心信息备忘录（十三模块整合版）
-  整理：2026-12-24 11:50
-  工程：D:\豆包项目\Windows\运维总管   exe：运维总管 OpsMaster v10.3.exe
+  运维总管 OpsMaster v10.6 · 核心信息备忘录（十三模块整合版）
+  整理：2026-12-24 23:25
+  工程：D:\豆包项目\Windows\运维总管   exe：运维总管 OpsMaster v10.6.exe
   英文名：OpsMaster（程序内统一显示；exe 文件名、窗口标题、程序集版本一并同步）
   说明：本文件把 文档\ 下各模块备忘录合并为一份主档；
         各模块细节仍保留在 核心信息备忘录_<模块名>.txt，便于单模块改版时对照。
         各模块标题后的「来源」是历史出处，对应上游目录已删除，代码现在就在本工程 src\modules 下。
 ========================================================
+
+┌───────────────────────────────────────────────────────────────┐
+│ 零之零之前十六、v10.6 变更清单（2026-12-24，六项稳定性/性能）  │
+└───────────────────────────────────────────────────────────────┘
+
+一、资源管理器卡死根治（src\modules\usb\UsbMonitor.cs）★重点
+  1. 原因：USB 值守订阅了 WMI 事件 __InstanceOperationEvent WITHIN 1 WHERE TargetInstance ISA 'Win32_PnPEntity'，
+     WMI 每秒把全部 PnP 设备（数百个）枚举一遍；模块切走后订阅仍在，长时间运行把 Winmgmt 拖满，
+     任务管理器/资源管理器（大量走 WMI/Shell 通知）随之卡死。
+  2. 处理：删掉 WMI 事件订阅与 OnDeviceEvent，插拔识别只靠每 1 秒的 ScanDevices() 快照差分（行为一致，开销极低）；
+     新增 hidden 标志 + OnVisibleChanged：切到其它模块即暂停扫描，切回时 baselineReset 重建基线（不会误报插拔）。
+  3. SelfCheck.cs 的自检订阅也从 WITHIN 1 改为 __InstanceCreationEvent WITHIN 30（只测能否订阅，不再高频轮询）。
+
+二、网页版文字显示不全（web\assets\app.css）
+  1. .mod-desc 去掉 -webkit-line-clamp:2 + overflow:hidden（浏览器「最小字号」或缩放时行高被挤压，中文下半截被裁掉），
+     改为正常换行 + overflow:visible；.mod-card 高度 104px → min-height:104px（跟随内容自适应），align-items:flex-start。
+  2. .tool-card 同样改 min-height:74px；.tool-card em 允许换行、11px → 11.5px；.mod-desc 11px → 12px。
+  3. .hero 固定 112px → min-height:112px；.hero-tags 不再 nowrap + ellipsis（模块名不再被截成「…」）。
+
+三、exe 暗色模式系统修复页（src\modules\repair\MainForm.cs）
+  1. ClrBg/ClrPrimary 等 static readonly 改为属性实时读取 Fusion.Pal（原来首次加载后切主题不更新，仍是浅色底）。
+  2. 中性按钮底色 Color.White → Fusion.Pal.Btn（深色下为 #262A33），文字 Pal.Text；主按钮仍为琥珀金/红底白字。
+  3. 任务树补 ForeColor=Pal.Text、LineColor=Pal.Line；分组标题、敏感/谨慎项颜色改走主题（Tone(浅,深)）。
+  4. 日志行颜色新增深色配色；ProgressBar 换成自绘 FlatProgress（深色下不再出现刺眼白条）；HelpForm 同步主题化。
+
+四、网页版体检失效 + 两个版本体检提速（web\server\Api.Tools.ps1、web\assets\modules\tools.js、src\OpsTools.cs）
+  1. 失效原因：体检完成后用 window.open 在 await 之后打开报告，被浏览器拦截 → 看起来「点了没反应」。
+     改为体检完成后弹「体检完成」结果窗（评分 + 正常/注意/异常），点「打开体检报告」再用用户点击打开（不会被拦）。
+  2. 网页版体检不再用 CIM 命令（Get-SmbShare / Get-Printer / Get-NetIPConfiguration / Test-Connection）：
+     本机 WinRM 未启动时每条要等 40 秒左右。改为注册表读共享与已装打印机、.NET NetworkInterface + Ping 测网关、
+     .NET DriveInfo 读磁盘。实测 85.7 秒 → 0.52~0.64 秒。
+  3. 共享环境体检 /api/share/health 同步改造：445 端口用 TcpClient 探测、网络位置/防火墙改 DCOM WMI
+     （MSFT_NetConnectionProfile / MSFT_NetFirewallRule）、自定义共享读注册表；实测 43 秒 → 1.2 秒。
+  4. exe 版：服务状态只查一次（原来 LanmanServer/Spooler 各查两遍）、Ping 超时 1200ms → 700ms、
+     报告改为结论先出后由后台线程打开浏览器（不再挡在弹窗前面）。
+
+五、版本：10.6.0.0 / v10.6 / build.ps1 / 界面预览（首页、首页_深色、系统修复、系统修复_深色）/
+  index.html ?v=10.6 / app.js VERSION / Server.ps1 10.6 / README / 本备忘录。
+
+┌───────────────────────────────────────────────────────────────┐
+│ 零之零之前十五、v10.5 变更清单（2026-12-24，智能问答接豆包/千问）│
+└───────────────────────────────────────────────────────────────┘
+
+一、对话提供方（exe：src\modules\assistant\AssistantOnline.cs）
+  1. 配置项扩为 provider = auto / doubao / qwen / custom，默认 auto（老配置无 provider 时按 auto 处理，行为不变）。
+  2. 豆包 https://ark.cn-beijing.volces.com/api/v3/chat/completions（Bearer 火山方舟 ARK Key，
+     默认模型 doubao-seed-1-6-flash-250828）；千问 https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions
+     （Bearer 阿里云百炼 DashScope Key，默认模型 qwen-flash）；两家模型名均可在界面改。
+  3. Ask()：按 provider 拼出候选通道（没填密钥的跳过）依次尝试，成功即返回并记 LastLabel；
+     全部失败 → InvokeWebSearch（必应 RSS 免密钥检索）兜底，回答里注明失败原因。
+  4. 配置保存 data\智能问答联网.ini：enabled / provider / doubao_key / doubao_model / qwen_key / qwen_model /
+     endpoint / key / model（后三项是原有的自定义接口，保留兼容）。
+  5. 顶栏胶囊只显示提供方（宽度有限）：自动 · 豆包 → 千问 / 豆包 · 免费模型 / 千问 · 未填密钥 等；
+     回答气泡脚注显示本次实际提供方与模型名。
+
+二、联网设置窗口（同文件 OnlineSettingsForm）
+  1. 尺寸 660x566；「对话提供方」下拉（自动 / 豆包 / 千问 / 自定义）+ 三组「API Key + 模型名称」+ 自定义接口地址/模型/密钥。
+  2. 密钥框用 ● 掩码，回车不清空；预填已保存的模型名与密钥；保存/测试都写同一份配置（测试先落盘再连通性验证）。
+  3. 按钮统一改成与应用一致的扁平按钮（主按钮琥珀金），深浅主题都清晰。
+
+三、暗色模式标题条（src\Fusion.cs GlassBar）
+  1. 原来固定 Color.FromArgb(250,251,252) 近白底，深色主题下标题（Pal.Text 浅色）几乎看不见；
+     改为 Pal.IsDark ? (30,33,40) : (250,251,252)，浅色下与原来完全一致。
+  2. 顺带修复弹窗按钮在深色下「深底深字」的问题（见上一条按钮改动）。
+
+四、网页版（web\server\Api.Assistant.ps1、web\assets\modules\assistant.js）
+  1. online.json 增加 provider / doubaoKey / doubaoModel / qwenKey / qwenModel；GET/POST /api/assistant/online/config
+     返回 provider、providerLabel、label、hasDoubaoKey、hasQwenKey，密钥只回布尔值不回明文。
+  2. 新增 Get-OnlineLabel（标签文案）、Get-OnlineCands（按 provider 拼候选通道）；Invoke-OnlineChat 改为
+     Invoke-OnlineChat $messages $endpoint $key $model [timeout]，不再依赖全局配置。
+  3. /api/assistant/online/ask：候选通道逐个尝试，成功返回 model = "豆包 · xxx"；全部失败 → 必应检索兜底并附失败原因。
+  4. /api/assistant/online/test：测第一个候选通道；显式选了某家但没填密钥时给出对应提示。
+  5. 前端设置弹窗同步三组字段 + 提供方下拉；对话区底部状态文字改为读 label（自动 · 豆包 → 千问 等）；
+     「恢复默认」重置 provider=auto 并清空两家密钥。
+
+五、版本：10.5.0.0 / v10.5 / build.ps1 / auto_build.ps1 / index.html ?v=10.5 / app.js VERSION / Server.ps1 10.5 /
+  自检 / 关于窗口 / README / 本备忘录。
+
+┌───────────────────────────────────────────────────────────────┐
+│ 零之零之前十四、v10.4 变更清单（2026-12-24，六项体验修正）    │
+└───────────────────────────────────────────────────────────────┘
+
+一、目录管家（src\modules\folder\FolderUi.cs）
+  1. 磁盘空间卡片：DriveCard 加手型光标与 Click → FsCore.Open(盘符)，单击卡片直接打开对应盘符；
+     底部提示补充「点击磁盘卡片可直接打开该盘符」。
+  2. 目录大小自动统计：进入空间总览后 Load 事件触发一次 ReloadFolders(true)；
+     结果逐项写入 data\目录大小缓存.tsv（路径 / 字节 / 文件数），启动时先读缓存显示，再后台重算。
+     网页版 folder.js 同步：进入页面若存在 size<0 的目录，自动调用 /api/folder/size 统计并刷新。
+
+二、复制 / 删除提速（src\modules\folder\FolderCore.cs）
+  1. FsCore.CopyTree 改为多线程并发实现：先枚举源目录（跳过 Junction、合并模式跳过同名），
+     再用 Parallel.ForEach 开 2~8 个并发流复制，保留创建/修改时间与属性；进度按 400ms 节流回调，取消用 CancellationToken。
+  2. FsCore.DeleteTree 改为多线程并发删除：并行删文件（只读先清属性），目录按路径深度由深到浅删除；保留 Junction 只删链接本身。
+  3. 实测：721 个文件 / 1.5 MB 复制 311ms、删除 93ms。
+  4. 网页版 Worker.Folder.ps1：所有 robocopy 加 /MT:32；新增 Remove-TreeFast（robocopy 空目录镜像多线程快删，
+     失败回退 Remove-Item），迁移、回滚、Profile 迁移的旧目录/新目录清理全部改走快删。
+
+三、打印雷达（src\modules\printer\PrinterFinder.cs）
+  1. 扫描网段输入框保持用户输入：StartScan 不再写入「网段 + (共 N 个地址)」，只在自动探测时回填本机网段；
+  2. Load 时若用户未改过再填本机网段，并给出「本机网段：…（共 N 个地址，可在左侧框内修改）」提示；
+  3. 增加输入框提示（可填 192.168.1 / 192.168.1.0/24 / 起止 IP）与聚焦全选，方便直接改。
+
+四、关于窗口（src\Update2.cs）
+  1. 说明文字高度 168 → 152，GitHub 链接 y=214 → 220 并 BringToFront，彻底避开说明文字背景遮挡；
+  2. 截图复检：链接完整显示、可点击。
+
+五、重装方案一键备份（src\modules\reinstall\ReinstallPlan.cs）
+  1. 右上「导出方案 / 数据目录」改为右侧停靠的 FlowLayoutPanel，窗口宽度未确定时不再被裁到可视区外。
+  2. 备份行重排：开始备份 / 取消备份 / 备份到 / 路径 / 自定义位置… / 打开；由 optsCard.Resize 按实际宽度重排，
+     修正原来用 optsCard.Width（构建时为 0）导致输入框宽度为负、按钮互相遮挡的问题。
+  3. 自定义位置：PickDir 选择存放根目录并写入 data\重装方案\备份位置.txt，下次默认沿用；
+     本次仍在根目录下新建 重装备份_计算机_时间 子目录，避免覆盖旧备份；备份记录同时列出默认与自定义位置。
+  4. 取消备份：运行中可点「取消备份」，二次确认后置取消标记；后台在当前项目结束后停止，不再生成清单，
+     随后自动删除本次已备份的目录，状态栏与日志给出删除结果。
+  5. 网页版同步：reinstall.js 增加「取消备份」按钮；Api.Reinstall.ps1 新增 POST /api/reinstall/cancel（写临时取消标记）；
+     Worker.Reinstall.ps1 每个备份项前与生成清单前检查标记，命中则 Remove-TreeFast 删除本次备份目录并结束任务。
+
+六、版本：10.4.0.0 / v10.4 / build.ps1 / auto_build.ps1 / index.html ?v=10.4 / app.js VERSION / Server.ps1 10.4 /
+  自检 / 关于窗口 / README / 本备忘录 / 界面预览（目录管家、重装方案_一键备份）。
 
 ┌───────────────────────────────────────────────────────────────┐
 │ 零之零之前十三、v10.3 变更清单（2026-12-24，目录管家）        │

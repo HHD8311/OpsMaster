@@ -41,6 +41,8 @@ namespace FolderSteward
         private bool _filling;
         private volatile bool _cancelScan;
         private volatile bool _scanning;
+        private bool _autoSized;
+        private readonly Dictionary<string, long[]> _sizeCache = new Dictionary<string, long[]>(StringComparer.OrdinalIgnoreCase);
 
         // 迁移向导
         private ComboBox _cbFolder;
@@ -61,7 +63,55 @@ namespace FolderSteward
         public MainForm()
         {
             InitUi();
+            LoadSizeCache();
             ReloadFolders(false);
+            // 进入空间总览即自动统计一次目录大小（结果写入缓存，下次启动直接显示）
+            Load += delegate
+            {
+                if (_autoSized) return;
+                _autoSized = true;
+                ReloadFolders(true);
+            };
+        }
+
+        // ==================== 大小缓存 ====================
+
+        private string SizeCacheFile
+        {
+            get { return Path.Combine(Fusion.OpsEnv.DataDir, "目录大小缓存.tsv"); }
+        }
+
+        private void LoadSizeCache()
+        {
+            try
+            {
+                if (!File.Exists(SizeCacheFile)) return;
+                foreach (string line in File.ReadAllLines(SizeCacheFile, Encoding.UTF8))
+                {
+                    string[] p = line.Split('\t');
+                    if (p.Length < 3) continue;
+                    long size, files;
+                    if (!long.TryParse(p[1], out size) || !long.TryParse(p[2], out files)) continue;
+                    _sizeCache[p[0]] = new long[] { size, files };
+                }
+            }
+            catch { }
+        }
+
+        private void SaveSizeCache()
+        {
+            try
+            {
+                StringBuilder sb = new StringBuilder();
+                lock (_sizeCache)
+                {
+                    foreach (KeyValuePair<string, long[]> kv in _sizeCache)
+                        sb.AppendLine(kv.Key + "\t" + kv.Value[0] + "\t" + kv.Value[1]);
+                }
+                Fusion.OpsEnv.Ensure(Fusion.OpsEnv.DataDir);
+                File.WriteAllText(SizeCacheFile, sb.ToString(), new UTF8Encoding(true));
+            }
+            catch { }
         }
 
         protected override void OnVisibleChanged(EventArgs e)
@@ -315,7 +365,7 @@ namespace FolderSteward
             Label tip = new Label();
             tip.Dock = DockStyle.Bottom;
             tip.Height = 26;
-            tip.Text = "双击打开目录；勾选后可批量迁移。大小统计会遍历目录，目录越大越慢（可点「统计大小」单独重算）。";
+            tip.Text = "双击打开目录；勾选后可批量迁移。点击磁盘卡片可直接打开该盘符。大小统计会遍历目录，进入页面自动统计一次并缓存。";
             tip.Font = FSmall;
             tip.ForeColor = Fusion.Pal.Sub;
             tip.BackColor = Fusion.Pal.Card;
@@ -337,6 +387,13 @@ namespace FolderSteward
                         continue;
                     DriveCard c = new DriveCard(d);
                     c.SetBounds(x, 0, 196, 66);
+                    c.Cursor = Cursors.Hand;
+                    DriveInfo di = d;
+                    c.Click += delegate
+                    {
+                        try { FsCore.Open(di.Name); }
+                        catch { }
+                    };
                     _driveHost.Controls.Add(c);
                     x += 204;
                 }
@@ -364,6 +421,20 @@ namespace FolderSteward
                     string lt;
                     f.IsLink = FsCore.IsLink(f.Path, out lt);
                     f.LinkTarget = lt;
+                    // 上次统计过的大小直接显示，避免每次都要等扫描
+                    if (f.Size < 0)
+                    {
+                        long[] c;
+                        lock (_sizeCache)
+                        {
+                            _sizeCache.TryGetValue(f.Path, out c);
+                        }
+                        if (c != null)
+                        {
+                            f.Size = c[0];
+                            f.Files = (int)c[1];
+                        }
+                    }
 
                     ListViewItem li = new ListViewItem(f.Name);
                     li.SubItems.Add(f.Path);
@@ -416,6 +487,8 @@ namespace FolderSteward
                     int files, dirs;
                     long size = FsCore.DirSize(f.Path, delegate { return _cancelScan; }, null, out files, out dirs);
                     f.Size = size; f.Files = files; f.Dirs = dirs;
+                    lock (_sizeCache) { _sizeCache[f.Path] = new long[] { size, files }; }
+                    SaveSizeCache();
                     Ui(delegate
                     {
                         foreach (ListViewItem li in _lvFolders.Items)

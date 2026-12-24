@@ -529,7 +529,7 @@ namespace Fusion
         public string[] Items = new string[0];
         public string[] Groups = new string[0];
         public int[][] GroupMods = new int[0][];
-        public string Ver = "v10.3";
+        public string Ver = "v10.6";
         public int SelectedIndex = -1;          // 模块序号，-1 = 首页
         public string HoverTip = "";            // 当前悬停项的提示（顶栏右侧显示，不弹系统气泡）
 
@@ -878,7 +878,7 @@ namespace Fusion
         Form owner;
         int hover = -1;
         public string Title = "运维总管";
-        public string Ver = "v10.3";
+        public string Ver = "v10.6";
         public string Crumb = "首页";
         public string Hint = "";
         public TextBox Search;
@@ -1665,7 +1665,7 @@ namespace Fusion
 
             // 右侧版本 / 权限胶囊（管理员权限用绿色高光渲染）
             bool admin = Sys.IsAdmin;
-            string[] chips = new string[] { "v10.3", admin ? "管理员权限" : "普通权限" };
+            string[] chips = new string[] { "v10.6", admin ? "管理员权限" : "普通权限" };
             int right = r.Right - 22;
             for (int i = chips.Length - 1; i >= 0; i--)
             {

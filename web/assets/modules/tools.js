@@ -13,7 +13,7 @@
             body: `<div style="line-height:1.9;font-size:12.5px">
                 体检会依次检查：管理员权限、共享服务、共享数量、打印服务、打印机数量、USB 白名单、
                 默认网关连通性、日志采集情况、驱动备份、磁盘剩余空间。<br><br>
-                <span class="hint">完成后会在浏览器新窗口打开 HTML 报告，同时记入操作审计。</span>
+                <span class="hint">完成后会给出评分，可一键打开 HTML 报告，同时记入操作审计。</span>
                 <div class="hint" id="checkupTip" style="margin-top:10px"></div></div>`,
             buttons: [
                 { text: '关闭', onClick: c => c() },
@@ -28,7 +28,26 @@
                             close();
                             A.toast('体检完成：' + r.score + ' 分（异常 ' + r.bad + ' 项 / 注意 ' + r.warn + ' 项）',
                                 r.bad > 0 ? 'err' : 'ok');
-                            window.open(A.withKey('/api/checkup/report?name=' + encodeURIComponent(r.file)), '_blank');
+                            // v10.6：报告不再用 window.open 异步弹窗（会被浏览器拦截，看起来像“体检失效”），
+                            //        改为在结果窗口里点按钮打开（用户点击不会被拦）
+                            const url = A.withKey('/api/checkup/report?name=' + encodeURIComponent(r.file));
+                            const tone = r.score >= 85 ? 'var(--ok)' : (r.score >= 65 ? 'var(--warn)' : 'var(--err)');
+                            A.modal({
+                                title: '体检完成', sub: '共检查 ' + r.total + ' 项', icon: 'shield', width: 460,
+                                body: `<div style="text-align:center;padding:6px 0 2px">
+                                    <div style="font-size:40px;font-weight:700;line-height:1.1;color:${tone}">${r.score}<span style="font-size:14px;color:var(--sub);font-weight:400"> / 100</span></div>
+                                    <div class="hint" style="margin-top:2px">健康评分</div>
+                                    <div style="display:flex;gap:10px;margin-top:14px">
+                                        <div style="flex:1;background:var(--card-2);border:1px solid var(--line);border-radius:10px;padding:10px 12px"><span class="hint">正常</span><b style="display:block;font-size:20px;color:var(--ok)">${r.good}</b></div>
+                                        <div style="flex:1;background:var(--card-2);border:1px solid var(--line);border-radius:10px;padding:10px 12px"><span class="hint">注意</span><b style="display:block;font-size:20px;color:var(--warn)">${r.warn}</b></div>
+                                        <div style="flex:1;background:var(--card-2);border:1px solid var(--line);border-radius:10px;padding:10px 12px"><span class="hint">异常</span><b style="display:block;font-size:20px;color:var(--err)">${r.bad}</b></div>
+                                    </div>
+                                    <div class="hint" style="margin-top:12px">报告已生成，点「打开体检报告」查看明细。</div></div>`,
+                                buttons: [
+                                    { text: '关闭', onClick: c => c() },
+                                    { text: '打开体检报告', kind: 'primary', onClick: () => window.open(url, '_blank') }
+                                ]
+                            });
                         } catch (e) {
                             tip.textContent = '';
                             A.toast(e.message, 'err');

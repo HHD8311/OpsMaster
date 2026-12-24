@@ -8,6 +8,7 @@
         known: [], drives: [], records: [], caches: [], apps: [], users: [], big: [], env: null,
         picked: {}, cachePicked: {}, appPicked: {}
     };
+    let autoSizeStarted = false;
 
     function sizeText(n) {
         if (n === null || n === undefined || n < 0) return '未统计';
@@ -187,6 +188,15 @@
             try { await refresh(); }
             catch (e) { bodyHost.innerHTML = `<div class="card"><div class="hint">${esc(e.message)}</div></div>`; return; }
 
+            // 进入空间总览后自动统计一次未知大小的目录（结果写入服务端缓存，下次直接显示）
+            if (!autoSizeStarted) {
+                const unknown = S.known.filter(it => it.exists && (it.size === null || it.size === undefined || it.size < 0));
+                if (unknown.length) {
+                    autoSizeStarted = true;
+                    setTimeout(() => sizeTargets(targetsOf(unknown), () => A.refreshCurrent()).catch(() => { }), 350);
+                }
+            }
+
             function drawKpis() {
                 kpiHost.innerHTML = '';
                 let total = 0, known = 0, linked = 0;
@@ -212,11 +222,16 @@
                 S.drives.forEach(d => {
                     const pct = d.total ? Math.round(d.used / d.total * 100) : 0;
                     const tone = pct > 90 ? 'var(--danger)' : (pct > 75 ? 'var(--warn)' : 'var(--primary)');
-                    dh.insertAdjacentHTML('beforeend', `<div style="width:190px;padding:8px 10px;border:1px solid var(--line);border-radius:9px;background:var(--card-2,#fff)">
+                    dh.insertAdjacentHTML('beforeend', `<div data-drive="${esc(d.name)}" title="点击打开 ${esc(d.name)}" style="width:190px;padding:8px 10px;border:1px solid var(--line);border-radius:9px;background:var(--card-2,#fff);cursor:pointer">
                         <div style="font-size:12px;font-weight:600">${esc(d.name)} <span class="hint">${esc(d.format || '')}</span></div>
                         <div class="hint" style="margin:2px 0 6px">${esc(sizeText(d.used))} / ${esc(sizeText(d.total))} · 可用 ${esc(sizeText(d.free))}</div>
                         <div style="height:5px;border-radius:3px;background:var(--line)"><div style="height:5px;border-radius:3px;width:${pct}%;background:${tone}"></div></div>
                     </div>`);
+                });
+                dh.addEventListener('click', e => {
+                    const el = e.target.closest('[data-drive]');
+                    if (!el) return;
+                    A.api('/api/action/reveal', { path: el.dataset.drive }).catch(err => A.toast(err.message, 'err'));
                 });
 
                 const card = A.h(`<div class="card pad-0" style="flex:1;min-height:0;display:flex;flex-direction:column">
