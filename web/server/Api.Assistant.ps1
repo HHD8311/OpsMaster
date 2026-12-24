@@ -846,6 +846,9 @@ function Invoke-WebSearchDigest([string]$q) {
             $hay = ($title + ' ' + $desc).ToLower()
             $score = 0
             foreach ($w in $words) { if ($hay.Contains($w.ToLower())) { $score++ } }
+            foreach ($b in @('解决', '方法', '教程', '排查', '修复', '设置', '步骤')) {
+                if ($title.Contains($b)) { $score += 2 }
+            }
             $picked += [pscustomobject]@{
                 title = $title; desc = $desc; link = [string]$it.link; score = $score
             }

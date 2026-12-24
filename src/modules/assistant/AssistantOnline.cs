@@ -155,6 +155,9 @@ namespace SmartAssist
                     int score = 0;
                     for (int w = 0; w < words.Count; w++)
                         if (hay.IndexOf(words[w].ToLower(), StringComparison.Ordinal) >= 0) score++;
+                    string[] boost = new string[] { "解决", "方法", "教程", "排查", "修复", "设置", "步骤" };
+                    for (int b = 0; b < boost.Length; b++)
+                        if (title.IndexOf(boost[b], StringComparison.Ordinal) >= 0) score += 2;
                     SearchHit hit = new SearchHit();
                     hit.Title = title; hit.Desc = desc; hit.Link = link; hit.Score = score;
                     hits.Add(hit);

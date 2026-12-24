@@ -35,6 +35,12 @@
   4. 版本：10.0.0.0 / v10.0 / build.ps1 / auto_build.ps1 / index.html ?v=10.0 / app.js VERSION / Server.ps1 10.0 /
      自检（十三模块）/ 关于窗口 / README / 本备忘录。
 
+四、共享管家稳定性补丁（src\modules\share\ShareManager.cs）
+  1. 现象：本机 Server 服务（LanmanServer）停止时，NetShareEnum 会卡约 40 秒才返回 1723，界面像卡死并弹错误框。
+  2. 处理：枚举前用 OpenSCManager + QueryServiceStatus 快速判断服务状态；未运行直接抛提示，
+     操作日志给出「services.msc → Server → 启动」的步骤，且这种情况不再弹模态框。
+  3. 同一判断也加在 GetShareAclMap 前，避免后台线程重复等待。
+
 │ 零之零之前九、v9.0 变更清单（2026-12-22，暗夜模式 + 千问式问答 + 自动更新）│
 └───────────────────────────────────────────────────────────────┘
 
