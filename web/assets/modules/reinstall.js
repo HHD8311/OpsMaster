@@ -34,6 +34,7 @@
                 { key: 'pre', label: '备份方案' },
                 { key: 'post', label: '还原方案' },
                 { key: 'backup', label: '一键备份' },
+                { key: 'restore', label: '一键还原' },
                 { key: 'history', label: '备份记录' }
             ], tab, k => showTab(k));
 
@@ -79,6 +80,7 @@
                 if (k === 'pre') drawPlan('pre');
                 else if (k === 'post') drawPlan('post');
                 else if (k === 'backup') drawBackup();
+                else if (k === 'restore') drawRestore();
                 else drawHistory();
             }
 
@@ -269,7 +271,169 @@
                 });
             }
 
-            /* ── ④ 备份记录 ── */
+            /* ── ④ 一键还原（v10.7 新增） ── */
+            let rDirInput = null, rOptsBox = null, rHint = null, rLog = null, rBar = null, rState = null;
+            let rCancelBtn = null, rCancelRequested = false, rLastDir = '';
+
+            function drawRestore() {
+                const latest = rLastDir || ((init.history && init.history[0] && init.history[0].path) || '');
+                const wrap = A.h(`<div class="re-backup">
+                    <div class="card re-bk-card">
+                        <div class="re-bk-head">
+                            <b>还原内容</b>
+                            <span class="hint" data-hint>先选「一键备份」生成的目录，点「检测」识别可自动还原的内容</span>
+                        </div>
+                        <div class="re-opts" data-opts><div class="hint" style="padding:8px 2px">尚未检测，选择备份目录后点「检测」</div></div>
+                        <div class="re-dir">
+                            <span>备份目录</span>
+                            <input class="input mono" data-rdir value="${A.esc(latest)}" placeholder="选择 重装备份_计算机_时间 目录">
+                            <button class="btn sm" data-rpick>选择目录</button>
+                            <button class="btn sm" data-rscan>检测</button>
+                            <button class="btn sm" data-ropen>打开目录</button>
+                        </div>
+                        <div class="btn-row">
+                            <button class="btn primary" data-rstart>开始还原</button>
+                            <button class="btn" data-rcancel disabled>取消还原</button>
+                            <span class="hint">还原前会自动把当前 hosts / 网卡配置 / 注册表关键项导出到回滚目录，出问题可取回</span>
+                        </div>
+                    </div>
+                    <div class="card re-run">
+                        <div class="re-run-head">
+                            <b>执行进度</b>
+                            <span class="re-run-state" data-rstate>待开始</span>
+                        </div>
+                        <div class="re-progress"><i data-rbar style="width:0%"></i></div>
+                        <div class="re-log" data-rlog><span class="ln info"><span class="t">--:--</span><span class="tx">选择备份目录后点「检测」，勾选要还原的内容，再点「开始还原」</span></span></div>
+                    </div>
+                </div>`);
+                view.appendChild(wrap);
+                rDirInput = A.$('[data-rdir]', wrap);
+                rOptsBox = A.$('[data-opts]', wrap);
+                rHint = A.$('[data-hint]', wrap);
+                rLog = A.$('[data-rlog]', wrap);
+                rBar = A.$('[data-rbar]', wrap);
+                rState = A.$('[data-rstate]', wrap);
+                rCancelBtn = A.$('[data-rcancel]', wrap);
+
+                async function scan(silent) {
+                    const dir = rDirInput.value.trim();
+                    if (!dir) {
+                        if (!silent) A.toast('先选择备份目录', 'err');
+                        rOptsBox.innerHTML = '<div class="hint" style="padding:8px 2px">尚未检测，选择备份目录后点「检测」</div>';
+                        return;
+                    }
+                    rLastDir = dir;
+                    rOptsBox.innerHTML = '<div class="hint" style="padding:8px 2px">正在检测…</div>';
+                    try {
+                        const r = await A.api('/api/reinstall/restore/scan', { dir: dir });
+                        rOptsBox.innerHTML = (r.items || []).map(o => `<label class="re-opt-row${o.available ? '' : ' off'}">
+                                <input type="checkbox" value="${A.esc(o.id)}" ${o.on ? 'checked' : ''} ${o.available ? '' : 'disabled'}>
+                                <div><b>${A.esc(o.name)}</b><em>${A.esc(o.desc)}</em></div>
+                            </label>`).join('');
+                        rHint.textContent = r.available > 0
+                            ? `已检测到 ${r.available} 项可自动还原，勾选后点「开始还原」`
+                            : '该目录没有检测到可自动还原的内容，请确认选的是「一键备份」生成的目录';
+                    } catch (e) {
+                        rOptsBox.innerHTML = '<div class="hint" style="padding:8px 2px">检测失败：' + A.esc(e.message) + '</div>';
+                        if (!silent) A.toast(e.message, 'err');
+                    }
+                }
+
+                A.$('[data-rpick]', wrap).addEventListener('click', async () => {
+                    const d = await A.pickPath({ title: '选择备份目录', mode: 'dir', start: rDirInput.value || '' });
+                    if (d) { rDirInput.value = d; scan(); }
+                });
+                A.$('[data-rscan]', wrap).addEventListener('click', () => scan(false));
+                A.$('[data-ropen]', wrap).addEventListener('click', async () => {
+                    const d = rDirInput.value.trim();
+                    if (!d) { A.toast('先选择或填写备份目录', 'err'); return; }
+                    try { await A.api('/api/action/reveal', { path: d }); }
+                    catch (e) { A.toast(e.message, 'err'); }
+                });
+
+                A.$('[data-rstart]', wrap).addEventListener('click', async () => {
+                    const dir = rDirInput.value.trim();
+                    const items = A.$$('.re-opts input:checked', wrap).map(x => x.value);
+                    if (!dir) { A.toast('先选择备份目录', 'err'); return; }
+                    if (!items.length) { A.toast('至少勾选一项可还原内容（先点「检测」）', 'err'); return; }
+                    const names = A.$$('.re-opts input:checked', wrap).map(x => A.$('b', x.parentElement).textContent);
+                    const yes = await A.confirm('开始一键还原',
+                        '即将把以下内容写入当前系统：\r\n\r\n' + names.join('、') + '\r\n\r\n来源备份：' + dir +
+                        '\r\n\r\n还原前会自动把当前 hosts / 网卡配置 / 注册表关键项导出到回滚目录。\r\n\r\n确定开始还原吗？');
+                    if (!yes) return;
+                    const btn = A.$('[data-rstart]', wrap);
+                    btn.disabled = true;
+                    rCancelRequested = false;
+                    rCancelBtn.disabled = false;
+                    rState.textContent = '正在创建任务…';
+                    rLog.innerHTML = '';
+                    rBar.style.width = '0%';
+                    try {
+                        const t = await A.api('/api/reinstall/restore', { dir: dir, items: items });
+                        A.toast('还原任务已开始：' + t.title);
+                        A.watchTask(t.id, {
+                            onState(st) {
+                                rState.textContent = (st.stage || st.state) + ' · ' + (st.progress || 0) + '%';
+                                rBar.style.width = (st.progress || 0) + '%';
+                            },
+                            onLogs(logs) {
+                                rLog.innerHTML = logs.map(l => `<span class="ln ${A.esc(l.level || 'info')}"><span class="t">${A.esc(l.t || '')}</span><span class="tx">${A.esc(l.text || '')}</span></span>`).join('');
+                                rLog.scrollTop = rLog.scrollHeight;
+                            },
+                            onDone(st) {
+                                btn.disabled = false;
+                                rCancelBtn.disabled = true;
+                                if (st.state === 'error') {
+                                    rState.textContent = '失败';
+                                    A.toast('还原失败：' + (st.stage || ''), 'err');
+                                    return;
+                                }
+                                rState.textContent = st.result && st.result.cancelled ? '已取消' : '已完成';
+                                rBar.style.width = '100%';
+                                const r = st.result || {};
+                                A.modal({
+                                    title: st.result && r.cancelled ? '已取消还原' : '还原完成',
+                                    sub: '成功 ' + ((r.ok || []).length) + ' 项 · 失败 ' + ((r.failed || []).length) + ' 项',
+                                    icon: (r.failed || []).length ? 'alert' : 'check', width: 640,
+                                    body: `<div style="font-size:12.5px;line-height:1.9">
+                                            ${(r.ok && r.ok.length) ? `<b>已完成</b><div class="hint">${r.ok.map(x => '· ' + A.esc(x)).join('<br>')}</div>` : ''}
+                                            ${(r.failed && r.failed.length) ? `<div class="notice err" style="margin-top:10px"><div><b>需手工处理</b><br>${r.failed.map(x => A.esc(x)).join('<br>')}</div></div>` : ''}
+                                            <div style="margin-top:10px"><b>回滚目录</b><br><span class="mono" style="word-break:break-all">${A.esc(r.rollback || '')}</span></div>
+                                            <div class="hint" style="margin-top:8px">${A.esc(r.tips || '')}</div>
+                                        </div>`,
+                                    buttons: [
+                                        { text: '打开回滚目录', onClick: () => A.api('/api/action/reveal', { path: r.rollback }).catch(e => A.toast(e.message, 'err')) },
+                                        { text: '关闭', kind: 'primary', onClick: c => c() }
+                                    ]
+                                });
+                            },
+                            onError(e) { rState.textContent = '状态读取失败：' + e.message; }
+                        });
+                    } catch (e) {
+                        btn.disabled = false;
+                        rCancelBtn.disabled = true;
+                        rState.textContent = '创建任务失败';
+                        A.toast(e.message, 'err');
+                    }
+                });
+
+                rCancelBtn.addEventListener('click', async () => {
+                    if (!rCancelRequested) {
+                        const yes = await A.confirm('取消还原', '当前项目执行完就停止；已经还原的内容需要到回滚目录手工恢复。确定取消吗？');
+                        if (!yes) return;
+                        rCancelRequested = true;
+                    }
+                    try {
+                        await A.api('/api/reinstall/restore/cancel', {});
+                        rState.textContent = '已请求取消，当前项目结束后停止…';
+                        A.toast('已请求取消', 'info');
+                    } catch (e) { A.toast(e.message, 'err'); }
+                });
+
+                scan(true);
+            }
+
+            /* ── ⑤ 备份记录 ── */
             function drawHistory() {
                 const wrap = A.h(`<div class="re-history">
                     <div class="asst-top">
