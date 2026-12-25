@@ -21,7 +21,7 @@ namespace ReinstallPlan
     public class MainForm : Form
     {
         private const string PageTitle = "重装方案";
-        private const string PageSub = "ReinstallPlan   ·   重装前该备份什么 · 重装后按什么顺序还原 · 一键备份与清单";
+        private const string PageSub = "ReinstallPlan   ·   重装前该备份什么 · 重装后按什么顺序还原 · 一键备份与一键还原";
         private const string CheckFile = "重装方案_勾选.txt";
 
         private static readonly Font FBody = Fusion.Pal.FontUI(9F, FontStyle.Regular);
@@ -49,6 +49,15 @@ namespace ReinstallPlan
             public bool Must;
         }
 
+        private class RestoreOption
+        {
+            public string Key;
+            public string Name;
+            public string Desc;
+            public bool Available;
+            public bool DefaultOn;
+        }
+
         private readonly List<PlanItem> _pre = new List<PlanItem>();
         private readonly List<PlanItem> _post = new List<PlanItem>();
         private readonly List<BackupOption> _options = new List<BackupOption>();
@@ -71,6 +80,17 @@ namespace ReinstallPlan
         private int _busy;
         private volatile int _cancelBackup;
         private volatile string _currentBackupDir;
+
+        // 一键还原
+        private TextBox _rDirBox;
+        private CheckedListBox _rList;
+        private TextBox _rLog;
+        private Label _rHint;
+        private GButton _rStart;
+        private GButton _rCancel;
+        private readonly List<RestoreOption> _rOptions = new List<RestoreOption>();
+        private volatile int _cancelRestore;
+        private int _rBusy;
 
         public MainForm()
         {
@@ -238,7 +258,9 @@ namespace ReinstallPlan
             _content = new Panel();
             _content.Dock = DockStyle.Fill;
             _content.BackColor = Fusion.Pal.Bg;
-            _content.Padding = new Padding(18, 0, 18, 8);
+            // 上边距 44：内容区与页签栏同级停靠时会被页签栏盖住顶部 44px，
+            // 之前各页的标题 / 提示文字就藏在这段里，这里留出空间避免遮挡
+            _content.Padding = new Padding(18, 44, 18, 8);
             _content.AutoScroll = false;
             Controls.Add(_content);
             _content.BringToFront();
@@ -328,7 +350,7 @@ namespace ReinstallPlan
             Controls.Add(host);
             host.BringToFront();
 
-            string[] names = new string[] { "备份方案", "还原方案", "一键备份", "备份记录" };
+            string[] names = new string[] { "备份方案", "还原方案", "一键备份", "一键还原", "备份记录" };
             _tabs = new GButton[names.Length];
             int x = 18;
             for (int i = 0; i < names.Length; i++)
@@ -353,6 +375,7 @@ namespace ReinstallPlan
             if (idx == 0) BuildPlanPage(_pre, "重装前：备份方案", "按时间顺序做：提前 3 天清点、前一天补数据、当天最后确认。勾选一项就少一个踩坑点。");
             else if (idx == 1) BuildPlanPage(_post, "重装后：还原方案", "装完系统按顺序做：先驱动能上网，再软件、网络、账号共享、资料回迁，最后激活与体检。");
             else if (idx == 2) BuildBackupPage();
+            else if (idx == 3) BuildRestorePage();
             else BuildHistoryPage();
             _content.ResumeLayout();
         }
@@ -830,6 +853,497 @@ namespace ReinstallPlan
             catch { }
         }
 
+        // ---- 一键还原（v10.7 新增） ----
+        private void BuildRestorePage()
+        {
+            Panel card = NewCard();
+            _content.Controls.Add(card);
+
+            Label t = new Label();
+            t.Text = "还原内容";
+            t.AutoSize = true;
+            t.Font = FBodyBold;
+            t.ForeColor = Fusion.Pal.Text;
+            t.Location = new Point(14, 10);
+            card.Controls.Add(t);
+
+            _rHint = new Label();
+            _rHint.Text = "先选「一键备份」生成的目录，点「检测」识别可自动还原的内容";
+            _rHint.AutoSize = true;
+            _rHint.Font = FSmall;
+            _rHint.ForeColor = Fusion.Pal.Sub;
+            _rHint.Location = new Point(14, 32);
+            card.Controls.Add(_rHint);
+
+            _rList = new CheckedListBox();
+            _rList.SetBounds(12, 54, 760, 128);
+            _rList.Anchor = AnchorStyles.Top | AnchorStyles.Left;
+            _rList.BorderStyle = BorderStyle.None;
+            _rList.BackColor = Fusion.Pal.Card;
+            _rList.ForeColor = Fusion.Pal.Text;
+            _rList.Font = FBody;
+            _rList.CheckOnClick = true;
+            _rList.IntegralHeight = false;
+            card.Controls.Add(_rList);
+
+            Label dl = new Label();
+            dl.Text = "备份目录";
+            dl.AutoSize = true;
+            dl.Font = FBody;
+            dl.ForeColor = Fusion.Pal.Sub;
+            dl.SetBounds(14, 194, 60, 24);
+            card.Controls.Add(dl);
+
+            _rDirBox = new TextBox();
+            _rDirBox.SetBounds(78, 192, 320, 26);
+            _rDirBox.BorderStyle = BorderStyle.FixedSingle;
+            _rDirBox.BackColor = Fusion.Pal.Card;
+            _rDirBox.ForeColor = Fusion.Pal.Text;
+            _rDirBox.Font = FBody;
+            _rDirBox.Text = LatestBackupDir();
+            card.Controls.Add(_rDirBox);
+
+            GButton pick = new GButton("选择目录…");
+            pick.SetBounds(700, 190, 116, 30);
+            pick.Click += delegate { PickRestoreDir(); };
+            card.Controls.Add(pick);
+
+            GButton scan = new GButton("检测");
+            scan.SetBounds(628, 190, 64, 30);
+            scan.Click += delegate { ScanRestore(); };
+            card.Controls.Add(scan);
+
+            GButton open = new GButton("打开");
+            open.SetBounds(824, 190, 72, 30);
+            open.Click += delegate { OpenFolder(_rDirBox.Text.Trim()); };
+            card.Controls.Add(open);
+
+            _rStart = new GButton("开始还原");
+            _rStart.Kind = 1;
+            _rStart.SetBounds(14, 228, 112, 30);
+            _rStart.Click += delegate { StartRestore(); };
+            card.Controls.Add(_rStart);
+
+            _rCancel = new GButton("取消还原");
+            _rCancel.SetBounds(134, 228, 96, 30);
+            _rCancel.Enabled = false;
+            _rCancel.Click += delegate { CancelRestore(); };
+            card.Controls.Add(_rCancel);
+
+            Label tip = new Label();
+            tip.Text = "还原前会自动把当前 hosts / 网卡配置 / 注册表关键项导出到回滚目录，出问题可以取回";
+            tip.AutoSize = true;
+            tip.Font = FSmall;
+            tip.ForeColor = Fusion.Pal.Sub;
+            tip.SetBounds(242, 234, 620, 20);
+            card.Controls.Add(tip);
+
+            EventHandler rowLayout = delegate
+            {
+                int w = card.ClientSize.Width;
+                if (w < 460) return;
+                open.Left = w - open.Width - 16;
+                pick.Left = open.Left - pick.Width - 8;
+                scan.Left = pick.Left - scan.Width - 8;
+                _rDirBox.Width = Math.Max(120, scan.Left - 10 - _rDirBox.Left);
+                if (_rList != null) _rList.Width = Math.Max(320, w - 26);
+            };
+            card.Resize += rowLayout;
+            rowLayout(null, EventArgs.Empty);
+
+            Panel logCard = NewCard();
+            logCard.Padding = new Padding(12);
+            _content.Controls.Add(logCard);
+
+            _rLog = new TextBox();
+            _rLog.Dock = DockStyle.Fill;
+            _rLog.Multiline = true;
+            _rLog.ReadOnly = true;
+            _rLog.ScrollBars = ScrollBars.Vertical;
+            _rLog.BorderStyle = BorderStyle.None;
+            _rLog.BackColor = Fusion.Pal.Card;
+            _rLog.ForeColor = Fusion.Pal.Text;
+            _rLog.Font = Fusion.Pal.FontUI(8.5F, FontStyle.Regular);
+            _rLog.Text = "选择备份目录后点「检测」，勾选要还原的内容，再点「开始还原」。";
+            logCard.Controls.Add(_rLog);
+
+            EventHandler layout = delegate(object s, EventArgs e)
+            {
+                Rectangle dr = _content.DisplayRectangle;
+                card.SetBounds(dr.X, dr.Y, dr.Width, 272);
+                logCard.SetBounds(dr.X, dr.Y + 282, dr.Width, Math.Max(90, dr.Height - 282));
+            };
+            _content.Resize += layout;
+            layout(null, EventArgs.Empty);
+
+            _status.Text = "还原顺序：驱动 → 网络与 hosts → 注册表 → 手工恢复软件与共享";
+            ScanRestore(true);
+        }
+
+        private string LatestBackupDir()
+        {
+            try
+            {
+                List<string> roots = new List<string>();
+                roots.Add(_dataDir);
+                string custom = BackupBaseDir();
+                if (!string.Equals(custom.TrimEnd('\\'), _dataDir.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase)) roots.Add(custom);
+                string best = "";
+                DateTime bestT = DateTime.MinValue;
+                for (int r = 0; r < roots.Count; r++)
+                {
+                    if (!Directory.Exists(roots[r])) continue;
+                    DirectoryInfo[] ds = new DirectoryInfo(roots[r]).GetDirectories("重装备份_*");
+                    for (int i = 0; i < ds.Length; i++)
+                    {
+                        if (ds[i].LastWriteTime > bestT) { bestT = ds[i].LastWriteTime; best = ds[i].FullName; }
+                    }
+                }
+                return best;
+            }
+            catch { return ""; }
+        }
+
+        private void PickRestoreDir()
+        {
+            using (FolderBrowserDialog d = new FolderBrowserDialog())
+            {
+                d.Description = "选择要还原的备份目录（「一键备份」生成的 重装备份_计算机_时间 目录）";
+                d.ShowNewFolderButton = false;
+                try
+                {
+                    string cur = _rDirBox.Text.Trim();
+                    if (Directory.Exists(cur)) d.SelectedPath = cur;
+                    else if (Directory.Exists(BackupBaseDir())) d.SelectedPath = BackupBaseDir();
+                }
+                catch { }
+                if (d.ShowDialog(this) == DialogResult.OK)
+                {
+                    _rDirBox.Text = d.SelectedPath;
+                    ScanRestore();
+                }
+            }
+        }
+
+        private static int CountFiles(string dir, string pattern)
+        {
+            try
+            {
+                if (!Directory.Exists(dir)) return 0;
+                return Directory.GetFiles(dir, pattern, SearchOption.AllDirectories).Length;
+            }
+            catch { return 0; }
+        }
+
+        private static RestoreOption ROpt(string key, string name, string desc, bool available, bool defaultOn)
+        {
+            RestoreOption o = new RestoreOption();
+            o.Key = key; o.Name = name; o.Desc = desc; o.Available = available; o.DefaultOn = defaultOn;
+            return o;
+        }
+
+        // 扫描备份目录，识别可以自动还原的内容
+        private void ScanRestore()
+        {
+            ScanRestore(false);
+        }
+
+        private void ScanRestore(bool silent)
+        {
+            if (_rList == null || _rDirBox == null) return;
+            string dir = _rDirBox.Text.Trim();
+            if (dir.Length == 0 || !Directory.Exists(dir))
+            {
+                _rOptions.Clear();
+                _rList.Items.Clear();
+                _rHint.Text = "还没有选择有效的备份目录，点「选择目录…」选一个「重装备份_*」目录";
+                return;
+            }
+            _rOptions.Clear();
+            _rList.Items.Clear();
+
+            string d2 = Path.Combine(dir, "02_驱动包");
+            int inf = CountFiles(d2, "*.inf");
+            _rOptions.Add(ROpt("drivers", "驱动包", inf > 0 ? (inf + " 个 INF 驱动，用 pnputil 批量安装") : "未找到 02_驱动包 下的 INF 文件", inf > 0, true));
+
+            string hosts = Path.Combine(Path.Combine(dir, "04_网络配置"), "hosts.txt");
+            bool hasHosts = File.Exists(hosts);
+            _rOptions.Add(ROpt("hosts", "hosts 文件", hasHosts ? "覆盖回系统 hosts（原文件先导出到回滚目录）" : "未找到 04_网络配置\\hosts.txt", hasHosts, true));
+
+            int wifi = CountFiles(Path.Combine(Path.Combine(dir, "04_网络配置"), "WiFi配置"), "*.xml");
+            _rOptions.Add(ROpt("wifi", "WiFi 配置", wifi > 0 ? (wifi + " 个 WiFi 配置 XML，自动导入全部用户") : "未找到 WiFi 配置 XML", wifi > 0, true));
+
+            int reg = CountFiles(Path.Combine(dir, "05_注册表"), "*.reg");
+            _rOptions.Add(ROpt("registry", "注册表关键项", reg > 0 ? (reg + " 个 .reg（启动项 / 环境变量）") : "未找到 05_注册表 下的 .reg 文件", reg > 0, true));
+
+            string dump = Path.Combine(Path.Combine(dir, "04_网络配置"), "netsh接口配置.txt");
+            bool hasDump = File.Exists(dump);
+            _rOptions.Add(ROpt("network", "网络接口配置", hasDump ? "导入 netsh 接口配置（会覆盖当前 IP / DNS）" : "未找到 netsh接口配置.txt", hasDump, false));
+
+            int avail = 0;
+            for (int i = 0; i < _rOptions.Count; i++)
+            {
+                RestoreOption o = _rOptions[i];
+                _rList.Items.Add(o.Name + "   —   " + o.Desc, o.Available && o.DefaultOn);
+                if (o.Available) avail++;
+            }
+            if (avail > 0)
+            {
+                _rHint.Text = "已检测到 " + avail + " 项可自动还原，勾选后点「开始还原」";
+                if (!silent) _status.Text = "检测完成 · " + dir;
+            }
+            else
+            {
+                _rHint.Text = "该目录没有检测到可自动还原的内容，请确认选的是「一键备份」生成的目录";
+                if (!silent) _status.Text = "未检测到可还原内容 · " + dir;
+            }
+        }
+
+        private string RestoreNameOf(string key)
+        {
+            for (int i = 0; i < _rOptions.Count; i++) if (_rOptions[i].Key == key) return _rOptions[i].Name;
+            return key;
+        }
+
+        private void StartRestore()
+        {
+            if (_rBusy == 1) { Fusion.Dlg.Show(this, "还原正在进行中，请等待当前任务结束。", PageTitle, MessageBoxButtons.OK, MessageBoxIcon.Information); return; }
+            string dir = _rDirBox == null ? "" : _rDirBox.Text.Trim();
+            if (dir.Length == 0 || !Directory.Exists(dir))
+            {
+                Fusion.Dlg.Show(this, "请先选择有效的备份目录，并点「检测」。", PageTitle, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+            List<string> items = new List<string>();
+            List<string> names = new List<string>();
+            for (int i = 0; i < _rList.Items.Count && i < _rOptions.Count; i++)
+            {
+                if (_rList.GetItemChecked(i) && _rOptions[i].Available)
+                {
+                    items.Add(_rOptions[i].Key);
+                    names.Add(_rOptions[i].Name);
+                }
+            }
+            if (items.Count == 0)
+            {
+                Fusion.Dlg.Show(this, "至少勾选一项可还原内容（不可用的项目会显示原因，先点「检测」）。", PageTitle, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+            if (!Fusion.Sys.IsAdmin)
+            {
+                if (Fusion.Dlg.Show(this, "当前不是管理员权限，驱动安装、hosts 覆盖、注册表导入都会失败。\r\n\r\n建议关闭程序后右键「以管理员身份运行」。\r\n仍然继续吗？",
+                    PageTitle, MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
+            }
+            string msg = "即将把以下内容写入当前系统：\r\n\r\n" + string.Join("、", names.ToArray()) +
+                "\r\n\r\n来源备份：" + dir +
+                "\r\n\r\n还原前会自动把当前 hosts / 网卡配置 / 注册表关键项导出到回滚目录，可手工回滚。\r\n\r\n确定开始还原吗？";
+            if (Fusion.Dlg.Show(this, msg, PageTitle, MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
+
+            _rBusy = 1;
+            _cancelRestore = 0;
+            _rStart.Enabled = false;
+            _rCancel.Enabled = true;
+            _rLog.Text = "";
+            LogRestore("备份目录：" + dir);
+            LogRestore("还原项目：" + string.Join("、", names.ToArray()));
+            string[] arr = items.ToArray();
+            Fusion.Async2.Run(this, delegate { RestoreWorker(dir, arr); }, delegate
+            {
+                _rBusy = 0;
+                _rStart.Enabled = true;
+                _rCancel.Enabled = false;
+            });
+        }
+
+        private void CancelRestore()
+        {
+            if (_rBusy != 1) return;
+            if (Fusion.Dlg.Show(this, "取消还原？\r\n\r\n当前项目执行完就停止，已经还原的内容需要到回滚目录手工恢复。",
+                PageTitle, MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
+            _cancelRestore = 1;
+            _rCancel.Enabled = false;
+            LogRestore("已请求取消：当前项目结束后停止");
+            _status.Text = "正在取消还原…";
+        }
+
+        private void LogRestore(string s)
+        {
+            if (IsDisposed) return;
+            try
+            {
+                BeginInvoke((MethodInvoker)delegate
+                {
+                    if (_rLog == null || _rLog.IsDisposed) return;
+                    _rLog.AppendText("[" + DateTime.Now.ToString("HH:mm:ss") + "] " + s + "\r\n");
+                });
+            }
+            catch { }
+        }
+
+        // 还原前快照：把当前 hosts / 网卡配置 / 注册表关键项导出，便于回滚
+        private void ExportRollback(string dir)
+        {
+            EnsureDir(dir);
+            string nd = Path.Combine(dir, "网络配置");
+            string rd = Path.Combine(dir, "注册表");
+            EnsureDir(nd);
+            EnsureDir(rd);
+            try
+            {
+                string hosts = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "drivers\\etc\\hosts");
+                if (File.Exists(hosts)) File.Copy(hosts, Path.Combine(nd, "hosts.txt"), true);
+            }
+            catch { }
+            WriteText(Path.Combine(nd, "netsh接口配置.txt"), RunTool("cmd.exe", "/c netsh -c interface dump", 60000));
+            WriteText(Path.Combine(nd, "ipconfig_all.txt"), RunTool("ipconfig.exe", "/all", 60000));
+            RegExport("HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Run", Path.Combine(rd, "HKLM_Run.reg"));
+            RegExport("HKLM\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Run", Path.Combine(rd, "HKLM_Run_WOW64.reg"));
+            RegExport("HKCU\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Run", Path.Combine(rd, "HKCU_Run.reg"));
+            RegExport("HKLM\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Environment", Path.Combine(rd, "HKLM_环境变量.reg"));
+            RegExport("HKCU\\Environment", Path.Combine(rd, "HKCU_环境变量.reg"));
+            StringBuilder sb = new StringBuilder();
+            sb.AppendLine("# 还原前回滚快照");
+            sb.AppendLine("");
+            sb.AppendLine("生成时间：" + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"));
+            sb.AppendLine("本目录是执行「一键还原」之前自动导出的当前系统状态，用于回滚。");
+            sb.AppendLine("");
+            sb.AppendLine("## 回滚 hosts");
+            sb.AppendLine("把 网络配置\\hosts.txt 覆盖回 C:\\Windows\\System32\\drivers\\etc\\hosts");
+            sb.AppendLine("");
+            sb.AppendLine("## 回滚网络");
+            sb.AppendLine("netsh -f \"" + Path.Combine(nd, "netsh接口配置.txt") + "\"");
+            sb.AppendLine("（或按 网络配置\\ipconfig_all.txt 手工填回 IP / DNS）");
+            sb.AppendLine("");
+            sb.AppendLine("## 回滚注册表");
+            sb.AppendLine("双击 注册表 目录下对应的 .reg 文件导入，或执行：");
+            sb.AppendLine("reg import \"注册表\\HKLM_Run.reg\"");
+            WriteText(Path.Combine(dir, "回滚说明.md"), sb.ToString());
+        }
+
+        private void RestoreWorker(string dir, string[] items)
+        {
+            List<string> ok = new List<string>();
+            List<string> bad = new List<string>();
+            try
+            {
+                string rollback = Path.Combine(_dataDir, "还原回滚_" + Environment.MachineName + "_" + DateTime.Now.ToString("yyyyMMdd_HHmmss"));
+                LogRestore("▶ 导出还原前快照（可回滚）");
+                ExportRollback(rollback);
+                LogRestore("  回滚目录：" + rollback);
+
+                for (int i = 0; i < items.Length; i++)
+                {
+                    if (_cancelRestore != 0) { LogRestore("已取消，停止后续还原项目"); break; }
+                    string k = items[i];
+                    if (k == "drivers")
+                    {
+                        LogRestore("▶ 安装驱动包（pnputil /add-driver，可能较慢）");
+                        string pat = Path.Combine(Path.Combine(dir, "02_驱动包"), "*.inf");
+                        string outp;
+                        int code = RunToolCode("pnputil.exe", "/add-driver \"" + pat + "\" /subdirs /install", 1800000, out outp);
+                        if (code == 0) { ok.Add("驱动包"); LogRestore("  驱动安装完成"); }
+                        else { bad.Add("驱动包：" + FirstLine(outp)); LogRestore("  驱动安装返回 " + code + "：" + FirstLine(outp)); }
+                    }
+                    else if (k == "hosts")
+                    {
+                        LogRestore("▶ 还原 hosts");
+                        try
+                        {
+                            string src = Path.Combine(Path.Combine(dir, "04_网络配置"), "hosts.txt");
+                            string dst = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "drivers\\etc\\hosts");
+                            File.Copy(src, dst, true);
+                            ok.Add("hosts");
+                            LogRestore("  已覆盖 " + dst);
+                        }
+                        catch (Exception ex) { bad.Add("hosts：" + ex.Message); LogRestore("  失败：" + ex.Message); }
+                    }
+                    else if (k == "wifi")
+                    {
+                        LogRestore("▶ 导入 WiFi 配置");
+                        string wdir = Path.Combine(Path.Combine(dir, "04_网络配置"), "WiFi配置");
+                        string[] xmls = CountFiles(wdir, "*.xml") > 0 ? Directory.GetFiles(wdir, "*.xml", SearchOption.AllDirectories) : new string[0];
+                        int good = 0, fail = 0;
+                        for (int x = 0; x < xmls.Length; x++)
+                        {
+                            if (_cancelRestore != 0) break;
+                            string outp;
+                            int code = RunToolCode("netsh.exe", "wlan add profile filename=\"" + xmls[x] + "\" user=all", 60000, out outp);
+                            if (code == 0) good++;
+                            else { fail++; LogRestore("  " + Path.GetFileName(xmls[x]) + " 导入失败：" + FirstLine(outp)); }
+                        }
+                        if (good > 0) ok.Add("WiFi " + good + " 个");
+                        if (fail > 0) bad.Add("WiFi 失败 " + fail + " 个");
+                        LogRestore("  已导入 " + good + " 个，失败 " + fail + " 个");
+                    }
+                    else if (k == "registry")
+                    {
+                        LogRestore("▶ 导入注册表关键项");
+                        string rd = Path.Combine(dir, "05_注册表");
+                        string[] regs = CountFiles(rd, "*.reg") > 0 ? Directory.GetFiles(rd, "*.reg", SearchOption.AllDirectories) : new string[0];
+                        int good = 0, fail = 0;
+                        for (int x = 0; x < regs.Length; x++)
+                        {
+                            if (_cancelRestore != 0) break;
+                            string outp;
+                            int code = RunToolCode("reg.exe", "import \"" + regs[x] + "\"", 60000, out outp);
+                            if (code == 0) good++;
+                            else { fail++; LogRestore("  " + Path.GetFileName(regs[x]) + " 导入失败：" + FirstLine(outp)); }
+                        }
+                        if (good > 0) ok.Add("注册表 " + good + " 项");
+                        if (fail > 0) bad.Add("注册表失败 " + fail + " 项");
+                        LogRestore("  已导入 " + good + " 个，失败 " + fail + " 个");
+                    }
+                    else if (k == "network")
+                    {
+                        LogRestore("▶ 导入网络接口配置（netsh）");
+                        string dump = Path.Combine(Path.Combine(dir, "04_网络配置"), "netsh接口配置.txt");
+                        string outp;
+                        int code = RunToolCode("netsh.exe", "-f \"" + dump + "\"", 120000, out outp);
+                        if (code == 0) { ok.Add("网络接口配置"); LogRestore("  已导入接口配置"); }
+                        else { bad.Add("网络接口配置：" + FirstLine(outp)); LogRestore("  导入失败：" + FirstLine(outp)); }
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                bad.Add("还原异常：" + ex.Message);
+                LogRestore("还原失败：" + ex.Message);
+            }
+
+            string line = _cancelRestore != 0
+                ? ("已取消：成功 " + ok.Count + " 项，失败 " + bad.Count + " 项")
+                : ("还原结束：成功 " + ok.Count + " 项，失败 " + bad.Count + " 项");
+            LogRestore(line);
+            try
+            {
+                BeginInvoke((MethodInvoker)delegate
+                {
+                    if (IsDisposed) return;
+                    _status.Text = line;
+                    StringBuilder sb = new StringBuilder();
+                    sb.AppendLine(line);
+                    if (ok.Count > 0) sb.AppendLine("\r\n已完成：" + string.Join("、", ok.ToArray()));
+                    if (bad.Count > 0) sb.AppendLine("\r\n需处理：\r\n" + string.Join("\r\n", bad.ToArray()));
+                    sb.AppendLine("\r\n提示：驱动安装完建议重启一次；软件、共享、打印机请按「还原方案」继续手工恢复。");
+                    Fusion.Dlg.Show(this, sb.ToString(), PageTitle, MessageBoxButtons.OK, bad.Count > 0 ? MessageBoxIcon.Warning : MessageBoxIcon.Information);
+                });
+            }
+            catch { }
+            _cancelRestore = 0;
+        }
+
+        private static string FirstLine(string s)
+        {
+            if (string.IsNullOrEmpty(s)) return "无输出";
+            string[] lines = s.Replace("\r", "").Split('\n');
+            for (int i = 0; i < lines.Length; i++)
+            {
+                string t = lines[i].Trim();
+                if (t.Length > 0) return t.Length > 200 ? t.Substring(0, 200) : t;
+            }
+            return "无输出";
+        }
+
         // ---- 备份记录 ----
         private void BuildHistoryPage()
         {
@@ -1171,6 +1685,15 @@ namespace ReinstallPlan
 
         private static string RunTool(string file, string args, int timeoutMs)
         {
+            string outp;
+            RunToolCode(file, args, timeoutMs, out outp);
+            return outp;
+        }
+
+        // 带退出码的版本：还原时需要判断命令是否真的成功
+        private static int RunToolCode(string file, string args, int timeoutMs, out string output)
+        {
+            output = "";
             try
             {
                 System.Diagnostics.ProcessStartInfo si = new System.Diagnostics.ProcessStartInfo(file, args);
@@ -1187,14 +1710,17 @@ namespace ReinstallPlan
                     if (!p.WaitForExit(timeoutMs))
                     {
                         try { p.Kill(); } catch { }
-                        return so + "\r\n（命令超时，已终止）" + se;
+                        output = so + "\r\n（命令超时，已终止）" + se;
+                        return -1;
                     }
-                    return (so + (se.Length > 0 ? "\r\n" + se : "")).Trim();
+                    output = (so + (se.Length > 0 ? "\r\n" + se : "")).Trim();
+                    return p.ExitCode;
                 }
             }
             catch (Exception ex)
             {
-                return "执行失败：" + ex.Message;
+                output = "执行失败：" + ex.Message;
+                return -1;
             }
         }
 
