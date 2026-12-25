@@ -25,7 +25,7 @@ namespace Fusion
         public static string ExeDir { get { return Path.GetDirectoryName(Application.ExecutablePath); } }
         public static string DataDir { get { return Path.Combine(ExeDir, "data"); } }
         public static string LogDir { get { return Path.Combine(ExeDir, "logs"); } }
-        public const string Ver = "v10.8";
+        public const string Ver = "v10.9";
 
         public static void Ensure(string dir)
         {
@@ -837,18 +837,31 @@ namespace Fusion
         }
 
         // v6.8：体检改为后台执行，检查期间界面不假死（B22）
+        // v10.9：等待窗改为非模态——体检/修复进行中可以直接切到其他模块继续操作，不再锁住主界面
+        static volatile bool _running;
+
         public static void Run(IWin32Window owner)
         {
+            if (_running)
+            {
+                Dlg.Show(owner, "已有一次一键体检正在进行，请等它结束后再试。\r\n\r\n" +
+                    "体检不会锁界面，期间可以正常切换到其他模块操作。", "一键体检",
+                    MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
             Form f = owner as Form;
+            _running = true;
             List<Item> items = null;
             string err = null;
-            BusyForm busy = new BusyForm("一键体检", "正在检查共享、打印、网络、日志、驱动与磁盘…");
+            BusyForm busy = new BusyForm("一键体检", "正在后台检查共享、打印、网络、日志、驱动与磁盘…\r\n此窗口不再锁定界面，可以切到其他模块继续操作。");
             Async2.Run(busy, delegate
             {
                 try { items = Collect(); } catch (Exception ex) { err = ex.Message; }
             }, delegate
             {
+                _running = false;
                 try { busy.Close(); } catch { }
+                if (f != null && f.IsDisposed) return;
                 if (err != null)
                 {
                     Dlg.Show(owner, "体检过程中出错：\r\n" + err, "一键体检", MessageBoxButtons.OK, MessageBoxIcon.Error);
@@ -856,7 +869,12 @@ namespace Fusion
                 }
                 Finish(owner, items);
             });
-            busy.ShowDialog(f);
+            try
+            {
+                if (f != null && !f.IsDisposed) busy.Show(f);
+                else busy.Show();
+            }
+            catch { }
         }
 
         static List<Item> Collect()

@@ -371,7 +371,7 @@
                     const logHost = A.h('<div style="height:160px;display:flex;flex-direction:column"></div>');
                     const log = A.logBox(logHost, { tall: true });
                     const dlg = A.modal({
-                        title: '正在回滚', sub: row.name, icon: 'refresh', width: 700, body: logHost,
+                        title: '正在回滚', sub: row.name + ' · 任务在后台继续，可切到其他模块', icon: 'refresh', width: 700, body: logHost, floating: true,
                         buttons: [{ text: '关闭', kind: 'primary', onClick: c => c() }]
                     });
                     try {
@@ -471,7 +471,7 @@
                     const logHost = A.h('<div style="height:140px;display:flex;flex-direction:column"></div>');
                     const log = A.logBox(logHost, { tall: true });
                     const dlg = A.modal({
-                        title: '扫描大文件', sub: path + ' · ≥ ' + minMB + ' MB', icon: 'search', width: 640,
+                        title: '扫描大文件', sub: path + ' · ≥ ' + minMB + ' MB · 可切到其他模块', icon: 'search', width: 640, floating: true,
                         body: logHost, buttons: [{ text: '关闭', kind: 'primary', onClick: c => c() }]
                     });
                     try {
@@ -527,12 +527,14 @@
                 h.appendChild(wrap);
 
                 const card = A.h(`<div class="card pad-0" style="flex:1;min-height:0;display:flex;flex-direction:column">
-                    <div style="display:flex;align-items:center;gap:8px;padding:10px 14px;border-bottom:1px solid var(--line)">
+                    <div style="display:flex;align-items:center;gap:8px;padding:10px 14px;border-bottom:1px solid var(--line);flex-wrap:wrap">
                         <b style="font-size:12.5px">应用数据</b>
-                        <span class="hint">微信 / QQ / 浏览器数据迁移（Junction 兼容层，程序无需改设置）</span>
+                        <span class="hint" id="fAppInfo">内置常见程序清单；「全盘扫描」会把所有应用数据目录列出来</span>
                         <div style="flex:1"></div>
+                        <button class="btn sm" data-act="deep">全盘扫描</button>
                         <button class="btn sm" data-act="size">统计大小</button>
                         <button class="btn sm" data-act="open">打开目录</button>
+                        <button class="btn sm danger" data-act="del">删除所选</button>
                         <button class="btn sm primary" data-act="migrate">迁移所选</button>
                     </div>
                     <div id="fAppHost" style="flex:1;min-height:0"></div>
@@ -540,17 +542,17 @@
                 wrap.appendChild(card);
 
                 const tableApi = A.table(A.$('#fAppHost', card), {
-                    id: 'folder.apps', flex: true, rowKey: 'key', empty: '没有检测到微信 / QQ / 浏览器数据目录',
+                    id: 'folder.apps', flex: true, rowKey: 'key', empty: '没有检测到应用数据目录',
                     columns: [
                         {
                             key: 'sel', label: '', width: 44, sortable: false,
                             render: r => `<input type="checkbox" data-apick="${esc(r.key)}" ${S.appPicked[r.key] ? 'checked' : ''}>`
                         },
-                        { key: 'name', label: '名称', width: 170 },
+                        { key: 'name', label: '名称', width: 190 },
                         { key: 'path', label: '路径', width: 420 },
                         { key: 'size', label: '大小', width: 96, align: 'right', render: r => esc(sizeText(r.size)) },
                         {
-                            key: 'note', label: '说明', width: 320, sortable: false, render: r => {
+                            key: 'note', label: '说明 / 来源', width: 300, sortable: false, render: r => {
                                 if (r.link) return `<span class="badge ok">Junction → ${esc(r.target)}</span>`;
                                 return esc(r.note || '');
                             }
@@ -558,27 +560,93 @@
                     ]
                 });
 
-                async function load() {
+                async function load(deep) {
+                    const info = A.$('#fAppInfo', card);
+                    if (deep && info) info.textContent = '正在全盘扫描 AppData / ProgramData / 文档…';
                     try {
-                        const r = await A.api('/api/folder/apps');
+                        const r = await A.api('/api/folder/apps' + (deep ? '?deep=1' : ''));
                         S.apps = r.items || [];
                         S.apps.forEach(c => { if (!(c.key in S.appPicked)) S.appPicked[c.key] = false; });
                         tableApi.setRows(S.apps);
-                    } catch (e) { A.toast(e.message, 'err'); }
+                        if (info) {
+                            info.textContent = deep
+                                ? '全盘扫描完成：共 ' + S.apps.length + ' 个应用数据目录'
+                                : '已知 ' + S.apps.length + ' 项，点「全盘扫描」列出全部';
+                        }
+                    } catch (e) {
+                        if (info) info.textContent = '检测失败：' + e.message;
+                        A.toast(e.message, 'err');
+                    }
                 }
-                load();
+                load(false);
 
                 tableApi.el.addEventListener('change', e => {
                     const cb = e.target.closest('input[data-apick]');
                     if (cb) S.appPicked[cb.dataset.apick] = cb.checked;
                 });
 
-                A.$('[data-act=size]', card).addEventListener('click', () => sizeTargets(targetsOf(S.apps), () => load()));
+                A.$('[data-act=deep]', card).addEventListener('click', () => load(true));
+                A.$('[data-act=size]', card).addEventListener('click', () => sizeTargets(targetsOf(S.apps), () => load(false)));
                 A.$('[data-act=open]', card).addEventListener('click', () => {
                     const row = tableApi.getSelected();
                     if (!row) { A.toast('请先选中一项', 'info'); return; }
                     A.api('/api/action/reveal', { path: row.path }).catch(err => A.toast(err.message, 'err'));
                 });
+
+                // 删除所选应用数据（回收站 / 永久删除）
+                A.$('[data-act=del]', card).addEventListener('click', async () => {
+                    const picked = S.apps.filter(a => S.appPicked[a.key]);
+                    if (!picked.length) { A.toast('请先勾选要删除的应用数据目录', 'info'); return; }
+                    const list = picked.map(x => '· ' + x.name + '<br><span class="mono" style="font-size:11.5px">' + esc(x.path) + '</span>').join('<br>');
+                    const body = A.h(`<div style="font-size:12.8px;line-height:1.85">
+                        <div style="margin-bottom:8px">将删除下列应用数据目录（连目录本身一起删）：</div>
+                        <div class="mono" style="font-size:11.5px;max-height:150px;overflow:auto;margin-bottom:10px">${list}</div>
+                        <label class="check"><input type="radio" name="fDelMode" value="recycle" checked> 移入回收站（可还原，大目录较慢）</label>
+                        <label class="check"><input type="radio" name="fDelMode" value="permanent"> 永久删除（不可恢复，速度快）</label>
+                        <div class="hint" style="margin-top:8px">删除后该程序的聊天记录 / 登录状态 / 本地设置都会丢失，请先退出对应程序。</div>
+                    </div>`);
+                    const mode = await new Promise(resolve => {
+                        let result = null;
+                        const dlg = A.modal({
+                            title: '删除应用数据', sub: picked.length + ' 项', icon: 'trash', tone: 'err', width: 560,
+                            body: body,
+                            buttons: [
+                                { text: '取消', onClick: c => c() },
+                                {
+                                    text: '删除', kind: 'danger', onClick: (c) => {
+                                        const sel = A.$('input[name=fDelMode]:checked', dlg.el);
+                                        result = sel ? sel.value : 'recycle';
+                                        c();
+                                    }
+                                }
+                            ],
+                            onClose: () => resolve(result)
+                        });
+                    });
+                    if (!mode) return;
+                    const logHost = A.h('<div style="height:170px;display:flex;flex-direction:column"></div>');
+                    const log = A.logBox(logHost, { tall: true });
+                    A.modal({
+                        title: '正在删除应用数据', sub: picked.length + ' 项 · ' + (mode === 'recycle' ? '回收站' : '永久删除') + ' · 可切到其他模块',
+                        icon: 'trash', width: 700, body: logHost, floating: true,
+                        buttons: [{ text: '关闭', kind: 'primary', onClick: c => c() }]
+                    });
+                    try {
+                        const task = await A.api('/api/folder/apps/delete', {
+                            items: picked.map(x => ({ path: x.path, name: x.name })), mode: mode
+                        });
+                        const st = await watch(task, log);
+                        if (st.state === 'done' && st.result) {
+                            const r = st.result;
+                            A.toast('已删除 ' + r.success + ' / ' + r.total + ' 项，释放 ' + (r.freedText || ''), r.failed ? 'warn' : 'ok');
+                            if (r.fails && r.fails.length) log.add('未完成：' + r.fails.join('；'), 'error');
+                        } else {
+                            A.toast('删除失败：' + (st.stage || ''), 'err');
+                        }
+                        load(false);
+                    } catch (e) { A.toast(e.message, 'err'); }
+                });
+
                 A.$('[data-act=migrate]', card).addEventListener('click', async () => {
                     const picked = S.apps.filter(a => S.appPicked[a.key]);
                     if (!picked.length) { A.toast('请先勾选要迁移的应用数据', 'info'); return; }
@@ -591,7 +659,7 @@
                     const logHost = A.h('<div style="height:170px;display:flex;flex-direction:column"></div>');
                     const log = A.logBox(logHost, { tall: true });
                     const dlg = A.modal({
-                        title: '正在迁移应用数据', sub: picked.length + ' 项', icon: 'folder', width: 700, body: logHost,
+                        title: '正在迁移应用数据', sub: picked.length + ' 项 · 可切到其他模块', icon: 'folder', width: 700, body: logHost, floating: true,
                         buttons: [{ text: '关闭', kind: 'primary', onClick: c => c() }]
                     });
                     let okCount = 0;
@@ -607,7 +675,7 @@
                         } catch (e) { log.add(it.name + '：' + e.message, 'error'); }
                     }
                     A.toast('应用数据迁移完成：' + okCount + ' / ' + picked.length, okCount === picked.length ? 'ok' : 'warn');
-                    load();
+                    load(false);
                 });
             }
 
@@ -621,6 +689,7 @@
                         <span class="hint">其他用户目录需管理员权限（临时加载 NTUSER.DAT，只读）</span>
                         <div style="flex:1"></div>
                         <button class="btn sm" data-act="folders">查看该用户的目录</button>
+                        <button class="btn sm danger" data-act="del">删除配置目录</button>
                         <button class="btn sm" data-act="refresh">刷新</button>
                         <button class="btn sm" data-act="profile">整份 Profile 迁移</button>
                     </div>
@@ -654,6 +723,60 @@
                 load();
 
                 A.$('[data-act=refresh]', card).addEventListener('click', load);
+
+                // 删除配置目录（账号已删除后的残留清理）
+                A.$('[data-act=del]', card).addEventListener('click', async () => {
+                    const row = tableApi.getSelected();
+                    if (!row) { A.toast('请先选中一个用户', 'info'); return; }
+                    if (row.current) { A.toast('不能删除当前正在登录用户的配置目录，请用另一个管理员账户登录后操作', 'err'); return; }
+                    if (row.inUse) { A.toast('该用户仍处于登录状态，请先在「用户管理」删除账户并注销 / 重启后再删除', 'err'); return; }
+                    const body = A.h(`<div style="font-size:12.8px;line-height:1.85">
+                        <div style="margin-bottom:8px">将删除该用户的整份配置目录：</div>
+                        <div class="mono" style="font-size:11.5px;margin-bottom:10px">${esc(row.account)}<br>${esc(row.profile)}</div>
+                        ${row.orphan ? '<div class="hint" style="margin-bottom:8px">该账户在系统里已不存在（只剩配置残留），删除后会一并清理注册表 ProfileList 项。</div>' : ''}
+                        <label class="check"><input type="radio" name="fProfMode" value="recycle" checked> 移入回收站（可还原，大目录较慢）</label>
+                        <label class="check"><input type="radio" name="fProfMode" value="permanent"> 永久删除（不可恢复，速度快）</label>
+                        <div class="hint" style="margin-top:8px">桌面 / 文档 / 下载 / 微信聊天记录等都在这个目录里，删除后无法找回。</div>
+                    </div>`);
+                    const mode = await new Promise(resolve => {
+                        let result = null;
+                        const dlg = A.modal({
+                            title: '删除用户配置目录', sub: row.account, icon: 'trash', tone: 'err', width: 580,
+                            body: body,
+                            buttons: [
+                                { text: '取消', onClick: c => c() },
+                                {
+                                    text: '删除', kind: 'danger', onClick: (c) => {
+                                        const sel = A.$('input[name=fProfMode]:checked', dlg.el);
+                                        result = sel ? sel.value : 'recycle';
+                                        c();
+                                    }
+                                }
+                            ],
+                            onClose: () => resolve(result)
+                        });
+                    });
+                    if (!mode) return;
+                    const logHost = A.h('<div style="height:180px;display:flex;flex-direction:column"></div>');
+                    const log = A.logBox(logHost, { tall: true });
+                    A.modal({
+                        title: '正在删除用户配置目录', sub: row.account + ' · ' + (mode === 'recycle' ? '回收站' : '永久删除') + ' · 可切到其他模块',
+                        icon: 'trash', width: 720, body: logHost, floating: true,
+                        buttons: [{ text: '关闭', kind: 'primary', onClick: c => c() }]
+                    });
+                    try {
+                        const task = await A.api('/api/folder/profile/delete', {
+                            sid: row.sid, profile: row.profile, mode: mode, removeReg: !!row.orphan
+                        });
+                        const st = await watch(task, log);
+                        if (st.state === 'done') {
+                            A.toast('配置目录已删除' + (mode === 'recycle' ? '（可在回收站还原）' : ''), 'ok');
+                        } else {
+                            A.toast('删除失败：' + (st.stage || ''), 'err');
+                        }
+                        load();
+                    } catch (e) { A.toast(e.message, 'err'); }
+                });
 
                 A.$('[data-act=folders]', card).addEventListener('click', async () => {
                     const row = tableApi.getSelected();
@@ -700,7 +823,7 @@
                     const logHost = A.h('<div style="height:170px;display:flex;flex-direction:column"></div>');
                     const log = A.logBox(logHost, { tall: true });
                     A.modal({
-                        title: '正在迁移整份用户配置', sub: row.account, icon: 'user', width: 720, body: logHost,
+                        title: '正在迁移整份用户配置', sub: row.account + ' · 可切到其他模块', icon: 'user', width: 720, body: logHost, floating: true,
                         buttons: [{ text: '关闭', kind: 'primary', onClick: c => c() }]
                     });
                     try {

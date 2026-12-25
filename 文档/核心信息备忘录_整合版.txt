@@ -1,12 +1,65 @@
 ﻿========================================================
-  运维总管 OpsMaster v10.8 · 核心信息备忘录（十四模块整合版）
+  运维总管 OpsMaster v10.9 · 核心信息备忘录（十四模块整合版）
   整理：2026-12-25 10:10
-  工程：D:\豆包项目\Windows\运维总管   exe：运维总管 OpsMaster v10.8.exe
+  工程：D:\豆包项目\Windows\运维总管   exe：运维总管 OpsMaster v10.9.exe
   英文名：OpsMaster（程序内统一显示；exe 文件名、窗口标题、程序集版本一并同步）
   说明：本文件把 文档\ 下各模块备忘录合并为一份主档；
         各模块细节仍保留在 核心信息备忘录_<模块名>.txt，便于单模块改版时对照。
         各模块标题后的「来源」是历史出处，对应上游目录已删除，代码现在就在本工程 src\modules 下。
 ========================================================
+
+┌───────────────────────────────────────────────────────────────────┐
+│ 零之零之前十九、v10.9 变更清单（2026-12-25，目录管家增强）         │
+└───────────────────────────────────────────────────────────────────┘
+
+一、背景：应用数据页只识别 9 个固定路径（微信/QQ/浏览器），WPS、豆包等都没列出来，也无法删除；
+    其他用户 / Profile 页只能迁移，账号在「用户管理」删掉后 C:\Users\<账户> 残留还得手工删。
+
+二、exe：src\modules\folder\FolderCore.cs
+  1. AppDataItems.Catalog 由 9 项扩到 90+ 项（D 文档 / L Local / R Roaming / P ProgramData 四类根），
+     覆盖微信 3.x/4.x、QQ、TIM、企业微信、钉钉、飞书、豆包、千牛、WPS、网易云音乐、QQ 音乐、酷狗、
+     迅雷、百度网盘、阿里云盘、夸克、坚果云、向日葵、ToDesk、AnyDesk、TeamViewer、剪映 / CapCut、
+     Adobe / Autodesk、Chrome / Edge / Firefox / 360 / 搜狗浏览器、搜狗 / 百度输入法、Steam / Epic / WeGame、
+     VS Code / JetBrains、Notion / Obsidian / 印象笔记 / 有道云笔记、Office、Windows 终端、PowerToys、火绒等；
+     仍保留 HKCU\Software\Tencent\WeChat\FileSavePath 自定义路径探测。
+  2. Detect(deep)：deep=true 时二级扫描 AppData\Local / Roaming（厂商\程序 两层）、LocalLow、ProgramData 一层，
+     DeepSkip 跳过 Temp / Packages / Microsoft\Windows 等系统目录，IsParentOfKnown 去掉已被内置清单覆盖的上级目录，
+     空目录不列；本机实测新增 386 项、耗时 0.4 秒。
+  3. AppDataItems.Delete：回收站（SHFileOperation）或永久删除（FsCore.DeleteTree）；Junction 先拆链接再删真实数据；
+     IsSafeDeleteTarget 拒绝盘符根 / 用户目录根 / Windows / Program Files 等，结果写 OpsAudit。
+  4. Profiles.DeleteProfile：拒绝当前用户、NTUSER.DAT 占用中的配置；带安全校验与大小统计；
+     Profiles.AccountExists 判定账户是否已不存在，RemoveProfileListEntry 清理 HKLM ProfileList\<SID> 残留。
+
+三、exe 界面：src\modules\folder\FolderUi2.cs
+  1. 应用数据页按钮改为 刷新检测 / 全盘扫描 / 统计大小 / 打开目录 / 删除所选 / 迁移所选到…；
+     全盘扫描在后台线程执行并实时回写状态栏，说明列显示 Junction 或来源（全盘扫描 · AppData\Local 等）。
+  2. 删除所选：确认框「是=回收站 / 否=永久删除 / 取消」，永久删除再二次确认；结论与失败项逐条提示后重新检测。
+  3. 其他用户 / Profile 页新增「删除配置目录」：说明文字改为账号删除后的残留清理场景；
+     删除完成后若账户已不存在，询问是否清理注册表 ProfileList 残留。
+
+四、网页版：web\server\Api.Folder.ps1 + Worker.Folder.ps1 + Worker.ps1 + web\assets\modules\folder.js
+  1. GET /api/folder/apps?deep=1：同一份内置清单 + Get-AppDeepItems 全盘扫描（Test-DirHasEntry / Test-ParentOfKnown 过滤）。
+  2. POST /api/folder/apps/delete {items[], mode=recycle|permanent} → 任务 folderappdelete。
+  3. POST /api/folder/profile/delete {sid, profile, mode, removeReg} → 任务 folderprofiledel；
+     GET /api/folder/users 增加 orphan 字段（SID 解析不到账户即残留）。
+  4. 前端：应用数据页加「全盘扫描」「删除所选」（回收站 / 永久删除单选 + 删除确认 + 任务日志）；
+     其他用户页加「删除配置目录」，orphan 时提示并带 removeReg=true。
+
+五、版本：10.9.0.0 / v10.9 / build.ps1 / index.html ?v=10.9 / app.js VERSION / Server.ps1 10.9 / README / 本备忘录。
+    注：本次未重拍界面预览截图（目录管家页签内容有变化，旧图仍显示空间总览，可在需要时补拍）。
+
+六、运行中不锁界面（同一版本文档，后续补改）
+  1. exe：OpsTools.HealthCheck.Run 的 BusyForm 由 ShowDialog 改为 Show（非模态），
+     体检期间可切到其他模块；完成回调里仍自动 Close，结果窗照常弹出。
+  2. 网页版：app.css 新增 .overlay.floating（overlay 不吃点击、窗口浮到右下角），
+     app.js modal 支持 opts.floating；目录管家（回滚 / 大文件扫描 / 迁移应用数据 / 删除应用数据 /
+     迁移整份 Profile / 删除配置目录）、打印机驱动安装、服务医生批量体检均改为浮动窗并提示「可切到其他模块」。
+  3. 后台任务本身是独立进程 + 轮询，切模块不影响执行；多个任务可并行（任务中心可见）。
+  4. 运行库医生（RuntimeDoctor.cs）：RtFixDialog 原来用 ShowDialog(this) 打开，模态会把主窗口整体置灰、
+     左侧模块点不动（用户反馈截图）。改为非模态 Show(FindForm())，所有者取顶层主窗口，
+     切模块时弹窗不会被一起隐藏；RtFixDialog.Current 单例避免重复弹窗；运行中关窗弹三选一
+     （是=后台继续 / 否=停止后再关 / 取消=不关）。缺依赖页的 OpenDepPlan 同样改非模态。
+└───────────────────────────────────────────────────────────────────┘
 
 ┌───────────────────────────────────────────────────────────────────┐
 │ 零之零之前十八、v10.8 变更清单（2026-12-25，服务医生）             │

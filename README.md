@@ -1,8 +1,8 @@
-﻿# 运维总管 OpsMaster v10.8
+﻿# 运维总管 OpsMaster v10.9
 
-[![GitHub](https://img.shields.io/badge/GitHub-HHD8311%2FOpsMaster-181A20?logo=github)](https://github.com/HHD8311/OpsMaster) [![Release](https://img.shields.io/badge/release-v10.8-E8A33D)](https://github.com/HHD8311/OpsMaster/releases/tag/v10.8)
+[![GitHub](https://img.shields.io/badge/GitHub-HHD8311%2FOpsMaster-181A20?logo=github)](https://github.com/HHD8311/OpsMaster) [![Release](https://img.shields.io/badge/release-v10.9-E8A33D)](https://github.com/HHD8311/OpsMaster/releases/tag/v10.9)
 
-仓库地址：https://github.com/HHD8311/OpsMaster ｜ 下载：[OpsMaster-v10.8.exe](https://github.com/HHD8311/OpsMaster/releases/download/v10.8/OpsMaster-v10.8.exe)
+仓库地址：https://github.com/HHD8311/OpsMaster ｜ 下载：[OpsMaster-v10.9.exe](https://github.com/HHD8311/OpsMaster/releases/download/v10.9/OpsMaster-v10.9.exe)
 
 十四合一 Windows 桌面运维工具箱：**单文件 exe、免安装、绿色、无第三方运行库**。
 面向电脑桌面运维工程师，把日常现场最常用的十四件事收进一个窗口，菜单按「一级分类 → 二级模块 → 三级页签」组织。
@@ -28,7 +28,7 @@
 | 数据与备份 | 重装方案 | ReinstallPlan | 重装前备份方案（逐项可勾选）+ 重装后还原方案（5 步 27 项）+ 一键备份（驱动 / 软件清单 / 网络 / 注册表 / 激活 / 共享打印 / 计划任务 / 用户资料统计）+ **一键还原**（扫描备份目录，自动装驱动 / 覆盖 hosts / 导入 WiFi 与注册表关键项，还原前自动导出回滚快照）+ 方案导出 |
 | 系统维护 | 服务医生 | ServiceMedic | 服务起不来（1053 / 1067 / 1068 / 1069 / 1058 / 1075 / 5 / 2 等）逐项排查：启动类型、依赖链（含驱动）、可执行文件与 ServiceDll、登录身份、端口占用、Server / SMB 专项、最近 7 天 SCM 事件日志（7000 / 7001 / 7009 / 7023 …）；一键修复（改自动 / 启动服务 / 启动或启用依赖 / 补引号 / 改回 LocalSystem / 修复 SMB 依赖）；附错误码对照表与体检报告导出 |
 
-## 界面（v10.8 三级菜单）
+## 界面（v10.9 三级菜单）
 
 左侧分组导航按运维场景分 5 类（网络与共享 / 设备与外设 / 系统维护 / 数据与备份 / 智能服务）：
 一级分类可折叠，二级模块直接切换，进入模块后再按模块内页签（三级）操作。顶部白色工具栏 + 卡片式首页，强调色琥珀金 `#E8A33D`。
@@ -60,7 +60,7 @@
 powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1
 ```
 
-产物：`运维总管 OpsMaster v10.8.exe`。也可以双击 `编译.bat`；
+产物：`运维总管 OpsMaster v10.9.exe`。也可以双击 `编译.bat`；
 `启动自动更新.vbs` 会在后台守护 `src` 下的源码，改完保存自动重编。
 编译成功后会**自动同步分发目录**：新 exe 复制进 `EXE版\`（同时清掉旧版本 exe、同步 `usb.ids`），
 `web\` 全量镜像到 `网页版\web\`，保证源码、EXE版、网页版三处版本一致。
@@ -97,6 +97,27 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1
   网页版 `assets\app.js` 的 `VERSION` 与 `server\Server.ps1` 的 `$script:Version`
 
 ## 版本历史
+
+- **v10.9**（2026-12-25）目录管家增强（exe 与网页版同步）：
+  ① **应用数据全量化**：内置清单从 9 项扩到 90+ 项（微信 3.x/4.x、QQ、TIM、企业微信、钉钉、飞书、豆包、
+  千牛、WPS、网易云音乐、QQ 音乐、酷狗、迅雷、百度网盘、阿里云盘、夸克、坚果云、向日葵、ToDesk、AnyDesk、
+  TeamViewer、剪映 / CapCut、Adobe / Autodesk、Chrome / Edge / Firefox / 360 / 搜狗浏览器、
+  搜狗 / 百度输入法、Steam / Epic / WeGame、VS Code / JetBrains、Notion / Obsidian / 印象笔记 / 有道云笔记、
+  Office、Windows 终端、PowerToys、火绒、NVIDIA 缓存等），并保留注册表自定义保存路径探测；
+  ② **全盘扫描**：新增「全盘扫描」，遍历 `AppData\Local` / `Roaming` / `LocalLow`、`ProgramData` 两级目录
+  （自动跳过 Temp / Packages / Microsoft\Windows 等系统目录，并去掉内置清单已覆盖的上级目录），
+  一次性把所有应用数据目录列出来（本机实测 400 项左右、不到 1 秒），可按名称 / 路径 / 大小查看；
+  ③ **应用数据删除**：勾选后「删除所选」，可选移入回收站或永久删除；Junction 会先拆链接再清真实数据，
+  删除前做安全校验（拒绝盘符根、用户目录根、系统目录），结果写操作审计；
+  ④ **用户配置目录删除**：「其他用户 / Profile」新增「删除配置目录」，用于账号在「用户管理」删除后清理
+  `C:\Users\<账户>` 残留；当前登录用户与占用中的配置会被拒绝，账户已不存在时可一并清理注册表 ProfileList 残留项；
+  ⑤ 版本号全链路同步到 v10.9（exe 文件名 / 窗口标题 / 程序集版本 / 编译脚本 / 网页版 VERSION 与 Server.ps1 / 本 README）
+  ⑥ **运行中不再锁界面**：exe 的「一键体检」等待窗由模态改为非模态；网页版把删除 / 迁移 / 回滚 / 驱动安装 /
+  服务批量体检等长任务的进度窗改成右下角浮动窗（不拦截页面点击）。任务继续在后台跑，
+  运行期间可以直接切到其他模块，多个修复 / 删除 / 检索可同时进行。
+  ⑦ **运行库医生修复方案不再占住整个程序**：`RtFixDialog`（体检结果 / 缺失依赖的修复方案）由 `ShowDialog`
+  改为非模态、以主窗口为所有者显示，弹窗打开时左侧模块仍可点击；重复点「修复方案」只会激活已有窗口，
+  运行中关窗会询问「后台继续 / 停止后再关 / 不关」。
 
 - **v10.8**（2026-12-25）新增第十四个模块「服务医生 ServiceMedic」（exe 与网页版同步）：
   ① **服务体检**：一次读全本机 693 项服务 / 驱动（注册表 + 服务控制器，不依赖 WMI），

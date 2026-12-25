@@ -1060,25 +1060,159 @@ namespace FolderSteward
         }
     }
 
-    // ── 应用数据（微信 / QQ / 浏览器） ──
+    // ── 应用数据（内置常见程序清单 + 全盘扫描） ──
     public static class AppDataItems
     {
-        public static List<FolderItem> Detect()
+        // 名称 / 位置标记（D=文档 L=本机AppData R=漫游AppData W=LocalLow P=ProgramData U=用户目录）/ 相对路径 / 说明
+        static readonly string[][] Catalog = new string[][] {
+            new string[] { "微信文件（4.x）", "D", "xwechat_files", "聊天与传输文件（迁移后请用 Junction 兼容层）" },
+            new string[] { "微信文件（3.x）", "D", "WeChat Files", "聊天与传输文件（迁移后请用 Junction 兼容层）" },
+            new string[] { "QQ 文件", "D", "Tencent Files", "聊天与传输文件（迁移后请用 Junction 兼容层）" },
+            new string[] { "企业微信文件", "D", "WXWork", "聊天与传输文件" },
+            new string[] { "钉钉文件", "D", "DingTalk", "聊天与传输文件" },
+            new string[] { "飞书文件", "D", "Feishu", "聊天与传输文件" },
+            new string[] { "WPS 云文档", "D", "WPS Cloud Files", "云端文档本地缓存" },
+            new string[] { "微信配置", "R", @"Tencent\WeChat", "程序配置与登录状态" },
+            new string[] { "QQ 配置", "R", @"Tencent\QQ", "程序配置与登录状态" },
+            new string[] { "TIM 配置", "R", @"Tencent\TIM", "程序配置与登录状态" },
+            new string[] { "企业微信配置", "R", @"Tencent\WXWork", "程序配置与登录状态" },
+            new string[] { "腾讯会议", "R", @"Tencent\WeMeet", "程序配置与缓存" },
+            new string[] { "QQ 音乐", "R", @"Tencent\QQMusic", "程序配置与缓存" },
+            new string[] { "QQ 浏览器", "R", @"Tencent\QQBrowser", "浏览器配置" },
+            new string[] { "WeGame", "R", @"Tencent\WeGame", "游戏平台配置" },
+            new string[] { "钉钉配置", "R", "DingTalk", "程序配置与登录状态" },
+            new string[] { "飞书配置", "R", "Feishu", "程序配置与登录状态" },
+            new string[] { "豆包", "R", "Doubao", "程序配置与登录状态" },
+            new string[] { "千牛（阿里旺旺）", "R", "AliWorkbench", "程序配置与聊天记录" },
+            new string[] { "WPS Office 配置", "R", "kingsoft", "程序配置与模板" },
+            new string[] { "网易云音乐", "R", @"NetEase\CloudMusic", "程序配置与缓存" },
+            new string[] { "迅雷", "R", "Thunder Network", "下载任务与配置" },
+            new string[] { "百度网盘", "R", @"baidu\BaiduYunGuanjia", "程序配置与缓存" },
+            new string[] { "阿里云盘", "R", "aDrive", "程序配置与缓存" },
+            new string[] { "坚果云", "R", "Nutstore", "同步配置与缓存" },
+            new string[] { "向日葵", "R", "Oray", "远程控制配置" },
+            new string[] { "ToDesk", "R", "ToDesk", "远程控制配置" },
+            new string[] { "AnyDesk", "R", "AnyDesk", "远程控制配置" },
+            new string[] { "TeamViewer", "R", "TeamViewer", "远程控制配置" },
+            new string[] { "剪映", "R", "JianyingPro", "草稿与缓存" },
+            new string[] { "Adobe 系列", "R", "Adobe", "Creative Cloud 与插件配置" },
+            new string[] { "Autodesk 系列", "R", "Autodesk", "CAD 系列配置" },
+            new string[] { "Office 配置", "R", @"Microsoft\Office", "Office 模板与最近使用记录" },
+            new string[] { "Firefox 配置", "R", @"Mozilla\Firefox\Profiles", "浏览器配置" },
+            new string[] { "VS Code 配置", "R", "Code", "编辑器配置与插件" },
+            new string[] { "JetBrains 配置", "R", "JetBrains", "IDE 配置" },
+            new string[] { "Notion", "R", "Notion", "笔记缓存" },
+            new string[] { "Obsidian", "R", "obsidian", "笔记库缓存" },
+            new string[] { "印象笔记", "R", "Evernote", "笔记缓存" },
+            new string[] { "有道云笔记", "R", "YNote", "笔记缓存" },
+            new string[] { "Steam", "R", "Steam", "游戏平台配置" },
+            new string[] { "Slack", "R", "Slack", "聊天缓存" },
+            new string[] { "Discord", "R", "discord", "聊天缓存" },
+            new string[] { "微信开发者工具", "R", "微信开发者工具", "小程序缓存" },
+            new string[] { "WhatsApp", "R", "WhatsApp", "聊天缓存" },
+            new string[] { "微信本机数据", "L", @"Tencent\WeChat", "程序数据（建议关闭程序后处理）" },
+            new string[] { "QQ 本机数据", "L", @"Tencent\QQ", "程序数据（建议关闭程序后处理）" },
+            new string[] { "企业微信本机数据", "L", @"Tencent\WXWork", "程序数据（建议关闭程序后处理）" },
+            new string[] { "腾讯会议本机数据", "L", @"Tencent\WeMeet", "程序数据与缓存" },
+            new string[] { "腾讯电脑管家", "L", @"Tencent\QQPCMgr", "程序数据与日志" },
+            new string[] { "QQ 音乐本机数据", "L", @"Tencent\QQMusic", "缓存与下载" },
+            new string[] { "钉钉本机数据", "L", "DingTalk", "程序数据与缓存" },
+            new string[] { "飞书本机数据", "L", "Feishu", "程序数据与缓存" },
+            new string[] { "豆包本机数据", "L", "Doubao", "程序数据与缓存" },
+            new string[] { "千牛（阿里旺旺）本机数据", "L", "AliWorkbench", "程序数据与聊天文件" },
+            new string[] { "WPS Office 本机数据", "L", "Kingsoft", "程序数据与缓存" },
+            new string[] { "Chrome 用户数据", "L", @"Google\Chrome\User Data", "浏览器配置与缓存" },
+            new string[] { "Edge 用户数据", "L", @"Microsoft\Edge\User Data", "浏览器配置与缓存" },
+            new string[] { "360 安全浏览器", "L", "360Chrome", "浏览器配置与缓存" },
+            new string[] { "搜狗浏览器", "L", "SogouExplorer", "浏览器配置与缓存" },
+            new string[] { "搜狗输入法", "L", "SogouInput", "词库与配置" },
+            new string[] { "百度输入法", "L", @"Baidu\BaiduPinyin", "词库与配置" },
+            new string[] { "网易云音乐本机数据", "L", @"NetEase\CloudMusic", "缓存与下载" },
+            new string[] { "酷狗音乐", "L", "KuGou", "缓存与下载" },
+            new string[] { "迅雷本机数据", "L", "Thunder Network", "缓存与下载" },
+            new string[] { "百度网盘本机数据", "L", @"baidu\BaiduNetdisk", "缓存与下载" },
+            new string[] { "阿里云盘本机数据", "L", "aDrive", "缓存与下载" },
+            new string[] { "夸克网盘", "L", "Quark", "缓存与下载" },
+            new string[] { "剪映本机数据", "L", "JianyingPro", "草稿缓存与素材" },
+            new string[] { "CapCut", "L", "CapCut", "草稿缓存与素材" },
+            new string[] { "爱奇艺", "L", "iQIYI", "缓存与下载" },
+            new string[] { "优酷", "L", "Youku", "缓存与下载" },
+            new string[] { "哔哩哔哩", "L", "bilibili", "缓存与下载" },
+            new string[] { "Steam 本机数据", "L", "Steam", "客户端缓存与创意工坊" },
+            new string[] { "Epic 客户端", "L", "EpicGamesLauncher", "客户端缓存" },
+            new string[] { "向日葵本机数据", "L", @"Oray\SunLogin", "远程控制日志与缓存" },
+            new string[] { "ToDesk 本机数据", "L", "ToDesk", "远程控制日志与缓存" },
+            new string[] { "AnyDesk 本机数据", "L", "AnyDesk", "远程控制日志与缓存" },
+            new string[] { "Adobe 本机数据", "L", "Adobe", "缓存与预览文件" },
+            new string[] { "Autodesk 本机数据", "L", "Autodesk", "缓存与材质库" },
+            new string[] { "微信开发者工具本机数据", "L", "微信开发者工具", "小程序缓存" },
+            new string[] { "PowerToys", "L", @"Microsoft\PowerToys", "工具配置" },
+            new string[] { "Windows 终端", "L", @"Microsoft\Windows Terminal", "终端配置与日志" },
+            new string[] { "向日葵服务端", "P", "Oray", "服务端配置与日志" },
+            new string[] { "ToDesk 服务端", "P", "ToDesk", "服务端配置与日志" },
+            new string[] { "AnyDesk 服务端", "P", "AnyDesk", "服务端配置与日志" },
+            new string[] { "TeamViewer 服务端", "P", "TeamViewer", "服务端配置与日志" },
+            new string[] { "火绒安全", "P", "Huorong", "日志与隔离区" },
+            new string[] { "NVIDIA 缓存", "P", "NVIDIA Corporation", "着色器缓存与日志" }
+        };
+
+        // 全盘扫描时跳过的系统目录（相对根目录，小写比较）
+        static readonly string[] DeepSkip = new string[] {
+            "temp", "packages", "publishers", "connecteddevicesplatform", "comms", "virtualstore",
+            "d3dscache", "crashdumps", "application data", "history", "iconcache", "placeholder tile logofolder",
+            @"microsoft\windows", @"microsoft\windowsapps", @"microsoft\cryptneturlcache", @"microsoft\inetcache",
+            @"microsoft\device metadata", @"microsoft\windows\start menu", @"microsoft\windows\themes"
+        };
+
+        public static string RootOf(string flag)
+        {
+            switch (flag)
+            {
+                case "D": return Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
+                case "L": return Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+                case "R": return Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+                case "W": return System.IO.Path.Combine(FsCore.ProfileDir, "AppData", "LocalLow");
+                case "P": return Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData);
+                default: return FsCore.ProfileDir;
+            }
+        }
+
+        static string RootLabel(string flag)
+        {
+            switch (flag)
+            {
+                case "D": return "Documents";
+                case "L": return "AppData\\Local";
+                case "R": return "AppData\\Roaming";
+                case "W": return "AppData\\LocalLow";
+                case "P": return "ProgramData";
+                default: return "用户目录";
+            }
+        }
+
+        // deep=false：只列举内置清单里真实存在的目录
+        // deep=true ：再扫描 AppData(Local/Roaming/LocalLow)、ProgramData 下各级应用数据目录
+        public static List<FolderItem> Detect(bool deep, Action<string> progress, Func<bool> cancel)
         {
             List<FolderItem> list = new List<FolderItem>();
-            string doc = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
-            string la = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-            string ra = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+            HashSet<string> seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-            Add(list, "微信文件（3.x）", System.IO.Path.Combine(doc, "WeChat Files"), true);
-            Add(list, "微信文件（4.x）", System.IO.Path.Combine(doc, "xwechat_files"), true);
-            Add(list, "QQ 文件", System.IO.Path.Combine(doc, "Tencent Files"), true);
-            Add(list, "企业微信文件", System.IO.Path.Combine(doc, "WXWork"), false);
-            Add(list, "Chrome 用户数据", System.IO.Path.Combine(la, @"Google\Chrome\User Data"), false);
-            Add(list, "Edge 用户数据", System.IO.Path.Combine(la, @"Microsoft\Edge\User Data"), false);
-            Add(list, "Firefox 配置", System.IO.Path.Combine(ra, @"Mozilla\Firefox\Profiles"), false);
-            Add(list, "微信配置", System.IO.Path.Combine(ra, @"Tencent\WeChat"), false);
-            Add(list, "QQ 配置", System.IO.Path.Combine(ra, @"Tencent\QQ"), false);
+            foreach (string[] d in Catalog)
+            {
+                if (cancel != null && cancel()) return list;
+                string root = RootOf(d[1]);
+                if (string.IsNullOrEmpty(root)) continue;
+                string path = System.IO.Path.Combine(root, d[2]).TrimEnd('\\');
+                if (!Directory.Exists(path)) continue;
+                FolderItem it = new FolderItem();
+                it.Name = d[0];
+                it.Path = path;
+                it.Kind = "应用数据";
+                it.Note = d[3];
+                it.Exists = true;
+                list.Add(it);
+                seen.Add(path);
+            }
 
             // 微信自定义保存路径（注册表 FileSavePath）
             try
@@ -1091,32 +1225,180 @@ namespace FolderSteward
                         string p = v == null ? "" : v.ToString();
                         if (!string.IsNullOrEmpty(p) && p.Length > 2)
                         {
-                            p = Environment.ExpandEnvironmentVariables(p);
-                            FolderItem it = new FolderItem();
-                            it.Name = "微信（注册表自定义路径）";
-                            it.Path = p;
-                            it.Kind = "应用数据";
-                            it.Note = "来自 HKCU\\Software\\Tencent\\WeChat\\FileSavePath";
-                            it.Exists = Directory.Exists(p);
-                            if (it.Exists) list.Add(it);
+                            p = Environment.ExpandEnvironmentVariables(p).TrimEnd('\\');
+                            if (Directory.Exists(p) && !seen.Contains(p))
+                            {
+                                FolderItem it = new FolderItem();
+                                it.Name = "微信（自定义保存路径）";
+                                it.Path = p;
+                                it.Kind = "应用数据";
+                                it.Note = "来自 HKCU\\Software\\Tencent\\WeChat\\FileSavePath";
+                                it.Exists = true;
+                                list.Add(it);
+                                seen.Add(p);
+                            }
                         }
                     }
                 }
             }
             catch { }
+
+            if (deep) ScanDeep(list, seen, progress, cancel);
             return list;
         }
 
-        static void Add(List<FolderItem> list, string name, string path, bool strong)
+        // 兼容旧调用（不扫描全盘）
+        public static List<FolderItem> Detect()
         {
+            return Detect(false, null, null);
+        }
+
+        static void ScanDeep(List<FolderItem> list, HashSet<string> seen, Action<string> progress, Func<bool> cancel)
+        {
+            // 内置清单里已有的路径，不再重复列举它的上级目录
+            List<string> known = new List<string>(seen);
+
+            string[] flags = new string[] { "L", "R", "W", "P" };
+            foreach (string flag in flags)
+            {
+                string root = RootOf(flag);
+                if (string.IsNullOrEmpty(root) || !Directory.Exists(root)) continue;
+
+                string[] lv1 = new string[0];
+                try { lv1 = Directory.GetDirectories(root); } catch { }
+                foreach (string d1 in lv1)
+                {
+                    if (cancel != null && cancel()) return;
+                    string n1 = System.IO.Path.GetFileName(d1);
+                    if (IsSkipped(n1)) continue;
+                    if (progress != null) progress("扫描 " + RootLabel(flag) + "\\" + n1);
+                    AddItem(list, seen, n1, d1, "全盘扫描 · " + RootLabel(flag));
+
+                    // Local / Roaming 再下一层（厂商\程序）
+                    if (flag != "L" && flag != "R") continue;
+                    string[] lv2 = new string[0];
+                    try { lv2 = Directory.GetDirectories(d1); } catch { }
+                    foreach (string d2 in lv2)
+                    {
+                        if (cancel != null && cancel()) return;
+                        string n2 = System.IO.Path.GetFileName(d2);
+                        string rel = n1 + "\\" + n2;
+                        if (IsSkipped(rel)) continue;
+                        if (IsParentOfKnown(d2, known)) continue;
+                        if (IsUnderKnown(d2, known)) continue;
+                        AddItem(list, seen, n1 + "\\" + n2, d2, "全盘扫描 · " + RootLabel(flag) + "\\" + n1);
+                    }
+                    if (list.Count > 900) return;
+                }
+            }
+            if (progress != null) progress("扫描完成");
+        }
+
+        static bool IsSkipped(string rel)
+        {
+            string low = rel.ToLowerInvariant();
+            foreach (string s in DeepSkip) if (low == s) return true;
+            return false;
+        }
+
+        static bool IsParentOfKnown(string dir, List<string> known)
+        {
+            string p = dir.TrimEnd('\\') + "\\";
+            foreach (string k in known)
+                if (k.StartsWith(p, StringComparison.OrdinalIgnoreCase)) return true;
+            return false;
+        }
+
+        // 候选目录位于某个已识别目录内部（如 Local\Adobe 已识别，则 Adobe\Acrobat 不再重复列）
+        static bool IsUnderKnown(string dir, List<string> known)
+        {
+            string p = dir.TrimEnd('\\');
+            foreach (string k in known)
+                if (p.Length > k.Length && p.StartsWith(k + "\\", StringComparison.OrdinalIgnoreCase)) return true;
+            return false;
+        }
+
+        static void AddItem(List<FolderItem> list, HashSet<string> seen, string name, string path, string note)
+        {
+            string p = path.TrimEnd('\\');
+            if (seen.Contains(p)) return;
+            try { if (Directory.GetFileSystemEntries(p).Length == 0) return; } catch { return; }
             FolderItem it = new FolderItem();
             it.Name = name;
-            it.Path = path;
+            it.Path = p;
             it.Kind = "应用数据";
-            it.Exists = Directory.Exists(path);
-            if (!it.Exists) return;
-            it.Note = strong ? "聊天/传输文件（迁移后请用 Junction 兼容层）" : "程序数据（建议关闭程序后迁移）";
+            it.Note = note;
+            it.Exists = true;
             list.Add(it);
+            seen.Add(p);
+        }
+
+        // 删除前的安全校验：不允许删盘符根、用户目录根本身、系统目录
+        public static bool IsSafeDeleteTarget(string path)
+        {
+            string full;
+            try { full = System.IO.Path.GetFullPath(path).TrimEnd('\\'); } catch { return false; }
+            if (full.Length < 4) return false;
+            string root;
+            try { root = System.IO.Path.GetPathRoot(full); } catch { return false; }
+            if (string.IsNullOrEmpty(root) || root.Length < 2) return false;
+            if (string.Equals(full, root.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase)) return false;
+
+            string[] banned = new string[] {
+                FsCore.ProfileDir,
+                RootOf("D"), RootOf("L"), RootOf("R"), RootOf("W"), RootOf("P"),
+                Environment.GetFolderPath(Environment.SpecialFolder.Windows),
+                Environment.GetFolderPath(Environment.SpecialFolder.System),
+                Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
+                Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86),
+                System.IO.Path.Combine(System.IO.Path.GetPathRoot(FsCore.ProfileDir), "Users"),
+                System.IO.Path.Combine(System.IO.Path.GetPathRoot(FsCore.ProfileDir), "Windows")
+            };
+            foreach (string b in banned)
+            {
+                if (string.IsNullOrEmpty(b)) continue;
+                if (string.Equals(full.TrimEnd('\\'), b.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase)) return false;
+            }
+            return true;
+        }
+
+        // 删除一个应用数据目录：Junction 先拆链接，再删真正数据所在目录
+        public static bool Delete(FolderItem it, bool recycle, out string err)
+        {
+            err = "";
+            if (it == null) { err = "没有选择要删除的目录"; return false; }
+            string path = (it.Path ?? "").TrimEnd('\\');
+            if (!Directory.Exists(path)) { err = "目录不存在：" + path; return false; }
+            if (!IsSafeDeleteTarget(path)) { err = "出于安全考虑，不允许删除该位置：" + path; return false; }
+
+            int f, d;
+            long size = FsCore.DirSize(path, null, null, out f, out d);
+
+            string target;
+            bool isLink = FsCore.IsLink(path, out target);
+            if (isLink)
+            {
+                try { Directory.Delete(path, false); }
+                catch (Exception ex) { err = "删除 Junction 失败：" + ex.Message; return false; }
+                path = target;
+                if (string.IsNullOrEmpty(path) || !Directory.Exists(path) || !IsSafeDeleteTarget(path))
+                {
+                    Fusion.OpsAudit.Write("目录管家", "删除应用数据", it.Name, true, "仅移除了 Junction 链接");
+                    return true;
+                }
+            }
+
+            if (recycle)
+            {
+                if (!Cleaner.Recycle(path, out err)) return false;
+            }
+            else
+            {
+                if (!FsCore.DeleteTree(path, out err)) { if (err.Length == 0) err = "部分文件被占用，未能删除"; return false; }
+            }
+            Fusion.OpsAudit.Write("目录管家", "删除应用数据", it.Name + " · " + path, true,
+                (isLink ? "Junction + " : "") + (recycle ? "移入回收站 " : "永久删除 ") + FsCore.Human(size));
+            return true;
         }
     }
 
@@ -1433,6 +1715,77 @@ namespace FolderSteward
             L("已修改 ProfileImagePath，重启或该用户下次登录后生效");
             L("原配置目录保留在 " + u.ProfilePath + "，确认无问题后可手工删除");
             return true;
+        }
+
+        // 该 SID 在系统里还能解析到账户吗（解析不到 = 账户已删除，只剩配置目录残留）
+        public static bool AccountExists(string sid)
+        {
+            try
+            {
+                SecurityIdentifier s = new SecurityIdentifier(sid);
+                NTAccount acct = s.Translate(typeof(NTAccount)) as NTAccount;
+                return acct != null && !string.IsNullOrEmpty(acct.Value);
+            }
+            catch { return false; }
+        }
+
+        // 删除配置目录本身（用户账号已删除后的残留清理）
+        public static bool DeleteProfile(UserProfileItem u, bool recycle, Action<string> log, out string err)
+        {
+            err = "";
+            Action<string> L = delegate(string s) { if (log != null) log(s); };
+            if (u == null) { err = "没有选择用户"; return false; }
+            if (u.Current) { err = "不能删除当前正在登录用户的配置目录"; return false; }
+            if (!FsCore.IsAdmin()) { err = "需要管理员权限才能删除用户配置目录"; return false; }
+
+            string path = (u.ProfilePath ?? "").TrimEnd('\\');
+            if (!Directory.Exists(path)) { err = "配置目录不存在：" + path; return false; }
+            if (IsInUse(path)) { err = "该用户仍处于登录状态（NTUSER.DAT 被占用），请先注销或重启后再删除"; return false; }
+            if (!AppDataItems.IsSafeDeleteTarget(path)) { err = "出于安全考虑，不允许删除该位置：" + path; return false; }
+
+            int f, d;
+            long size = FsCore.DirSize(path, null, null, out f, out d);
+            L("准备删除 " + u.Account + " 的配置目录：" + path + "（" + FsCore.Human(size) + " / " + f + " 个文件）");
+
+            if (recycle)
+            {
+                if (!Cleaner.Recycle(path, out err)) return false;
+            }
+            else
+            {
+                if (!FsCore.DeleteTree(path, out err))
+                {
+                    if (err.Length == 0) err = "部分文件被占用，未能删除";
+                    return false;
+                }
+            }
+            L("已删除：" + path);
+            Fusion.OpsAudit.Write("目录管家", "删除用户配置目录", u.Account + " · " + path, true,
+                (recycle ? "移入回收站 " : "永久删除 ") + FsCore.Human(size));
+            return true;
+        }
+
+        // 清理注册表残留：HKLM\...\ProfileList\<SID>
+        public static bool RemoveProfileListEntry(string sid, out string err)
+        {
+            err = "";
+            if (string.IsNullOrEmpty(sid) || !sid.StartsWith("S-1-5-", StringComparison.OrdinalIgnoreCase))
+            {
+                err = "SID 不合法";
+                return false;
+            }
+            try
+            {
+                using (RegistryKey k = Registry.LocalMachine.OpenSubKey(
+                    @"SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList", true))
+                {
+                    if (k == null) { err = "无法打开 ProfileList"; return false; }
+                    k.DeleteSubKeyTree(sid, false);
+                }
+                Fusion.OpsAudit.Write("目录管家", "清理配置注册表残留", sid, true, "已删除 ProfileList 项");
+                return true;
+            }
+            catch (Exception ex) { err = ex.Message; return false; }
         }
     }
 }

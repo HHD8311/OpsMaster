@@ -25,6 +25,204 @@ function Get-ShellFolderRaw([string]$id) {
     try { return [string](Get-ItemProperty -Path $script:USFKey -Name $id -ErrorAction Stop).$id } catch { return '' }
 }
 
+# ── 应用数据内置清单：名称 / 位置（D 文档 L 本机 R 漫游 W LocalLow P ProgramData）/ 相对路径 / 说明 ──
+$script:AppCatalog = @(
+    @{ n = '微信文件（4.x）'; f = 'D'; p = 'xwechat_files'; d = '聊天与传输文件（迁移后请用 Junction 兼容层）' },
+    @{ n = '微信文件（3.x）'; f = 'D'; p = 'WeChat Files'; d = '聊天与传输文件（迁移后请用 Junction 兼容层）' },
+    @{ n = 'QQ 文件'; f = 'D'; p = 'Tencent Files'; d = '聊天与传输文件（迁移后请用 Junction 兼容层）' },
+    @{ n = '企业微信文件'; f = 'D'; p = 'WXWork'; d = '聊天与传输文件' },
+    @{ n = '钉钉文件'; f = 'D'; p = 'DingTalk'; d = '聊天与传输文件' },
+    @{ n = '飞书文件'; f = 'D'; p = 'Feishu'; d = '聊天与传输文件' },
+    @{ n = 'WPS 云文档'; f = 'D'; p = 'WPS Cloud Files'; d = '云端文档本地缓存' },
+    @{ n = '微信配置'; f = 'R'; p = 'Tencent\WeChat'; d = '程序配置与登录状态' },
+    @{ n = 'QQ 配置'; f = 'R'; p = 'Tencent\QQ'; d = '程序配置与登录状态' },
+    @{ n = 'TIM 配置'; f = 'R'; p = 'Tencent\TIM'; d = '程序配置与登录状态' },
+    @{ n = '企业微信配置'; f = 'R'; p = 'Tencent\WXWork'; d = '程序配置与登录状态' },
+    @{ n = '腾讯会议'; f = 'R'; p = 'Tencent\WeMeet'; d = '程序配置与缓存' },
+    @{ n = 'QQ 音乐'; f = 'R'; p = 'Tencent\QQMusic'; d = '程序配置与缓存' },
+    @{ n = 'QQ 浏览器'; f = 'R'; p = 'Tencent\QQBrowser'; d = '浏览器配置' },
+    @{ n = 'WeGame'; f = 'R'; p = 'Tencent\WeGame'; d = '游戏平台配置' },
+    @{ n = '钉钉配置'; f = 'R'; p = 'DingTalk'; d = '程序配置与登录状态' },
+    @{ n = '飞书配置'; f = 'R'; p = 'Feishu'; d = '程序配置与登录状态' },
+    @{ n = '豆包'; f = 'R'; p = 'Doubao'; d = '程序配置与登录状态' },
+    @{ n = '千牛（阿里旺旺）'; f = 'R'; p = 'AliWorkbench'; d = '程序配置与聊天记录' },
+    @{ n = 'WPS Office 配置'; f = 'R'; p = 'kingsoft'; d = '程序配置与模板' },
+    @{ n = '网易云音乐'; f = 'R'; p = 'NetEase\CloudMusic'; d = '程序配置与缓存' },
+    @{ n = '迅雷'; f = 'R'; p = 'Thunder Network'; d = '下载任务与配置' },
+    @{ n = '百度网盘'; f = 'R'; p = 'baidu\BaiduYunGuanjia'; d = '程序配置与缓存' },
+    @{ n = '阿里云盘'; f = 'R'; p = 'aDrive'; d = '程序配置与缓存' },
+    @{ n = '坚果云'; f = 'R'; p = 'Nutstore'; d = '同步配置与缓存' },
+    @{ n = '向日葵'; f = 'R'; p = 'Oray'; d = '远程控制配置' },
+    @{ n = 'ToDesk'; f = 'R'; p = 'ToDesk'; d = '远程控制配置' },
+    @{ n = 'AnyDesk'; f = 'R'; p = 'AnyDesk'; d = '远程控制配置' },
+    @{ n = 'TeamViewer'; f = 'R'; p = 'TeamViewer'; d = '远程控制配置' },
+    @{ n = '剪映'; f = 'R'; p = 'JianyingPro'; d = '草稿与缓存' },
+    @{ n = 'Adobe 系列'; f = 'R'; p = 'Adobe'; d = 'Creative Cloud 与插件配置' },
+    @{ n = 'Autodesk 系列'; f = 'R'; p = 'Autodesk'; d = 'CAD 系列配置' },
+    @{ n = 'Office 配置'; f = 'R'; p = 'Microsoft\Office'; d = 'Office 模板与最近使用记录' },
+    @{ n = 'Firefox 配置'; f = 'R'; p = 'Mozilla\Firefox\Profiles'; d = '浏览器配置' },
+    @{ n = 'VS Code 配置'; f = 'R'; p = 'Code'; d = '编辑器配置与插件' },
+    @{ n = 'JetBrains 配置'; f = 'R'; p = 'JetBrains'; d = 'IDE 配置' },
+    @{ n = 'Notion'; f = 'R'; p = 'Notion'; d = '笔记缓存' },
+    @{ n = 'Obsidian'; f = 'R'; p = 'obsidian'; d = '笔记库缓存' },
+    @{ n = '印象笔记'; f = 'R'; p = 'Evernote'; d = '笔记缓存' },
+    @{ n = '有道云笔记'; f = 'R'; p = 'YNote'; d = '笔记缓存' },
+    @{ n = 'Steam'; f = 'R'; p = 'Steam'; d = '游戏平台配置' },
+    @{ n = 'Slack'; f = 'R'; p = 'Slack'; d = '聊天缓存' },
+    @{ n = 'Discord'; f = 'R'; p = 'discord'; d = '聊天缓存' },
+    @{ n = '微信开发者工具'; f = 'R'; p = '微信开发者工具'; d = '小程序缓存' },
+    @{ n = 'WhatsApp'; f = 'R'; p = 'WhatsApp'; d = '聊天缓存' },
+    @{ n = '微信本机数据'; f = 'L'; p = 'Tencent\WeChat'; d = '程序数据（建议关闭程序后处理）' },
+    @{ n = 'QQ 本机数据'; f = 'L'; p = 'Tencent\QQ'; d = '程序数据（建议关闭程序后处理）' },
+    @{ n = '企业微信本机数据'; f = 'L'; p = 'Tencent\WXWork'; d = '程序数据（建议关闭程序后处理）' },
+    @{ n = '腾讯会议本机数据'; f = 'L'; p = 'Tencent\WeMeet'; d = '程序数据与缓存' },
+    @{ n = '腾讯电脑管家'; f = 'L'; p = 'Tencent\QQPCMgr'; d = '程序数据与日志' },
+    @{ n = 'QQ 音乐本机数据'; f = 'L'; p = 'Tencent\QQMusic'; d = '缓存与下载' },
+    @{ n = '钉钉本机数据'; f = 'L'; p = 'DingTalk'; d = '程序数据与缓存' },
+    @{ n = '飞书本机数据'; f = 'L'; p = 'Feishu'; d = '程序数据与缓存' },
+    @{ n = '豆包本机数据'; f = 'L'; p = 'Doubao'; d = '程序数据与缓存' },
+    @{ n = '千牛（阿里旺旺）本机数据'; f = 'L'; p = 'AliWorkbench'; d = '程序数据与聊天文件' },
+    @{ n = 'WPS Office 本机数据'; f = 'L'; p = 'Kingsoft'; d = '程序数据与缓存' },
+    @{ n = 'Chrome 用户数据'; f = 'L'; p = 'Google\Chrome\User Data'; d = '浏览器配置与缓存' },
+    @{ n = 'Edge 用户数据'; f = 'L'; p = 'Microsoft\Edge\User Data'; d = '浏览器配置与缓存' },
+    @{ n = '360 安全浏览器'; f = 'L'; p = '360Chrome'; d = '浏览器配置与缓存' },
+    @{ n = '搜狗浏览器'; f = 'L'; p = 'SogouExplorer'; d = '浏览器配置与缓存' },
+    @{ n = '搜狗输入法'; f = 'L'; p = 'SogouInput'; d = '词库与配置' },
+    @{ n = '百度输入法'; f = 'L'; p = 'Baidu\BaiduPinyin'; d = '词库与配置' },
+    @{ n = '网易云音乐本机数据'; f = 'L'; p = 'NetEase\CloudMusic'; d = '缓存与下载' },
+    @{ n = '酷狗音乐'; f = 'L'; p = 'KuGou'; d = '缓存与下载' },
+    @{ n = '迅雷本机数据'; f = 'L'; p = 'Thunder Network'; d = '缓存与下载' },
+    @{ n = '百度网盘本机数据'; f = 'L'; p = 'baidu\BaiduNetdisk'; d = '缓存与下载' },
+    @{ n = '阿里云盘本机数据'; f = 'L'; p = 'aDrive'; d = '缓存与下载' },
+    @{ n = '夸克网盘'; f = 'L'; p = 'Quark'; d = '缓存与下载' },
+    @{ n = '剪映本机数据'; f = 'L'; p = 'JianyingPro'; d = '草稿缓存与素材' },
+    @{ n = 'CapCut'; f = 'L'; p = 'CapCut'; d = '草稿缓存与素材' },
+    @{ n = '爱奇艺'; f = 'L'; p = 'iQIYI'; d = '缓存与下载' },
+    @{ n = '优酷'; f = 'L'; p = 'Youku'; d = '缓存与下载' },
+    @{ n = '哔哩哔哩'; f = 'L'; p = 'bilibili'; d = '缓存与下载' },
+    @{ n = 'Steam 本机数据'; f = 'L'; p = 'Steam'; d = '客户端缓存与创意工坊' },
+    @{ n = 'Epic 客户端'; f = 'L'; p = 'EpicGamesLauncher'; d = '客户端缓存' },
+    @{ n = '向日葵本机数据'; f = 'L'; p = 'Oray\SunLogin'; d = '远程控制日志与缓存' },
+    @{ n = 'ToDesk 本机数据'; f = 'L'; p = 'ToDesk'; d = '远程控制日志与缓存' },
+    @{ n = 'AnyDesk 本机数据'; f = 'L'; p = 'AnyDesk'; d = '远程控制日志与缓存' },
+    @{ n = 'Adobe 本机数据'; f = 'L'; p = 'Adobe'; d = '缓存与预览文件' },
+    @{ n = 'Autodesk 本机数据'; f = 'L'; p = 'Autodesk'; d = '缓存与材质库' },
+    @{ n = '微信开发者工具本机数据'; f = 'L'; p = '微信开发者工具'; d = '小程序缓存' },
+    @{ n = 'PowerToys'; f = 'L'; p = 'Microsoft\PowerToys'; d = '工具配置' },
+    @{ n = 'Windows 终端'; f = 'L'; p = 'Microsoft\Windows Terminal'; d = '终端配置与日志' },
+    @{ n = '向日葵服务端'; f = 'P'; p = 'Oray'; d = '服务端配置与日志' },
+    @{ n = 'ToDesk 服务端'; f = 'P'; p = 'ToDesk'; d = '服务端配置与日志' },
+    @{ n = 'AnyDesk 服务端'; f = 'P'; p = 'AnyDesk'; d = '服务端配置与日志' },
+    @{ n = 'TeamViewer 服务端'; f = 'P'; p = 'TeamViewer'; d = '服务端配置与日志' },
+    @{ n = '火绒安全'; f = 'P'; p = 'Huorong'; d = '日志与隔离区' },
+    @{ n = 'NVIDIA 缓存'; f = 'P'; p = 'NVIDIA Corporation'; d = '着色器缓存与日志' }
+)
+
+# 全盘扫描时跳过的系统目录（小写比较）
+$script:AppDeepSkip = @(
+    'temp', 'packages', 'publishers', 'connecteddevicesplatform', 'comms', 'virtualstore', 'd3dscache',
+    'crashdumps', 'application data', 'history', 'iconcache', 'placeholder tile logofolder',
+    'microsoft\windows', 'microsoft\windowsapps', 'microsoft\cryptneturlcache', 'microsoft\inetcache',
+    'microsoft\device metadata'
+)
+
+function Get-AppRoot([string]$flag) {
+    switch ($flag) {
+        'D' { return [Environment]::GetFolderPath('MyDocuments') }
+        'L' { return $env:LOCALAPPDATA }
+        'R' { return $env:APPDATA }
+        'W' { return (Join-Path $env:USERPROFILE 'AppData\LocalLow') }
+        'P' { return $env:ProgramData }
+        default { return $env:USERPROFILE }
+    }
+}
+
+function Get-AppRootLabel([string]$flag) {
+    switch ($flag) {
+        'D' { return 'Documents' }
+        'L' { return 'AppData\Local' }
+        'R' { return 'AppData\Roaming' }
+        'W' { return 'AppData\LocalLow' }
+        'P' { return 'ProgramData' }
+        default { return '用户目录' }
+    }
+}
+
+function Test-ParentOfKnown([string]$path, $known) {
+    $pre = $path.TrimEnd('\') + '\'
+    foreach ($k in $known.Keys) {
+        if ($k.StartsWith($pre, [StringComparison]::OrdinalIgnoreCase)) { return $true }
+    }
+    return $false
+}
+
+# 候选目录位于某个已识别目录内部（如 Local\Adobe 已识别，则 Adobe\Acrobat 不再重复列）
+function Test-UnderKnown([string]$path, $known) {
+    $p = $path.TrimEnd('\')
+    foreach ($k in $known.Keys) {
+        $pre = $k.TrimEnd('\') + '\'
+        if ($p.Length -gt $pre.Length -and $p.StartsWith($pre, [StringComparison]::OrdinalIgnoreCase)) { return $true }
+    }
+    return $false
+}
+
+function Test-DirHasEntry([string]$path) {
+    try { return (@([IO.Directory]::GetFileSystemEntries($path)).Count -gt 0) } catch { return $false }
+}
+
+# 扫描 AppData(Local/Roaming/LocalLow)、ProgramData 下的应用数据目录
+function Get-AppDeepItems($known) {
+    $items = @()
+    foreach ($flag in @('L', 'R', 'W', 'P')) {
+        $root = Get-AppRoot $flag
+        if ([string]::IsNullOrWhiteSpace($root)) { continue }
+        if (-not (Test-Path -LiteralPath $root -PathType Container)) { continue }
+        $label = Get-AppRootLabel $flag
+        foreach ($d1 in @(Get-ChildItem -LiteralPath $root -Directory -Force -ErrorAction SilentlyContinue)) {
+            $n1 = $d1.Name
+            if ($script:AppDeepSkip -contains $n1.ToLower()) { continue }
+            if (-not $known.ContainsKey($d1.FullName)) {
+                if (Test-DirHasEntry $d1.FullName) {
+                    $known[$d1.FullName] = 1
+                    $items += [pscustomobject]@{ name = $n1; path = $d1.FullName; note = ('全盘扫描 · ' + $label) }
+                }
+            }
+            if (@('L', 'R') -notcontains $flag) { continue }
+            foreach ($d2 in @(Get-ChildItem -LiteralPath $d1.FullName -Directory -Force -ErrorAction SilentlyContinue)) {
+                $rel = ($n1 + '\' + $d2.Name).ToLower()
+                if ($script:AppDeepSkip -contains $rel) { continue }
+                if ($known.ContainsKey($d2.FullName)) { continue }
+                if (Test-ParentOfKnown $d2.FullName $known) { continue }
+                if (Test-UnderKnown $d2.FullName $known) { continue }
+                if (-not (Test-DirHasEntry $d2.FullName)) { continue }
+                $known[$d2.FullName] = 1
+                $items += [pscustomobject]@{ name = ($n1 + '\' + $d2.Name); path = $d2.FullName; note = ('全盘扫描 · ' + $label + '\' + $n1) }
+            }
+        }
+    }
+    return $items
+}
+
+# 删除前的安全校验：不允许删盘符根、用户目录根本身、系统目录
+function Test-SafeDeletePath([string]$path) {
+    if ([string]::IsNullOrWhiteSpace($path)) { return $false }
+    $full = ''
+    try { $full = [IO.Path]::GetFullPath($path).TrimEnd('\') } catch { return $false }
+    if ($full.Length -lt 4) { return $false }
+    if ($full -match '^[a-zA-Z]:$') { return $false }
+    $banned = @(
+        $env:USERPROFILE, $env:LOCALAPPDATA, $env:APPDATA, (Join-Path $env:USERPROFILE 'AppData\LocalLow'),
+        $env:ProgramData, $env:windir, $env:SystemRoot, $env:ProgramFiles, ${env:ProgramFiles(x86)},
+        (Join-Path ([IO.Path]::GetPathRoot($env:USERPROFILE)) 'Users'),
+        [Environment]::GetFolderPath('MyDocuments')
+    )
+    foreach ($b in $banned) {
+        if ([string]::IsNullOrWhiteSpace($b)) { continue }
+        if ($full -ieq $b.TrimEnd('\')) { return $false }
+    }
+    return $true
+}
+
 function Resolve-FolderPath([string]$raw, [string]$rel) {
     if ([string]::IsNullOrWhiteSpace($raw)) { $raw = Join-Path $env:USERPROFILE $rel }
     try { $raw = [Environment]::ExpandEnvironmentVariables($raw) } catch { }
@@ -164,30 +362,92 @@ Register-Route 'GET' '/api/folder/caches' {
 
 Register-Route 'GET' '/api/folder/apps' {
     param($ctx)
-    $doc = [Environment]::GetFolderPath('MyDocuments')
-    $la = $env:LOCALAPPDATA; $ra = $env:APPDATA
-    $defs = @(
-        @{ name = '微信文件（3.x）'; path = (Join-Path $doc 'WeChat Files'); note = '聊天与传输文件，迁移后用 Junction 兼容层' },
-        @{ name = '微信文件（4.x）'; path = (Join-Path $doc 'xwechat_files'); note = '聊天与传输文件，迁移后用 Junction 兼容层' },
-        @{ name = 'QQ 文件'; path = (Join-Path $doc 'Tencent Files'); note = '聊天与传输文件，迁移后用 Junction 兼容层' },
-        @{ name = '企业微信文件'; path = (Join-Path $doc 'WXWork'); note = '程序数据，建议退出程序后迁移' },
-        @{ name = 'Chrome 用户数据'; path = (Join-Path $la 'Google\Chrome\User Data'); note = '浏览器配置与缓存' },
-        @{ name = 'Edge 用户数据'; path = (Join-Path $la 'Microsoft\Edge\User Data'); note = '浏览器配置与缓存' },
-        @{ name = 'Firefox 配置'; path = (Join-Path $ra 'Mozilla\Firefox\Profiles'); note = '浏览器配置' },
-        @{ name = '微信配置'; path = (Join-Path $ra 'Tencent\WeChat'); note = '程序配置' },
-        @{ name = 'QQ 配置'; path = (Join-Path $ra 'Tencent\QQ'); note = '程序配置' }
-    )
-    $cache = Get-FolderSizeCache
+    $deep = ([string](Q $ctx 'deep' '0')) -eq '1'
+    $known = @{}
     $items = @()
-    foreach ($d in $defs) {
-        if (-not (Test-Path -LiteralPath $d.path -PathType Container)) { continue }
-        $target = Get-LinkTarget $d.path
-        $items += [pscustomobject]@{
-            name = $d.name; path = $d.path; kind = '应用数据'; note = $d.note
+    foreach ($c in $script:AppCatalog) {
+        $root = Get-AppRoot $c.f
+        if ([string]::IsNullOrWhiteSpace($root)) { continue }
+        $path = (Join-Path $root $c.p).TrimEnd('\')
+        if (-not (Test-Path -LiteralPath $path -PathType Container)) { continue }
+        if ($known.ContainsKey($path)) { continue }
+        $known[$path] = 1
+        $items += [pscustomobject]@{ name = $c.n; path = $path; kind = '应用数据'; note = $c.d; scanned = $false }
+    }
+    # 微信自定义保存路径（注册表 FileSavePath）
+    try {
+        $fs = [string](Get-ItemProperty -Path 'HKCU:\Software\Tencent\WeChat' -Name 'FileSavePath' -ErrorAction SilentlyContinue).FileSavePath
+        if (-not [string]::IsNullOrWhiteSpace($fs) -and $fs.Length -gt 2) {
+            $p = ([Environment]::ExpandEnvironmentVariables($fs)).TrimEnd('\')
+            if ((Test-Path -LiteralPath $p -PathType Container) -and -not $known.ContainsKey($p)) {
+                $known[$p] = 1
+                $items += [pscustomobject]@{ name = '微信（自定义保存路径）'; path = $p; kind = '应用数据';
+                    note = '来自 HKCU\Software\Tencent\WeChat\FileSavePath'; scanned = $false }
+            }
+        }
+    } catch { }
+    if ($deep) {
+        foreach ($it in (Get-AppDeepItems $known)) {
+            $items += [pscustomobject]@{ name = $it.name; path = $it.path; kind = '应用数据'; note = $it.note; scanned = $true }
+        }
+    }
+    $cache = Get-FolderSizeCache
+    $out = @()
+    foreach ($it in $items) {
+        $target = Get-LinkTarget $it.path
+        $out += [pscustomobject]@{
+            name = $it.name; path = $it.path; kind = '应用数据'; note = $it.note; scanned = $it.scanned
             link = [bool]$target; target = $target
         }
     }
-    return OkJson ([pscustomobject]@{ items = @(Add-CachedSize $items $cache 'a:') })
+    return OkJson ([pscustomobject]@{ items = @(Add-CachedSize $out $cache 'a:'); deep = $deep })
+}
+
+# ── 应用数据：删除（回收站 / 永久） ───────────────────
+Register-Route 'POST' '/api/folder/apps/delete' {
+    param($ctx)
+    $items = @(B $ctx 'items' @())
+    $mode = [string](B $ctx 'mode' 'permanent')
+    if ($items.Count -eq 0) { throw '请先勾选要删除的应用数据目录' }
+    if (@('recycle', 'permanent') -notcontains $mode) { throw '删除方式不合法' }
+    $clean = @()
+    foreach ($it in $items) {
+        $p = ([string]$it.path).TrimEnd('\')
+        if (-not (Test-Path -LiteralPath $p -PathType Container)) { continue }
+        if (-not (Test-SafeDeletePath $p)) { throw ("出于安全考虑，不允许删除该位置：" + $p) }
+        $clean += [pscustomobject]@{ path = $p; name = [string]$it.name }
+    }
+    if ($clean.Count -eq 0) { throw '目录已不存在，无需删除' }
+    Write-Audit '目录管家' '删除应用数据' ($clean.Count.ToString() + ' 项') $true ('方式=' + $mode)
+    $task = Start-BackgroundTask 'folderappdelete' ('删除应用数据（' + $clean.Count + ' 项）') ([pscustomobject]@{
+        items = @($clean); mode = $mode
+    })
+    return OkJson $task
+}
+
+# ── 用户配置目录：删除 ───────────────────────────────
+Register-Route 'POST' '/api/folder/profile/delete' {
+    param($ctx)
+    $sid = [string](B $ctx 'sid' '')
+    $profile = ([string](B $ctx 'profile' '')).TrimEnd('\')
+    $mode = [string](B $ctx 'mode' 'permanent')
+    $removeReg = [bool](B $ctx 'removeReg' $false)
+    if ($sid -notmatch '^S-1-5-') { throw 'SID 不合法' }
+    if (@('recycle', 'permanent') -notcontains $mode) { throw '删除方式不合法' }
+    if (-not (Test-Admin)) { throw '需要管理员权限才能删除用户配置目录' }
+    $me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+    if ($sid -eq $me) { throw '不能删除当前正在登录用户的配置目录，请用另一个管理员账户登录后操作' }
+    if (-not (Test-Path -LiteralPath $profile -PathType Container)) { throw "配置目录不存在：$profile" }
+    if (-not (Test-SafeDeletePath $profile)) { throw '出于安全考虑，不允许删除该位置' }
+    try {
+        $fs = [IO.File]::Open((Join-Path $profile 'NTUSER.DAT'), 'Open', 'Read', 'None')
+        $fs.Close()
+    } catch { throw '该用户仍处于登录状态（NTUSER.DAT 被占用），请先注销该用户' }
+    Write-Audit '目录管家' '删除用户配置目录' ($profile) $true ('方式=' + $mode + $(if ($removeReg) { '，清理注册表残留' } else { '' }))
+    $task = Start-BackgroundTask 'folderprofiledel' ('删除用户配置目录：' + $profile) ([pscustomobject]@{
+        sid = $sid; profile = $profile; mode = $mode; removeReg = $removeReg
+    })
+    return OkJson $task
 }
 
 # ── 大小统计（后台任务） ─────────────────────────────
@@ -354,6 +614,7 @@ Register-Route 'GET' '/api/folder/users' {
             $p = [Environment]::ExpandEnvironmentVariables($p)
             $acct = $sid
             try { $acct = (New-Object Security.Principal.SecurityIdentifier($sid)).Translate([Security.Principal.NTAccount]).Value } catch { }
+            $orphan = ($acct -eq $sid)
             $inUse = $true
             try {
                 $dat = Join-Path $p 'NTUSER.DAT'
@@ -364,7 +625,7 @@ Register-Route 'GET' '/api/folder/users' {
             } catch { $inUse = $true }
             $items += [pscustomobject]@{
                 sid = $sid; account = $acct; profile = $p
-                current = ($sid -eq $me); inUse = $inUse
+                current = ($sid -eq $me); inUse = $inUse; orphan = $orphan
                 exists = (Test-Path -LiteralPath $p -PathType Container)
             }
         }

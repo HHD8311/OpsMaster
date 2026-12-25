@@ -6,7 +6,7 @@ const App = (function () {
     const modules = [];
     const state = { env: null, current: null, home: true, query: '', favOnly: false, fav: [], timers: [], clockTimer: null, theme: 'light', keyWarned: false, group: null, groupOpen: {}, tabs: null, sideCompact: false };
 
-    const VERSION = 'v10.8';
+    const VERSION = 'v10.9';
 
     // 一级分类（三级菜单：分类 → 模块 → 模块内页签）
     const GROUPS = [
@@ -210,7 +210,7 @@ const App = (function () {
     /* ── 弹窗 ─────────────────────────────────────── */
     function modal(opts) {
         const root = $('#modal-root');
-        const overlay = h('<div class="overlay"></div>');
+        const overlay = h('<div class="overlay' + (opts.floating ? ' floating' : '') + '"></div>');
         const toneIcon = opts.tone === 'err' ? 'err' : (opts.tone === 'warn' ? 'warn' : 'ok');
         const dlg = h(`<div class="dialog" style="width:${opts.width || 520}px">
             <div class="dlg-head">

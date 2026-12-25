@@ -20,6 +20,9 @@ namespace FolderSteward
         private const string PageTitle = "目录管家";
         private const string PageSub = "FolderSteward   ·   用户目录迁移 / 空间分析 / 大文件与缓存 / 应用数据搬家";
 
+        // --foldertab N（1~5）：启动时直接切到第 N 个子页，截图自检用
+        public static int StartTab = 0;
+
         private static readonly Font FBody = Fusion.Pal.FontUI(9F, FontStyle.Regular);
         private static readonly Font FBodyBold = Fusion.Pal.FontUI(9F, FontStyle.Bold);
         private static readonly Font FSmall = Fusion.Pal.FontUI(8.25F, FontStyle.Regular);
@@ -204,7 +207,7 @@ namespace FolderSteward
             BuildAppPage(_pages[3]);
             BuildUserPage(_pages[4]);
 
-            ShowPage(0);
+            ShowPage(StartTab >= 0 && StartTab < _pages.Length ? StartTab : 0);
             KeyDown += delegate(object s, KeyEventArgs e)
             {
                 if (e.KeyCode == Keys.F5) { ReloadFolders(false); e.Handled = true; }

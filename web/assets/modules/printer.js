@@ -362,10 +362,11 @@
                 async function runInstall(inf) {
                     const dlg = A.modal({
                         title: '安装打印机驱动',
-                        sub: inf,
+                        sub: inf + ' · 可切到其他模块',
                         icon: 'upload',
                         width: 680,
-                        body: '<div class="empty"><span class="spinner"></span> 正在调用 pnputil 安装，请稍候…</div>',
+                        floating: true,
+                        body: '<div class="empty"><span class="spinner"></span> 正在调用 pnputil 安装，请稍候…（可切到其他模块继续操作）</div>',
                         buttons: [{ text: '关闭', kind: 'primary', onClick: c => c() }]
                     });
                     try {

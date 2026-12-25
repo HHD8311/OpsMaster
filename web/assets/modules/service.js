@@ -389,8 +389,8 @@
                 if (!list.length) { A.toast('没有「自动启动但未运行」的服务', 'ok'); return; }
                 const m = A.modal({
                     title: '体检全部异常服务',
-                    sub: '共 ' + list.length + ' 个服务将逐个诊断（最多 12 个）',
-                    icon: 'shield', width: 700,
+                    sub: '共 ' + list.length + ' 个服务将逐个诊断（最多 12 个）· 可切到其他模块',
+                    icon: 'shield', width: 700, floating: true,
                     body: `<div class="hint" id="baHint">正在诊断：${A.esc(list[0].name)} …</div>
                         <div class="progress" style="margin-top:10px"><i id="baBar" style="width:2%"></i></div>
                         <div id="baList" style="margin-top:12px;max-height:340px;overflow:auto;display:flex;flex-direction:column;gap:6px"></div>`,

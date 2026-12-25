@@ -28,6 +28,8 @@ namespace FolderSteward
         // 应用数据
         private ListView _lvApps;
         private List<FolderItem> _apps = new List<FolderItem>();
+        private volatile bool _scanningApps;
+        private volatile bool _cancelApps;
 
         // 其他用户
         private ListView _lvUsers;
@@ -398,13 +400,15 @@ namespace FolderSteward
             flow.BackColor = Fusion.Pal.Bg;
             flow.Padding = new Padding(0, 8, 0, 0);
             bar.Controls.Add(flow);
-            FlowAdd(flow, "刷新检测", false, delegate { LoadApps(); });
+            FlowAdd(flow, "刷新检测", false, delegate { LoadApps(false); });
+            FlowAdd(flow, "全盘扫描", false, delegate { LoadApps(true); });
             FlowAdd(flow, "统计大小", false, delegate { SizeApps(); });
             FlowAdd(flow, "打开目录", false, delegate
             {
                 FolderItem f = SelectedApp();
                 if (f != null && Directory.Exists(f.Path)) FsCore.Open(f.Path);
             });
+            FlowAdd(flow, "删除所选", false, delegate { DeleteApps(); });
             FlowAdd(flow, "迁移所选到…", true, delegate { MigrateApps(); });
 
             Panel card = NewCard();
@@ -427,20 +431,54 @@ namespace FolderSteward
             Label tip = new Label();
             tip.Dock = DockStyle.Bottom;
             tip.Height = 46;
-            tip.Text = "应用数据迁移固定使用 Junction 兼容层：原路径继续可用，微信 / QQ / 浏览器无需改设置。\r\n" +
-                       "迁移前请先退出对应程序（尤其微信、QQ），否则数据库文件被占用会导致复制失败。";
+            tip.Text = "「全盘扫描」会遍历 AppData(Local/Roaming/LocalLow)、ProgramData 和文档，把所有应用数据目录列出来（不含大小）。\r\n" +
+                       "迁移固定使用 Junction 兼容层；删除会连同目录本身一起清掉，请先退出对应程序，否则文件被占用删不干净。";
             tip.Font = FSmall;
             tip.ForeColor = Fusion.Pal.Sub;
             tip.BackColor = Fusion.Pal.Card;
             tip.TextAlign = ContentAlignment.MiddleLeft;
             card.Controls.Add(tip);
 
-            LoadApps();
+            LoadApps(false);
         }
 
-        private void LoadApps()
+        private void LoadApps(bool deep)
         {
-            _apps = AppDataItems.Detect();
+            if (deep)
+            {
+                if (_scanningApps) { SetStatus("正在扫描中，请稍候…"); return; }
+                _scanningApps = true;
+                _cancelApps = false;
+                _bar.Style = ProgressBarStyle.Marquee;
+                _bar.MarqueeAnimationSpeed = 26;
+                _bar.Visible = true;
+                SetStatus("正在全盘扫描应用数据目录…");
+                Fusion.Async2.Run(this, delegate
+                {
+                    List<FolderItem> list = AppDataItems.Detect(true,
+                        delegate(string s) { SetStatus(s); },
+                        delegate { return _cancelApps; });
+                    _apps = list;
+                    Ui(delegate
+                    {
+                        _scanningApps = false;
+                        _bar.Visible = false;
+                        _bar.Style = ProgressBarStyle.Continuous;
+                        FillAppList();
+                        SetStatus("全盘扫描完成：共 " + _apps.Count + " 个应用数据目录（可勾选后统计大小 / 迁移 / 删除）");
+                    });
+                }, null);
+                return;
+            }
+
+            _apps = AppDataItems.Detect(false, null, null);
+            FillAppList();
+            if (_apps.Count == 0) SetStatus("没有检测到已知应用数据目录，可点「全盘扫描」列出全部");
+            else SetStatus("检测到 " + _apps.Count + " 个已知应用数据目录（可点「全盘扫描」列出全部）");
+        }
+
+        private void FillAppList()
+        {
             _lvApps.BeginUpdate();
             try
             {
@@ -459,8 +497,6 @@ namespace FolderSteward
                 }
             }
             finally { _lvApps.EndUpdate(); }
-            if (_apps.Count == 0) SetStatus("没有检测到微信 / QQ / 浏览器数据目录");
-            else SetStatus("检测到 " + _apps.Count + " 个应用数据目录（未统计大小）");
         }
 
         private FolderItem SelectedApp()
@@ -561,7 +597,72 @@ namespace FolderSteward
                     Fusion.Dlg.Show(this, "完成 " + ok + " / " + picked.Count + " 项。\r\n\r\n" + last,
                         "迁移应用数据", MessageBoxButtons.OK,
                         ok == picked.Count ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
-                    LoadApps();
+                    LoadApps(false);
+                });
+            }, null);
+        }
+
+        // 删除勾选的应用数据目录（回收站 / 永久删除）
+        private void DeleteApps()
+        {
+            List<FolderItem> picked = new List<FolderItem>();
+            foreach (ListViewItem li in _lvApps.Items)
+                if (li.Checked)
+                {
+                    FolderItem f = li.Tag as FolderItem;
+                    if (f != null) picked.Add(f);
+                }
+            if (picked.Count == 0) { SetStatus("请先勾选要删除的应用数据目录"); return; }
+
+            string names = "";
+            long sum = 0;
+            foreach (FolderItem f in picked)
+            {
+                names += "· " + f.Name + "\r\n   " + f.Path + "\r\n";
+                if (f.Size > 0) sum += f.Size;
+            }
+            string ask = "将删除下列应用数据目录（连目录本身一起删）：\r\n\r\n" + names +
+                         (sum > 0 ? "\r\n合计约 " + FsCore.Human(sum) + "\r\n" : "") +
+                         "\r\n【是】移入回收站（可还原，大目录较慢）" +
+                         "\r\n【否】永久删除（不可恢复，速度快）" +
+                         "\r\n【取消】先不删除" +
+                         "\r\n\r\n删除后该程序的聊天记录 / 登录状态 / 本地设置都会丢失，请先退出对应程序。";
+            DialogResult dr = Fusion.Dlg.Show(this, ask, "删除应用数据", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Warning);
+            if (dr == DialogResult.Cancel) return;
+            bool recycle = dr == DialogResult.Yes;
+            if (!recycle &&
+                Fusion.Dlg.Show(this, "永久删除无法恢复。\r\n\r\n再次确认：立即删除这 " + picked.Count + " 个目录？",
+                    "永久删除确认", MessageBoxButtons.OKCancel, MessageBoxIcon.Error) != DialogResult.OK)
+                return;
+
+            _bar.Style = ProgressBarStyle.Marquee;
+            _bar.MarqueeAnimationSpeed = 26;
+            _bar.Visible = true;
+            SetStatus("正在删除应用数据…");
+            string tid = Fusion.OpsTask.Begin("删除应用数据：" + picked.Count + " 项");
+            Fusion.Async2.Run(this, delegate
+            {
+                int ok = 0;
+                List<string> fails = new List<string>();
+                foreach (FolderItem f in picked)
+                {
+                    SetStatus("正在删除 " + f.Name + "…");
+                    string err;
+                    if (AppDataItems.Delete(f, recycle, out err)) ok++;
+                    else fails.Add(f.Name + "：" + err);
+                }
+                Fusion.OpsTask.End(tid, ok == picked.Count, ok + " / " + picked.Count + " 成功");
+                Ui(delegate
+                {
+                    _bar.Visible = false;
+                    _bar.Style = ProgressBarStyle.Continuous;
+                    string msg = "已删除 " + ok + " / " + picked.Count + " 个应用数据目录" +
+                                 (recycle ? "（可在回收站还原）" : "（已永久删除）");
+                    if (fails.Count > 0) msg += "\r\n\r\n失败：" + string.Join("\r\n", fails.ToArray());
+                    SetStatus("应用数据删除完成：" + ok + " / " + picked.Count);
+                    Fusion.Dlg.Show(this, msg, "删除应用数据", MessageBoxButtons.OK,
+                        fails.Count == 0 ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
+                    LoadApps(false);
                 });
             }, null);
         }
@@ -591,6 +692,7 @@ namespace FolderSteward
                 if (u != null && Directory.Exists(u.ProfilePath)) FsCore.Open(u.ProfilePath);
             });
             FlowAdd(flow, "查看该用户的目录", false, delegate { ShowUserFolders(); });
+            FlowAdd(flow, "删除配置目录", false, delegate { DeleteProfileFolder(); });
             FlowAdd(flow, "整份 Profile 迁移…", true, delegate { MigrateProfile(); });
 
             Panel logCard = NewCard();
@@ -636,8 +738,8 @@ namespace FolderSteward
             Label tip = new Label();
             tip.Dock = DockStyle.Bottom;
             tip.Height = 44;
-            tip.Text = "整份 Profile 迁移会改 ProfileImagePath，必须用另一个管理员账户登录后操作，且目标用户不能处于登录状态。\r\n" +
-                       "「查看该用户的目录」需要管理员权限（临时加载其 NTUSER.DAT 读取目录位置，只读不改）。";
+            tip.Text = "「删除配置目录」用于账号已在「用户管理」里删除后，把残留的 C:\\Users\\<账户> 目录也清掉；\r\n" +
+                       "当前登录用户不能删除，该用户仍处于登录状态时请先注销。整份 Profile 迁移需另一管理员账户登录后操作。";
             tip.Font = FSmall;
             tip.ForeColor = Fusion.Pal.Sub;
             tip.BackColor = Fusion.Pal.Card;
@@ -794,6 +896,94 @@ namespace FolderSteward
                         UserLog("迁移失败：" + err);
                         SetStatus("迁移失败：" + err);
                         Fusion.Dlg.Show(this, err, "迁移失败", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    }
+                    LoadUsers();
+                });
+            }, null);
+        }
+
+        // 删除选中用户的配置目录（账号已删除后的残留清理）
+        private void DeleteProfileFolder()
+        {
+            UserProfileItem u = SelectedUser();
+            if (u == null) { SetStatus("请先选中一个用户"); return; }
+            if (u.Current)
+            {
+                Fusion.Dlg.Show(this, "不能删除当前正在登录用户的配置目录。\r\n\r\n" +
+                    "请用另一个管理员账户登录后再删除。", "目录管家", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+            if (u.InUse)
+            {
+                Fusion.Dlg.Show(this, "该用户仍处于登录状态（NTUSER.DAT 被占用）。\r\n\r\n" +
+                    "请先在「用户管理」里删除该账户并注销 / 重启，再回来删除配置目录。",
+                    "目录管家", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+            if (!FsCore.IsAdmin())
+            {
+                Fusion.Dlg.Show(this, "删除用户配置目录需要管理员权限。\r\n请右键程序选择「以管理员身份运行」。",
+                    "目录管家", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+            if (!Directory.Exists(u.ProfilePath)) { SetStatus("配置目录已不存在：" + u.ProfilePath); return; }
+
+            bool orphan = !Profiles.AccountExists(u.Sid);
+            string ask = "将删除该用户的整份配置目录：\r\n\r\n" + u.Account + "\r\n" + u.ProfilePath +
+                         (u.Size > 0 ? "\r\n（已统计 " + u.SizeText + "）" : "") +
+                         (orphan ? "\r\n\r\n该账户在系统里已不存在（只剩配置残留），可一并清理注册表 ProfileList 项。" : "") +
+                         "\r\n\r\n【是】移入回收站（可还原，大目录较慢）" +
+                         "\r\n【否】永久删除（不可恢复，速度快）" +
+                         "\r\n【取消】先不删除" +
+                         "\r\n\r\n桌面 / 文档 / 下载 / 微信聊天记录等都在这个目录里，删除后无法找回。";
+            DialogResult dr = Fusion.Dlg.Show(this, ask, "删除用户配置目录", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Warning);
+            if (dr == DialogResult.Cancel) return;
+            bool recycle = dr == DialogResult.Yes;
+            if (!recycle &&
+                Fusion.Dlg.Show(this, "永久删除无法恢复。\r\n\r\n再次确认：立即删除 " + u.Account + " 的配置目录？",
+                    "永久删除确认", MessageBoxButtons.OKCancel, MessageBoxIcon.Error) != DialogResult.OK)
+                return;
+
+            _bar.Style = ProgressBarStyle.Marquee;
+            _bar.MarqueeAnimationSpeed = 26;
+            _bar.Visible = true;
+            SetStatus("正在删除用户配置目录…");
+            UserLog("开始删除 " + u.Account + " 的配置目录：" + u.ProfilePath);
+            string tid = Fusion.OpsTask.Begin("删除用户配置目录：" + u.Account);
+            Fusion.Async2.Run(this, delegate
+            {
+                string err;
+                bool ok = Profiles.DeleteProfile(u, recycle, delegate(string s) { UserLog(s); }, out err);
+                Fusion.OpsTask.End(tid, ok, ok ? "已删除" : err);
+                Ui(delegate
+                {
+                    _bar.Visible = false;
+                    _bar.Style = ProgressBarStyle.Continuous;
+                    if (!ok)
+                    {
+                        UserLog("删除失败：" + err);
+                        SetStatus("删除失败：" + err);
+                        Fusion.Dlg.Show(this, err, "删除失败", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                        return;
+                    }
+                    UserLog("配置目录已删除");
+                    SetStatus("配置目录已删除：" + u.ProfilePath);
+                    if (orphan)
+                    {
+                        if (Fusion.Dlg.Show(this, "配置目录已删除。\r\n\r\n该账户在系统里已不存在，" +
+                                "是否同时清理注册表残留（HKLM\\...\\ProfileList\\" + u.Sid + "）？",
+                                "清理注册表残留", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
+                        {
+                            string rerr;
+                            if (Profiles.RemoveProfileListEntry(u.Sid, out rerr))
+                                UserLog("已清理注册表残留：" + u.Sid);
+                            else
+                            {
+                                UserLog("清理注册表残留失败：" + rerr);
+                                Fusion.Dlg.Show(this, "清理注册表残留失败：\r\n" + rerr, "目录管家",
+                                    MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                            }
+                        }
                     }
                     LoadUsers();
                 });

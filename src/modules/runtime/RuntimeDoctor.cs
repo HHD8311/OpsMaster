@@ -335,13 +335,17 @@ namespace RuntimeDoctor
                 plan, delegate { ScanRuntime(true); });
         }
 
-        /// <summary>打开修复方案对话框</summary>
+        /// <summary>打开修复方案对话框（v10.9：非模态，修复在跑时也能切到其他模块）</summary>
         private void ShowPlan(string title, string sub, List<PlanStep> plan, Action after)
         {
-            using (RtFixDialog d = new RtFixDialog(title, sub, plan, after))
+            if (RtFixDialog.Current != null && !RtFixDialog.Current.IsDisposed)
             {
-                d.ShowDialog(this);
+                RtFixDialog.Current.Activate();
+                return;
             }
+            RtFixDialog d = new RtFixDialog(title, sub, plan, after);
+            Form top = FindForm();
+            if (top != null && !top.IsDisposed) d.Show(top); else d.Show();
         }
 
         private void ExportReport()
@@ -644,18 +648,22 @@ namespace RuntimeDoctor
             _btnPlanOpen.Visible = manual > 0;
         }
 
-        /// <summary>打开依赖修复方案；autoStart=true 时对话框弹出即开始执行</summary>
+        /// <summary>打开依赖修复方案；autoStart=true 时对话框弹出即开始执行（v10.9：非模态）</summary>
         private void OpenDepPlan(bool autoStart)
         {
             if (_depPlan == null || _depPlan.Count == 0) { Dlg("没有可执行的修复方案，请先「开始检测」。", "提示"); return; }
-            using (RtFixDialog d = new RtFixDialog("缺失依赖 · 修复方案",
+            if (RtFixDialog.Current != null && !RtFixDialog.Current.IsDisposed)
+            {
+                RtFixDialog.Current.Activate();
+                return;
+            }
+            RtFixDialog d = new RtFixDialog("缺失依赖 · 修复方案",
                 "按缺失的 DLL 自动生成；自动项会从微软官方地址下载并静默安装，" +
                 "手动项需点「打开下载页」到官方页面下载。",
-                _depPlan, delegate { if (_txtFile.Text.Trim().Length > 0) ScanDepends(); }))
-            {
-                d.AutoStart = autoStart;
-                d.ShowDialog(this);
-            }
+                _depPlan, delegate { if (_txtFile.Text.Trim().Length > 0) ScanDepends(); });
+            d.AutoStart = autoStart;
+            Form top = FindForm();
+            if (top != null && !top.IsDisposed) d.Show(top); else d.Show();
         }
 
         /// <summary>打开方案里手动项的官方下载页</summary>
@@ -1664,6 +1672,9 @@ namespace RuntimeDoctor
         private volatile bool _cancel;
         private bool _autoStart;
 
+        /// <summary>当前打开的修复方案窗口（v10.9 非模态显示，避免重复弹窗）</summary>
+        internal static RtFixDialog Current;
+
         /// <summary>true：窗口显示后立即开始执行（依赖诊断页的「一键修复」按钮）</summary>
         public bool AutoStart
         {
@@ -1686,6 +1697,18 @@ namespace RuntimeDoctor
             ShowInTaskbar = false;
             ClientSize = new Size(860, 640);
             KeyPreview = true;
+            Current = this;
+            FormClosed += delegate { if (Current == this) Current = null; };
+            FormClosing += delegate(object s, FormClosingEventArgs e)
+            {
+                if (!_busy || _cancel) return;
+                DialogResult r = Fusion.Dlg.Show(this,
+                    "修复仍在执行中。\r\n\r\n【是】关闭窗口，修复继续在后台运行（完成后不再提示）" +
+                    "\r\n【否】停止修复后再关闭\r\n【取消】不关闭，继续查看进度",
+                    "修复进行中", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question);
+                if (r == DialogResult.Cancel) { e.Cancel = true; return; }
+                if (r == DialogResult.No) _cancel = true;
+            };
 
             int w = ClientSize.Width;
             int h = ClientSize.Height;

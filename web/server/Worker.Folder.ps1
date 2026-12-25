@@ -50,7 +50,8 @@ function Remove-TreeFast([string]$path) {
     }
 }
 
-function Add-WRecord($r) {    try {
+function Add-WRecord($r) {
+    try {
         $line = $r.time + "`t" + $r.id + "`t" + $r.name + "`t" + $r.from + "`t" + $r.to + "`t" + $r.raw + "`t" +
                 $r.mode + "`t" + $(if ($r.junction) { '1' } else { '0' }) + "`t" + $r.status
         [IO.File]::AppendAllText($script:FolderRecordFile, $line + "`r`n", $script:Utf8)
@@ -341,6 +342,138 @@ function Invoke-FolderScan {
     Add-Log ("找到 " + $items.Count + " 个文件，合计 " + (Format-WSize $total)) 'ok'
     Set-Stage '完成' 95
     Complete-Task ([pscustomobject]@{ items = @($items); count = $items.Count; total = $total; path = $path })
+}
+
+# ── 应用数据 / 用户配置目录：删除 ────────────────────
+# 删除前安全校验：不允许删盘符根、用户目录根本身、系统目录
+function Test-WSafeDeletePath([string]$path) {
+    if ([string]::IsNullOrWhiteSpace($path)) { return $false }
+    $full = ''
+    try { $full = [IO.Path]::GetFullPath($path).TrimEnd('\') } catch { return $false }
+    if ($full.Length -lt 4) { return $false }
+    if ($full -match '^[a-zA-Z]:$') { return $false }
+    $banned = @(
+        $env:USERPROFILE, $env:LOCALAPPDATA, $env:APPDATA, (Join-Path $env:USERPROFILE 'AppData\LocalLow'),
+        $env:ProgramData, $env:windir, $env:SystemRoot, $env:ProgramFiles, ${env:ProgramFiles(x86)},
+        (Join-Path ([IO.Path]::GetPathRoot($env:USERPROFILE)) 'Users'),
+        [Environment]::GetFolderPath('MyDocuments')
+    )
+    foreach ($b in $banned) {
+        if ([string]::IsNullOrWhiteSpace($b)) { continue }
+        if ($full -ieq $b.TrimEnd('\')) { return $false }
+    }
+    return $true
+}
+
+function Remove-DirByMode([string]$path, [string]$mode) {
+    if ($mode -eq 'recycle') {
+        try {
+            Add-Type -AssemblyName Microsoft.VisualBasic
+            [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteDirectory($path, 'OnlyErrorDialogs', 'SendToRecycleBin')
+        } catch {
+            Add-Log ("移入回收站失败（" + $_.Exception.Message + "），改为直接删除") 'warn'
+            Remove-TreeFast $path
+        }
+    } else {
+        Remove-TreeFast $path
+    }
+}
+
+function Invoke-FolderAppDelete {
+    $items = @($script:Args.items)
+    $mode = [string]$script:Args.mode
+    if ($mode -ne 'recycle') { $mode = 'permanent' }
+    Add-Log ("删除应用数据：" + $items.Count + " 项，方式=" + $mode)
+    $ok = 0; $fails = @(); $freed = [int64]0; $i = 0
+    foreach ($it in $items) {
+        $i++
+        $path = ([string]$it.path).TrimEnd('\')
+        $name = [string]$it.name
+        if ([string]::IsNullOrWhiteSpace($name)) { $name = Split-Path -Path $path -Leaf }
+        Set-Stage ("删除 " + $name) ([int](5 + 90 * ($i - 1) / [Math]::Max($items.Count, 1)))
+        Add-Log ("▶ " + $name + "：" + $path) 'step'
+        if (-not (Test-Path -LiteralPath $path)) { Add-Log '目录已不存在，跳过' 'warn'; $ok++; continue }
+        if (-not (Test-WSafeDeletePath $path)) { Add-Log '出于安全考虑，不允许删除该位置' 'error'; $fails += ($name + "：不允许删除"); continue }
+
+        $size = (Get-TreeStat $path).size
+        $isLink = $false
+        try {
+            $gi = Get-Item -LiteralPath $path -Force -ErrorAction Stop
+            $isLink = (($gi.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0)
+            if ($isLink) {
+                $t = @($gi.Target)
+                try { [IO.Directory]::Delete($path, $false) } catch { }
+                if ($t.Count -gt 0 -and $t[0] -and (Test-Path -LiteralPath ([string]$t[0]) -PathType Container)) {
+                    $real = ([string]$t[0]).TrimEnd('\')
+                    Add-Log ("Junction 已拆，继续删除真实数据：" + $real) 'info'
+                    if (Test-WSafeDeletePath $real) { $path = $real } else { $ok++; $freed += $size; continue }
+                } else {
+                    Add-Log '已移除 Junction 链接（数据目录不存在）' 'ok'
+                    $ok++; $freed += $size; continue
+                }
+            }
+        } catch { }
+
+        Remove-DirByMode $path $mode
+        if (Test-Path -LiteralPath $path) {
+            Add-Log ("删除未完成（部分文件被占用）：" + $path) 'error'
+            $fails += ($name + "：部分文件被占用")
+        } else {
+            $ok++
+            $freed += $size
+            Add-Log ("已删除，释放 " + (Format-WSize $size)) 'ok'
+        }
+    }
+    Set-Stage '完成' 96
+    Complete-Task ([pscustomobject]@{
+        total = $items.Count; success = $ok; failed = @($fails).Count
+        freed = $freed; freedText = (Format-WSize $freed); fails = @($fails); mode = $mode
+    })
+}
+
+function Invoke-FolderProfileDelete {
+    $sid = [string]$script:Args.sid
+    $profile = ([string]$script:Args.profile).TrimEnd('\')
+    $mode = [string]$script:Args.mode
+    $removeReg = [bool]$script:Args.removeReg
+    if ($mode -ne 'recycle') { $mode = 'permanent' }
+    Add-Log ("删除用户配置目录：" + $profile + "，方式=" + $mode)
+    if (-not (Test-Path -LiteralPath $profile -PathType Container)) { throw "配置目录不存在：$profile" }
+    if (-not (Test-WSafeDeletePath $profile)) { throw '出于安全考虑，不允许删除该位置' }
+    try {
+        $fs = [IO.File]::Open((Join-Path $profile 'NTUSER.DAT'), 'Open', 'Read', 'None')
+        $fs.Close()
+    } catch { throw '该用户仍处于登录状态（NTUSER.DAT 被占用），请先注销该用户' }
+
+    Set-Stage '统计目录大小' 8
+    $size = (Get-TreeStat $profile).size
+    Add-Log ("目录大小：" + (Format-WSize $size))
+
+    Set-Stage '删除目录' 25
+    Remove-DirByMode $profile $mode
+    if (Test-Path -LiteralPath $profile) {
+        throw '部分文件被占用，未能删除（注销该用户或重启后重试）'
+    }
+    Add-Log ("已删除配置目录，释放 " + (Format-WSize $size)) 'ok'
+
+    if ($removeReg) {
+        Set-Stage '清理注册表残留' 88
+        $k = "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\$sid"
+        try {
+            if (Test-Path $k) {
+                Remove-Item -LiteralPath $k -Recurse -Force -ErrorAction Stop
+                Add-Log ("已清理 ProfileList 残留：" + $sid) 'ok'
+            }
+        } catch {
+            Add-Log ("清理注册表残留失败（不影响目录删除）：" + $_.Exception.Message) 'warn'
+        }
+    }
+
+    Set-Stage '完成' 96
+    Complete-Task ([pscustomobject]@{
+        sid = $sid; profile = $profile; size = $size; sizeText = (Format-WSize $size)
+        mode = $mode; removeReg = $removeReg
+    })
 }
 
 # ── 整份 Profile 迁移 ────────────────────────────────

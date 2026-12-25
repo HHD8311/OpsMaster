@@ -1,5 +1,5 @@
 ﻿// ============================================================
-//  运维总管 OpsMaster v10.8  十四个模块：共享管家 / 智能问答 / 扫描搭档 / 打印雷达 / USB 值守 / 网络管家 / 日志哨兵 / 系统修复 / 驱动备份 / 注册表管理 / 目录管家 / 运行库医生 / 重装方案 / 服务医生
+//  运维总管 OpsMaster v10.9  十四个模块：共享管家 / 智能问答 / 扫描搭档 / 打印雷达 / USB 值守 / 网络管家 / 日志哨兵 / 系统修复 / 驱动备份 / 注册表管理 / 目录管家 / 运行库医生 / 重装方案 / 服务医生
 //  UI：工具箱风格（对照图一 / 图二）
 //      · 左侧导航（v10.0 改为三级菜单：一级分类 → 二级模块 → 模块内页签），浅灰底 + 右侧发丝线
 //      · 顶部白色工具栏（当前位置 / 搜索框 / 窗口按钮）
@@ -19,9 +19,9 @@ using System.Windows.Forms;
 [assembly: AssemblyProduct("运维总管 OpsMaster")]
 [assembly: AssemblyDescription("OpsMaster 十四合一运维工具箱：共享管家 · 智能问答 · 扫描搭档 · 打印雷达 · USB 值守 · 网络管家 · 日志哨兵 · 系统修复 · 驱动备份 · 注册表管理 · 目录管家 · 运行库医生 · 重装方案 · 服务医生")]
 [assembly: AssemblyCompany("运维总管")]
-[assembly: AssemblyVersion("10.8.0.0")]
-[assembly: AssemblyFileVersion("10.8.0.0")]
-[assembly: AssemblyInformationalVersion("10.8")]
+[assembly: AssemblyVersion("10.9.0.0")]
+[assembly: AssemblyFileVersion("10.9.0.0")]
+[assembly: AssemblyInformationalVersion("10.9")]
 
 namespace Fusion
 {
@@ -1544,7 +1544,7 @@ namespace Fusion
 
         public FusionShell(int startPage)
         {
-            Text = "运维总管 OpsMaster v10.8 —— 网络与共享 · 设备与外设 · 系统维护 · 数据与备份 · 智能服务";
+            Text = "运维总管 OpsMaster v10.9 —— 网络与共享 · 设备与外设 · 系统维护 · 数据与备份 · 智能服务";
             FormBorderStyle = FormBorderStyle.None;
             StartPosition = FormStartPosition.CenterScreen;
 
@@ -1582,7 +1582,7 @@ namespace Fusion
 
             rail = new IconRail();
             rail.Items = Names;
-            rail.Ver = "v10.8";
+            rail.Ver = "v10.9";
             rail.SetGroups(GroupNames, GroupMods);
             rail.SelectedIndex = -1;
             rail.SelectedIndexChanged += delegate { Select(rail.SelectedIndex); };
@@ -1915,7 +1915,7 @@ namespace Fusion
             }
             else
             {
-                // 服务医生：ServiceMedic（服务启动失败诊断 / 一键修复 / 错误码对照，v10.8 新增）
+                // 服务医生：ServiceMedic（服务启动失败诊断 / 一键修复 / 错误码对照，v10.9 新增）
                 f = new ServiceDoctor.MainForm();
             }
 
@@ -2112,7 +2112,7 @@ namespace Fusion
             sb = new System.Text.StringBuilder();
             pass = fail = skip = 0;
 
-            Line("运维总管 OpsMaster v10.8  兼容性自检报告");
+            Line("运维总管 OpsMaster v10.9  兼容性自检报告");
             Line("生成时间：" + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"));
             Line(new string('=', 64));
 
@@ -2418,6 +2418,13 @@ namespace Fusion
                     if (a.Equals("--svcdiag", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length)
                     {
                         ServiceDoctor.MainForm.StartDiag = (args[i + 1] ?? "").Trim();
+                    }
+                    // --foldertab N（1~5）：配合 --page 11，目录管家的子页截图自检入口
+                    if (a.Equals("--foldertab", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length)
+                    {
+                        int n;
+                        if (int.TryParse((args[i + 1] ?? "").Trim(), out n) && n >= 1 && n <= 5)
+                            FolderSteward.MainForm.StartTab = n - 1;
                     }
                     // --ps-run <脚本.ps1>：脚本宿主。打印雷达的驱动安装等以管理员身份运行这里，
                     // 由本程序在进程内跑脚本，不再启动 powershell.exe（避免被杀毒软件拦截）

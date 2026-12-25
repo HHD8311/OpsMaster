@@ -255,6 +255,8 @@ try {
         'folderrollback' { Invoke-FolderRollback }
         'folderscan' { Invoke-FolderScan }
         'folderprofile' { Invoke-FolderProfile }
+        'folderappdelete' { Invoke-FolderAppDelete }
+        'folderprofiledel' { Invoke-FolderProfileDelete }
         'runtimefix' { Invoke-RuntimeFix }
         'runtimeplan' { Invoke-RuntimePlan }
         'reinstallbackup' { Invoke-ReinstallBackup }
