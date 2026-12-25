@@ -258,6 +258,7 @@ try {
         'runtimefix' { Invoke-RuntimeFix }
         'runtimeplan' { Invoke-RuntimePlan }
         'reinstallbackup' { Invoke-ReinstallBackup }
+        'reinstallrestore' { Invoke-ReinstallRestore }
         default { throw "未知任务类型：$Kind" }
     }
     if ($script:State.state -eq 'running') { Complete-Task $script:State.result }
