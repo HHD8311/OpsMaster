@@ -149,7 +149,8 @@ function Get-ReBackupOptions {
 function Get-ReBackupHistory {
     $items = @()
     try {
-        Get-ChildItem -LiteralPath $script:ReDir -Directory -ErrorAction SilentlyContinue |
+        # 只列「重装备份_*」，排除「一键还原」生成的还原回滚_* 目录
+        Get-ChildItem -LiteralPath $script:ReDir -Directory -Filter '重装备份_*' -ErrorAction SilentlyContinue |
             Sort-Object LastWriteTime -Descending | Select-Object -First 12 | ForEach-Object {
                 $md = Join-Path $_.FullName '重装备份清单.md'
                 $items += [pscustomobject]@{
@@ -300,4 +301,88 @@ Register-Route 'POST' '/api/reinstall/report/save' {
     $path = Join-Path $dir $name
     [IO.File]::WriteAllText($path, $text, $script:Utf8)
     return OkJson ([pscustomobject]@{ path = $path })
+}
+
+# ═══════════════════════════════════════════════════════════
+#  一键还原（v10.7 新增）
+#  扫描备份目录里可自动还原的内容：驱动包 / hosts / WiFi / 注册表 / 网络接口
+# ═══════════════════════════════════════════════════════════
+
+function Get-ReFileCount([string]$dir, [string]$pattern) {
+    try {
+        if (-not (Test-Path -LiteralPath $dir)) { return 0 }
+        return @(Get-ChildItem -LiteralPath $dir -Filter $pattern -File -Recurse -ErrorAction SilentlyContinue).Count
+    } catch { return 0 }
+}
+
+function Get-ReRestoreItems([string]$dir) {
+    $items = @()
+    $d2 = Join-Path $dir '02_驱动包'
+    $inf = Get-ReFileCount $d2 '*.inf'
+    $items += [pscustomobject]@{
+        id = 'drivers'; name = '驱动包'; available = ($inf -gt 0); on = ($inf -gt 0)
+        desc = $(if ($inf -gt 0) { "$inf 个 INF 驱动，用 pnputil 批量安装" } else { '未找到 02_驱动包 下的 INF 文件' })
+    }
+    $hosts = Join-Path $dir '04_网络配置\hosts.txt'
+    $hasHosts = Test-Path -LiteralPath $hosts
+    $items += [pscustomobject]@{
+        id = 'hosts'; name = 'hosts 文件'; available = $hasHosts; on = $hasHosts
+        desc = $(if ($hasHosts) { '覆盖回系统 hosts（原文件先导出到回滚目录）' } else { '未找到 04_网络配置\hosts.txt' })
+    }
+    $wifi = Get-ReFileCount (Join-Path $dir '04_网络配置\WiFi配置') '*.xml'
+    $items += [pscustomobject]@{
+        id = 'wifi'; name = 'WiFi 配置'; available = ($wifi -gt 0); on = ($wifi -gt 0)
+        desc = $(if ($wifi -gt 0) { "$wifi 个 WiFi 配置 XML，自动导入全部用户" } else { '未找到 WiFi 配置 XML' })
+    }
+    $reg = Get-ReFileCount (Join-Path $dir '05_注册表') '*.reg'
+    $items += [pscustomobject]@{
+        id = 'registry'; name = '注册表关键项'; available = ($reg -gt 0); on = ($reg -gt 0)
+        desc = $(if ($reg -gt 0) { "$reg 个 .reg（启动项 / 环境变量）" } else { '未找到 05_注册表 下的 .reg 文件' })
+    }
+    $dump = Join-Path $dir '04_网络配置\netsh接口配置.txt'
+    $hasDump = Test-Path -LiteralPath $dump
+    $items += [pscustomobject]@{
+        id = 'network'; name = '网络接口配置'; available = $hasDump; on = $false
+        desc = $(if ($hasDump) { '导入 netsh 接口配置（会覆盖当前 IP / DNS）' } else { '未找到 netsh接口配置.txt' })
+    }
+    return @($items)
+}
+
+Register-Route 'POST' '/api/reinstall/restore/scan' {
+    param($ctx)
+    $dir = [string](B $ctx 'dir' '')
+    if ([string]::IsNullOrWhiteSpace($dir) -or -not (Test-Path -LiteralPath $dir)) {
+        return ErrJson '请选择有效的备份目录'
+    }
+    $dir = [IO.Path]::GetFullPath($dir)
+    $items = @(Get-ReRestoreItems $dir)
+    $avail = @($items | Where-Object { $_.available }).Count
+    return OkJson ([pscustomobject]@{ dir = $dir; items = $items; available = $avail })
+}
+
+Register-Route 'POST' '/api/reinstall/restore' {
+    param($ctx)
+    $dir = [string](B $ctx 'dir' '')
+    if ([string]::IsNullOrWhiteSpace($dir) -or -not (Test-Path -LiteralPath $dir)) { return ErrJson '请选择有效的备份目录' }
+    $items = @(B $ctx 'items' @())
+    $list = @()
+    foreach ($x in $items) { $s = [string]$x; if ($s) { $list += $s } }
+    if ($list.Count -eq 0) { return ErrJson '至少勾选一项可还原内容' }
+    try {
+        $flag = Join-Path ([IO.Path]::GetTempPath()) 'opsmaster_reinstall_restore_cancel.flag'
+        if (Test-Path -LiteralPath $flag) { Remove-Item -LiteralPath $flag -Force -ErrorAction SilentlyContinue }
+    } catch { }
+    $task = Start-BackgroundTask 'reinstallrestore' '一键还原' ([pscustomobject]@{ dir = [IO.Path]::GetFullPath($dir); items = @($list) })
+    return OkJson $task
+}
+
+Register-Route 'POST' '/api/reinstall/restore/cancel' {
+    param($ctx)
+    $flag = Join-Path ([IO.Path]::GetTempPath()) 'opsmaster_reinstall_restore_cancel.flag'
+    try {
+        [IO.File]::WriteAllText($flag, '1', $script:Utf8)
+        return OkJson ([pscustomobject]@{ cancel = $true })
+    } catch {
+        throw ('写入取消标记失败：' + $_.Exception.Message)
+    }
 }
