@@ -1,12 +1,87 @@
 ﻿========================================================
-  运维总管 OpsMaster v10.6 · 核心信息备忘录（十三模块整合版）
-  整理：2026-12-24 23:25
-  工程：D:\豆包项目\Windows\运维总管   exe：运维总管 OpsMaster v10.6.exe
+  运维总管 OpsMaster v10.8 · 核心信息备忘录（十四模块整合版）
+  整理：2026-12-25 10:10
+  工程：D:\豆包项目\Windows\运维总管   exe：运维总管 OpsMaster v10.8.exe
   英文名：OpsMaster（程序内统一显示；exe 文件名、窗口标题、程序集版本一并同步）
   说明：本文件把 文档\ 下各模块备忘录合并为一份主档；
         各模块细节仍保留在 核心信息备忘录_<模块名>.txt，便于单模块改版时对照。
         各模块标题后的「来源」是历史出处，对应上游目录已删除，代码现在就在本工程 src\modules 下。
 ========================================================
+
+┌───────────────────────────────────────────────────────────────────┐
+│ 零之零之前十八、v10.8 变更清单（2026-12-25，服务医生）             │
+└───────────────────────────────────────────────────────────────────┘
+
+一、背景：Server 服务（共享）起不来时，原工具只给「服务未运行」这类泛泛提示，缺具体原因与处理步骤。
+    本次新增第 14 个模块「服务医生 ServiceMedic」，把「服务无法启动」做成通用诊断：不限于 Server，
+    任何服务（Spooler / wuauserv / 第三方服务 / 驱动）都能查出原因并一键修复。
+
+二、exe：src\modules\service\ServiceCore.cs + ServiceUi.cs（新增目录）
+  1. ServiceCore.Load：读 HKLM\SYSTEM\CurrentControlSet\Services 全量 693 项（含驱动），
+     ServiceController 取运行状态（不依赖 WMI），DisplayName / Description 用 SHLoadIndirectString 解析间接字符串。
+  2. 异常判定：Start=0/1/2（引导/系统/自动）且未运行 → Abnormal，体检列表红色置顶。
+  3. Diagnose 检查项：启动类型（禁用/手动/自动未running）、依赖链递归（缺失/禁用/未运行）、
+     ImagePath 文件是否存在（正确区分 svchost.exe -k 这类带参数写法，只在路径本身含空格且未加引号时提示补引号）、
+     ServiceDll 是否存在、自定义登录账户、已知服务端口占用（netstat -ano 反查 PID 与进程名）、
+     Server 专项（Srv2 / Srvnet / SamSS、445 监听、SMB1 开关）、
+     最近 7 天 System 日志 Provider=Service Control Manager 且消息命中该服务名的事件（附 7000/7001/7009/7023 等人话解释）。
+  4. 修复 Apply：setauto / setmanual / start / startdeps / enabledeps（驱动恢复 system，服务恢复 auto）/ quote / fixaccount / smbdeps；
+     全部走 sc.exe + ServiceController，失败时输出真实原因（1068 依赖 / 1053 超时 / 5 权限）。
+  5. 界面三页签：服务体检（筛选 + 搜索 + 导出 txt）、服务诊断（结论列表 + 详情框 + 修复日志 + 复制报告 + 服务管理器）、
+     故障对照（19 条错误码 + Server 十步专章 6 步）。修复后自动重扫并复诊，写 OpsAudit。
+  6. 截图自检参数：--page 14 / --svcpage 0~2 / --svcdiag <服务名>（与 --logtab 同类，不影响正常使用）。
+
+三、外壳：src\Fusion.cs / src\Shell.cs（模块数 13 → 14）
+  1. mods 长度 14、Names / Descs / Tags 增加「服务医生」，CreateModule idx 12 = 重装方案、其余 = 服务医生。
+  2. 分组「系统维护」= {7 系统修复, 6 日志哨兵, 11 运行库医生, 13 服务医生}。
+  3. 图标新增 Icon.Wrench（齿轮 + 8 齿 + 内环），ForModule(13) → Wrench；首页卡片、侧栏同步。
+  4. 文案：十四合一 / 十四模块；版本 10.8.0.0、v10.8（标题 / rail / chips / 关于 / 兼容性自检 / --page 上限 14）。
+
+四、网页版：web\server\Api.Service.ps1 + web\assets\modules\service.js（新增）
+  1. 接口：GET /api/service/list（含统计与 admin）、GET /api/service/diag?name=、POST /api/service/fix{name,fixId}。
+     服务清单 8 秒内存缓存，修复后清缓存；显示名同样用 SHLoadIndirectString 解析；非管理员修复直接给出提示。
+  2. 前端三页签与 exe 对齐：KPI 四卡（服务/驱动、运行中、异常、已禁用）、筛选 + 搜索 + 导出 txt、
+     诊断结论卡片（级别徽章 + 可一键修复按钮 + 自动换行不截断）、修复过程日志、批量体检异常服务（逐个诊断，最多 12 个）、
+     故障对照表 + Server 专章。
+  3. 注册：web\index.html 加载 service.js?v=10.8、app.js GROUPS sys 增加 service、MOD_INFO / ICONS 增加 service、
+     Server.ps1 Api 列表增加 Api.Service.ps1、$script:Version = 10.8。
+
+五、验证：exe 三页签浅色 + 深色逐页截图（无重叠、无错位），对 LanmanServer 实测诊断出
+    7001「依赖服务无法启动」与 7023「服务终止并返回错误码」等昨日真实失败记录；
+    网页版用本地 Edge headless 截图核对三页签；v10.7 → v10.8 全链路同步，界面预览新增 3 张、首页重拍。
+
+六、版本：10.8.0.0 / v10.8 / build.ps1 / index.html ?v=10.8 / app.js VERSION / Server.ps1 10.8 / README / 本备忘录。
+└───────────────────────────────────────────────────────────────────┘
+
+┌───────────────────────────────────────────────────────────────────┐
+│ 零之零之前十七、v10.7 变更清单（2026-12-25，重装方案一键还原）     │
+└───────────────────────────────────────────────────────────────────┘
+
+一、exe：src\modules\reinstall\ReinstallPlan.cs
+  1. 页签由 4 个变 5 个：备份方案 / 还原方案 / 一键备份 / 一键还原 / 备份记录（ShowTab 索引 3 = 一键还原）。
+  2. BuildRestorePage：还原内容（CheckedListBox）+ 备份目录行（选择目录… / 检测 / 打开）+ 开始还原 / 取消还原 + 日志卡。
+     进页面自动带出最近一次「重装备份_*」目录并扫描（LatestBackupDir → ScanRestore）。
+  3. DetectedRestoreOptions：驱动包（02_驱动包\*.inf 计数）、hosts（04_网络配置\hosts.txt）、
+     WiFi（04_网络配置\WiFi配置\*.xml 计数）、注册表（05_注册表\*.reg 计数）、
+     网络接口配置（04_网络配置\netsh接口配置.txt，默认不勾选，会覆盖当前 IP/DNS）；不可用项写明原因。
+  4. RestoreWorker：先 ExportRollback 把当前 hosts / netsh 接口配置 / ipconfig / 5 个注册表分支
+     导出到 data\重装方案\还原回滚_计算机_时间（含 回滚说明.md），再逐项还原：
+     驱动 pnputil /add-driver "<02_驱动包>\*.inf" /subdirs /install；hosts 覆盖；WiFi netsh wlan add profile user=all；
+     注册表 reg import；网络接口 netsh -f。逐项记日志，_cancelRestore 支持中途取消。
+  5. 新增 RunToolCode（带退出码），RunTool 改为其包装，判断命令是否真的成功；扫码/还原失败只记日志不抛异常。
+  6. 布局修复：_content.Padding 上边距 0 → 44（内容区被页签栏盖住顶部 44px，之前各页标题/提示都藏在这段里）。
+
+二、网页版：web\server\Api.Reinstall.ps1 / Worker.Reinstall.ps1 / Worker.ps1 / assets\modules\reinstall.js / app.css
+  1. 接口：POST /api/reinstall/restore/scan（扫描备份目录，返回 items + available）、
+     POST /api/reinstall/restore（Start-BackgroundTask reinstallrestore）、POST /api/reinstall/restore/cancel（写取消标记）。
+  2. 后台执行器：Invoke-ReinstallRestore（Worker.ps1 新增 kind reinstallrestore），
+     Export-ReRollback + 逐项还原，回滚目录 data\web\reinstall\还原回滚_*，结果含 ok / failed / rollback / tips。
+  3. Get-ReBackupHistory 加 -Filter '重装备份_*'，回滚目录不再出现在备份记录里（exe 侧本来就按该前缀过滤）。
+  4. 前端：新增「一键还原」页签（检测 → 勾选 → 开始还原 → 任务日志 / 结果弹窗 / 打开回滚目录 / 取消还原）；
+     app.css 新增 .re-opt-row.off（不可用项置灰）；app.js 模块说明补「一键还原」。
+
+三、版本：10.7.0.0 / v10.7 / build.ps1 / index.html ?v=10.7 / app.js VERSION / Server.ps1 10.7 / README / 本备忘录。
+└───────────────────────────────────────────────────────────────────┘
 
 ┌───────────────────────────────────────────────────────────────┐
 │ 零之零之前十六、v10.6 变更清单（2026-12-24，六项稳定性/性能）  │
@@ -228,7 +303,7 @@
      首页按分类分段绘制卡片，面包屑显示「分类 · 模块」。
   3. 网页版：app.js 增加 GROUPS 与分组侧栏（分类 → 模块 → 模块页签），首页按分类分段。
   4. 版本：10.0.0.0 / v10.0 / build.ps1 / auto_build.ps1 / index.html ?v=10.0 / app.js VERSION / Server.ps1 10.0 /
-     自检（十三模块）/ 关于窗口 / README / 本备忘录。
+     自检（十四模块）/ 关于窗口 / README / 本备忘录。
 
 四、共享管家稳定性补丁（src\modules\share\ShareManager.cs）
   1. 现象：本机 Server 服务（LanmanServer）停止时，NetShareEnum 会卡约 40 秒才返回 1723，界面像卡死并弹错误框。
