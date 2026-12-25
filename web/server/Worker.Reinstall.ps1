@@ -379,3 +379,156 @@ function Invoke-ReinstallBackup {
         restore = (Join-Path $dir '还原说明.md')
     })
 }
+
+# ═══════════════════════════════════════════════════════════
+#  一键还原（v10.7 新增）
+#  把备份目录里的驱动包 / hosts / WiFi / 注册表 / 网络接口写回当前系统
+#  还原前先导出当前状态到「还原回滚_*」目录，出问题可手工回滚
+# ═══════════════════════════════════════════════════════════
+
+function Export-ReRollback([string]$dir) {
+    if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Force -Path $dir | Out-Null }
+    $nd = Join-Path $dir '网络配置'
+    $rd = Join-Path $dir '注册表'
+    foreach ($p in @($nd, $rd)) { if (-not (Test-Path -LiteralPath $p)) { New-Item -ItemType Directory -Force -Path $p | Out-Null } }
+
+    $hosts = Join-Path $env:SystemRoot 'System32\drivers\etc\hosts'
+    if (Test-Path -LiteralPath $hosts) {
+        try { Copy-Item -LiteralPath $hosts -Destination (Join-Path $nd 'hosts.txt') -Force } catch { }
+    }
+    $dump = Invoke-Capture 'cmd.exe' '/c netsh -c interface dump' 60000
+    Write-ReFile (Join-Path $nd 'netsh接口配置.txt') $dump.text
+    $ip = Invoke-Capture 'ipconfig.exe' '/all' 60000
+    Write-ReFile (Join-Path $nd 'ipconfig_all.txt') $ip.text
+    $keys = @(
+        @{ p = 'HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Run'; f = 'HKLM_Run.reg' },
+        @{ p = 'HKLM\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Run'; f = 'HKLM_Run_WOW64.reg' },
+        @{ p = 'HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Run'; f = 'HKCU_Run.reg' },
+        @{ p = 'HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\Environment'; f = 'HKLM_环境变量.reg' },
+        @{ p = 'HKCU\Environment'; f = 'HKCU_环境变量.reg' }
+    )
+    foreach ($k in $keys) {
+        Invoke-Capture 'reg.exe' ("export `"{0}`" `"{1}`" /y" -f $k.p, (Join-Path $rd $k.f)) 60000 | Out-Null
+    }
+
+    $sb = New-Object System.Text.StringBuilder
+    [void]$sb.AppendLine('# 还原前回滚快照')
+    [void]$sb.AppendLine('')
+    [void]$sb.AppendLine(('- 生成时间：{0}' -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss')))
+    [void]$sb.AppendLine('- 本目录是执行「一键还原」之前自动导出的当前系统状态，用于回滚。')
+    [void]$sb.AppendLine('')
+    [void]$sb.AppendLine('## 回滚 hosts')
+    [void]$sb.AppendLine('把 网络配置\hosts.txt 覆盖回 C:\Windows\System32\drivers\etc\hosts')
+    [void]$sb.AppendLine('')
+    [void]$sb.AppendLine('## 回滚网络')
+    [void]$sb.AppendLine('netsh -f "' + (Join-Path $nd 'netsh接口配置.txt') + '"')
+    [void]$sb.AppendLine('')
+    [void]$sb.AppendLine('## 回滚注册表')
+    [void]$sb.AppendLine('reg import "注册表\HKLM_Run.reg"')
+    Write-ReFile (Join-Path $dir '回滚说明.md') $sb.ToString()
+}
+
+function Invoke-ReinstallRestore {
+    $dir = [string]$script:Args.dir
+    $items = @($script:Args.items)
+    if ([string]::IsNullOrWhiteSpace($dir) -or -not (Test-Path -LiteralPath $dir)) { throw ('备份目录不存在：' + $dir) }
+    $dir = [IO.Path]::GetFullPath($dir)
+    Add-Log "备份目录：$dir"
+    Add-Log ("还原项目：" + ($items -join ', '))
+
+    $cancelFlag = Join-Path ([IO.Path]::GetTempPath()) 'opsmaster_reinstall_restore_cancel.flag'
+    $rollback = Join-Path $script:DataDir ('reinstall\还原回滚_{0}_{1}' -f $env:COMPUTERNAME, (Get-Date -Format 'yyyyMMdd_HHmmss'))
+    Set-Stage '导出还原前快照' 3
+    Add-Log '▶ 导出还原前快照（可回滚）' 'step'
+    Export-ReRollback $rollback
+    Add-Log "  回滚目录：$rollback" 'ok'
+
+    $ok = New-Object System.Collections.ArrayList
+    $bad = New-Object System.Collections.ArrayList
+    $i = 0
+    $total = [Math]::Max(1, $items.Count)
+
+    foreach ($it in $items) {
+        $i++
+        $pct = [int](5 + 90 * ($i - 1) / $total)
+        if (Test-Path -LiteralPath $cancelFlag) {
+            Add-Log '已收到取消请求：停止后续还原项目' 'warn'
+            break
+        }
+        switch ($it) {
+            'drivers' {
+                Set-Stage '安装驱动包' $pct
+                Add-Log '▶ 安装驱动包（pnputil /add-driver）' 'step'
+                $pat = Join-Path $dir '02_驱动包\*.inf'
+                $r = Invoke-Capture 'pnputil.exe' "/add-driver `"$pat`" /subdirs /install" 1800000
+                if ($r.code -eq 0) { [void]$ok.Add('驱动包'); Add-Log '  驱动安装完成' 'ok' }
+                else { [void]$bad.Add('驱动包：' + $r.text.Trim()); Add-Log $r.text 'warn' }
+            }
+            'hosts' {
+                Set-Stage '还原 hosts' $pct
+                Add-Log '▶ 还原 hosts' 'step'
+                try {
+                    $src = Join-Path $dir '04_网络配置\hosts.txt'
+                    $dst = Join-Path $env:SystemRoot 'System32\drivers\etc\hosts'
+                    Copy-Item -LiteralPath $src -Destination $dst -Force
+                    [void]$ok.Add('hosts')
+                    Add-Log "  已覆盖 $dst" 'ok'
+                } catch { [void]$bad.Add('hosts：' + $_.Exception.Message); Add-Log $_.Exception.Message 'warn' }
+            }
+            'wifi' {
+                Set-Stage '导入 WiFi 配置' $pct
+                Add-Log '▶ 导入 WiFi 配置' 'step'
+                $wdir = Join-Path $dir '04_网络配置\WiFi配置'
+                $xmls = @(Get-ChildItem -LiteralPath $wdir -Filter '*.xml' -File -Recurse -ErrorAction SilentlyContinue)
+                $good = 0; $fail = 0
+                foreach ($x in $xmls) {
+                    if (Test-Path -LiteralPath $cancelFlag) { break }
+                    $r = Invoke-Capture 'netsh.exe' ("wlan add profile filename=`"{0}`" user=all" -f $x.FullName) 60000
+                    if ($r.code -eq 0) { $good++ } else { $fail++; Add-Log ("  " + $x.Name + ' 导入失败：' + $r.text) 'warn' }
+                }
+                if ($good -gt 0) { [void]$ok.Add("WiFi $good 个") }
+                if ($fail -gt 0) { [void]$bad.Add("WiFi 失败 $fail 个") }
+                Add-Log ("  已导入 {0} 个，失败 {1} 个" -f $good, $fail) $(if ($fail -eq 0) { 'ok' } else { 'warn' })
+            }
+            'registry' {
+                Set-Stage '导入注册表关键项' $pct
+                Add-Log '▶ 导入注册表关键项' 'step'
+                $rd = Join-Path $dir '05_注册表'
+                $regs = @(Get-ChildItem -LiteralPath $rd -Filter '*.reg' -File -Recurse -ErrorAction SilentlyContinue)
+                $good = 0; $fail = 0
+                foreach ($x in $regs) {
+                    if (Test-Path -LiteralPath $cancelFlag) { break }
+                    $r = Invoke-Capture 'reg.exe' ("import `"{0}`"" -f $x.FullName) 60000
+                    if ($r.code -eq 0) { $good++ } else { $fail++; Add-Log ("  " + $x.Name + ' 导入失败：' + $r.text) 'warn' }
+                }
+                if ($good -gt 0) { [void]$ok.Add("注册表 $good 项") }
+                if ($fail -gt 0) { [void]$bad.Add("注册表失败 $fail 项") }
+                Add-Log ("  已导入 {0} 个，失败 {1} 个" -f $good, $fail) $(if ($fail -eq 0) { 'ok' } else { 'warn' })
+            }
+            'network' {
+                Set-Stage '导入网络接口配置' $pct
+                Add-Log '▶ 导入网络接口配置（netsh）' 'step'
+                $dumpFile = Join-Path $dir '04_网络配置\netsh接口配置.txt'
+                $r = Invoke-Capture 'netsh.exe' ("-f `"{0}`"" -f $dumpFile) 120000
+                if ($r.code -eq 0) { [void]$ok.Add('网络接口配置'); Add-Log '  已导入接口配置' 'ok' }
+                else { [void]$bad.Add('网络接口配置：' + $r.text.Trim()); Add-Log $r.text 'warn' }
+            }
+            default { Add-Log "未知还原项：$it" 'warn' }
+        }
+    }
+
+    $cancelled = Test-Path -LiteralPath $cancelFlag
+    if ($cancelled) { try { Remove-Item -LiteralPath $cancelFlag -Force -ErrorAction SilentlyContinue } catch { } }
+    Set-Stage '还原完成' 99
+    $msg = $(if ($cancelled) { '已取消' } else { '还原结束' })
+    Add-Log ("{0}：成功 {1} 项，失败 {2} 项" -f $msg, $ok.Count, $bad.Count) $(if ($bad.Count -eq 0 -and -not $cancelled) { 'ok' } else { 'warn' })
+
+    Complete-Task ([pscustomobject]@{
+        dir      = $dir
+        cancelled = $cancelled
+        ok       = @($ok)
+        failed   = @($bad)
+        rollback = $rollback
+        tips     = '驱动安装完建议重启一次；软件、共享、打印机请按「还原方案」继续手工恢复。'
+    })
+}
