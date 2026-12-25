@@ -6,13 +6,13 @@ const App = (function () {
     const modules = [];
     const state = { env: null, current: null, home: true, query: '', favOnly: false, fav: [], timers: [], clockTimer: null, theme: 'light', keyWarned: false, group: null, groupOpen: {}, tabs: null, sideCompact: false };
 
-    const VERSION = 'v10.6';
+    const VERSION = 'v10.8';
 
     // 一级分类（三级菜单：分类 → 模块 → 模块内页签）
     const GROUPS = [
         { id: 'net', name: '网络与共享', icon: 'wifi', color: '#3b82f6', mods: ['share', 'net'] },
         { id: 'dev', name: '设备与外设', icon: 'printer', color: '#8b5cf6', mods: ['scan', 'printer', 'usb'] },
-        { id: 'sys', name: '系统维护', icon: 'repair', color: '#6366f1', mods: ['repair', 'log', 'runtime'] },
+        { id: 'sys', name: '系统维护', icon: 'repair', color: '#6366f1', mods: ['repair', 'log', 'runtime', 'service'] },
         { id: 'data', name: '数据与备份', icon: 'drive', color: '#14a5a0', mods: ['driver', 'folder', 'registry', 'reinstall'] },
         { id: 'ai', name: '智能服务', icon: 'chat', color: '#7ca82d', mods: ['assistant'] }
     ];
@@ -31,7 +31,8 @@ const App = (function () {
         registry: { color: '#db4c98', desc: '注册表浏览、搜索、编辑与导入导出', tags: 'reg master 注册表 表项 键值' },
         folder: { color: '#d98942', desc: '用户目录迁移 · 空间分析 · 大文件与缓存清理', tags: 'folder steward 目录 迁移 桌面 文档 下载 junction 磁盘 缓存 微信 qq' },
         runtime: { color: '#7871d2', desc: '运行库体检 · DLL 缺失诊断 · 一键修复', tags: 'runtime medic dll 运行库 net framework vc++ directx 0xc000007b 依赖' },
-        reinstall: { color: '#4f7cff', desc: '重装前备份方案 · 重装后还原方案 · 一键备份', tags: 'reinstall backup 重装 系统 备份 还原 迁移 驱动 激活 方案' }
+        reinstall: { color: '#4f7cff', desc: '重装前备份方案 · 重装后还原方案 · 一键备份与一键还原', tags: 'reinstall backup restore 重装 系统 备份 还原 迁移 驱动 激活 方案' },
+        service: { color: '#0f766e', desc: '服务启动失败诊断 · 依赖与日志排查 · 一键修复', tags: 'service medic 服务 启动 失败 1053 1067 1068 1069 1075 禁用 依赖 端口 事件日志 共享 server spooler' }
     };
 
     const $ = (sel, root) => (root || document).querySelector(sel);
@@ -95,7 +96,8 @@ const App = (function () {
         chart: '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',
         sun: '<circle cx="12" cy="12" r="4.2"/><path d="M12 2.4v2.2M12 19.4v2.2M2.4 12h2.2M19.4 12h2.2M5.2 5.2l1.6 1.6M17.2 17.2l1.6 1.6M18.8 5.2l-1.6 1.6M6.8 17.2l-1.6 1.6"/>',
         moon: '<path d="M20 14.4A8.4 8.4 0 0 1 9.6 4 8.5 8.5 0 1 0 20 14.4z"/>',
-        reinstall: '<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/><path d="M9.6 10.4a3 3 0 0 1 4.8-1.9M14.4 9.6a3 3 0 0 1-4.8 1.9"/><path d="M9.6 8.2v2.2h2.2M14.4 11.8v-2.2h-2.2"/>'
+        reinstall: '<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/><path d="M9.6 10.4a3 3 0 0 1 4.8-1.9M14.4 9.6a3 3 0 0 1-4.8 1.9"/><path d="M9.6 8.2v2.2h2.2M14.4 11.8v-2.2h-2.2"/>',
+        service: '<circle cx="12" cy="12" r="3.1"/><path d="M12 2.6v2.6M12 18.8v2.6M2.6 12h2.6M18.8 12h2.6M5.3 5.3l1.9 1.9M16.8 16.8l1.9 1.9M18.7 5.3l-1.9 1.9M7.2 16.8l-1.9 1.9"/>'
     };
 
     function icon(name, size) {
@@ -919,10 +921,10 @@ const App = (function () {
         modal({
             title: '关于 运维总管', sub: 'OpsMaster ' + VERSION, icon: 'info', width: 560,
             body: `<div style="line-height:1.95;font-size:12.5px">
-                <b>十三合一桌面运维工具箱</b><br>
+                <b>十四合一桌面运维工具箱</b><br>
                 网络与共享：共享管家 · 网络管家<br>
                 设备与外设：扫描搭档 · 打印雷达 · USB 值守<br>
-                系统维护：系统修复 · 日志哨兵 · 运行库医生<br>
+                系统维护：系统修复 · 日志哨兵 · 运行库医生 · 服务医生<br>
                 数据与备份：驱动备份 · 目录管家 · 注册表管理 · 重装方案<br>
                 智能服务：智能问答（本地知识库 + 联网大模型）<br><br>
                 <span class="hint">菜单：一级分类 → 二级模块 → 三级页签，左侧栏可直接切换<br>
@@ -1099,8 +1101,8 @@ const App = (function () {
         const wrap = h(`<div class="home">
             <section class="hero">
                 <div class="hero-title">运维总管</div>
-                <div class="hero-sub">OpsMaster · 十三合一桌面运维工具箱</div>
-                <div class="hero-tags">共享管家 · 智能问答 · 扫描搭档 · 打印雷达 · USB 值守 · 网络管家 · 日志哨兵 · 系统修复 · 驱动备份 · 注册表管理 · 目录管家 · 运行库医生 · 重装方案</div>
+                <div class="hero-sub">OpsMaster · 十四合一桌面运维工具箱</div>
+                <div class="hero-tags">共享管家 · 智能问答 · 扫描搭档 · 打印雷达 · USB 值守 · 网络管家 · 日志哨兵 · 系统修复 · 驱动备份 · 注册表管理 · 目录管家 · 运行库医生 · 重装方案 · 服务医生</div>
                 <div class="hero-chips">
                     <span class="hchip ver">${VERSION}</span>
                     <span class="hchip ${env.admin ? 'admin' : 'plain'}" id="heroAdmin">${env.admin ? '<span class="dot"></span>管理员权限' : '普通权限'}</span>
