@@ -872,7 +872,7 @@ function Invoke-OnlineChat($messages, [string]$endpoint, [string]$apiKey, [strin
         $req.ContentType = 'application/json; charset=utf-8'
         $req.Timeout = $timeoutSec * 1000
         $req.ReadWriteTimeout = $timeoutSec * 1000
-        $req.UserAgent = 'OpsMaster/10.6'
+        $req.UserAgent = 'OpsMaster/10.7'
         if (-not [string]::IsNullOrWhiteSpace($apiKey)) { $req.Headers.Add('Authorization', 'Bearer ' + $apiKey) }
         $bytes = $script:Utf8.GetBytes($body)
         $req.ContentLength = $bytes.Length
