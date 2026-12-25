@@ -18,7 +18,7 @@ $script:Utf8 = New-Object System.Text.UTF8Encoding($false)
 $script:ServerLogPath = Join-Path $script:LogDir 'server.log'
 $script:PidPath = Join-Path $script:LogDir 'server.pid'
 $script:StartedAt = Get-Date
-$script:Version = '10.6'
+$script:Version = '10.8'
 
 # 提速：放宽每主机连接数，联网检索/更新检查等请求可复用连接（默认 2 会排队）
 try {
@@ -41,7 +41,7 @@ try { [IO.File]::WriteAllText($script:SessionKeyPath, $script:SessionKey + "`r`n
 foreach ($api in @('Api.Common.ps1', 'Api.Share.ps1', 'Api.Scan.ps1', 'Api.Printer.ps1', 'Api.Usb.ps1',
         'Api.Net.ps1', 'Api.Log.ps1', 'Api.Repair.ps1', 'Api.Driver.ps1', 'Api.Registry.ps1',
         'Api.Folder.ps1', 'Api.Tools.ps1', 'Api.Extra.ps1', 'Api.Runtime.ps1', 'Api.Reinstall.ps1',
-        'Api.Assistant.ps1', 'Api.Update.ps1')) {
+        'Api.Service.ps1', 'Api.Assistant.ps1', 'Api.Update.ps1')) {
     $p = Join-Path $PSScriptRoot $api
     if (Test-Path $p) { . $p }
 }
