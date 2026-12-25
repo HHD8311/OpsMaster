@@ -1,15 +1,15 @@
-﻿# 运维总管 OpsMaster v10.6
+﻿# 运维总管 OpsMaster v10.8
 
-[![GitHub](https://img.shields.io/badge/GitHub-HHD8311%2FOpsMaster-181A20?logo=github)](https://github.com/HHD8311/OpsMaster) [![Release](https://img.shields.io/badge/release-v10.6-E8A33D)](https://github.com/HHD8311/OpsMaster/releases/tag/v10.6)
+[![GitHub](https://img.shields.io/badge/GitHub-HHD8311%2FOpsMaster-181A20?logo=github)](https://github.com/HHD8311/OpsMaster) [![Release](https://img.shields.io/badge/release-v10.8-E8A33D)](https://github.com/HHD8311/OpsMaster/releases/tag/v10.8)
 
-仓库地址：https://github.com/HHD8311/OpsMaster ｜ 下载：[OpsMaster-v10.6.exe](https://github.com/HHD8311/OpsMaster/releases/download/v10.6/OpsMaster-v10.6.exe)
+仓库地址：https://github.com/HHD8311/OpsMaster ｜ 下载：[OpsMaster-v10.8.exe](https://github.com/HHD8311/OpsMaster/releases/download/v10.8/OpsMaster-v10.8.exe)
 
-十三合一 Windows 桌面运维工具箱：**单文件 exe、免安装、绿色、无第三方运行库**。
-面向电脑桌面运维工程师，把日常现场最常用的十三件事收进一个窗口，菜单按「一级分类 → 二级模块 → 三级页签」组织。
+十四合一 Windows 桌面运维工具箱：**单文件 exe、免安装、绿色、无第三方运行库**。
+面向电脑桌面运维工程师，把日常现场最常用的十四件事收进一个窗口，菜单按「一级分类 → 二级模块 → 三级页签」组织。
 
 ![首页](文档/界面预览/首页.png)
 
-## 十三个模块
+## 十四个模块
 
 | 分类 | 模块 | 英文名 | 主要能力 |
 | --- | --- | --- | --- |
@@ -25,9 +25,10 @@
 | 数据与备份 | 注册表管理 | RegMaster | 注册表浏览、搜索、编辑、导入导出（写前自动备份） |
 | 数据与备份 | 目录管家 | FolderSteward | 用户目录（桌面 / 文档 / 下载等）迁移到其它盘、Junction 兼容层、迁移记录与回滚、磁盘空间分析、大文件与缓存清理、微信 / QQ / 浏览器数据搬家、其他用户目录与整份 Profile 迁移 |
 | 系统维护 | 运行库医生 | RuntimeMedic | 运行库体检（.NET / VC++ / DirectX / MSXML / WebView2 / 常见 DLL / COM 组件）、一键修复（重新注册组件、ngen、PATH、.NET 3.5、DISM、SFC）、缺失依赖诊断（解析 PE 导入表，指出缺哪个运行库），诊断出问题自动生成修复方案并支持一键下载安装官方运行库（VC++ 2005-2022 / DirectX 9 / .NET 4.8 / WebView2）。 |
-| 数据与备份 | 重装方案 | ReinstallPlan | 重装前备份方案（逐项可勾选）+ 重装后还原方案（5 步 27 项）+ 一键备份（驱动 / 软件清单 / 网络 / 注册表 / 激活 / 共享打印 / 计划任务 / 用户资料统计）+ 方案导出 |
+| 数据与备份 | 重装方案 | ReinstallPlan | 重装前备份方案（逐项可勾选）+ 重装后还原方案（5 步 27 项）+ 一键备份（驱动 / 软件清单 / 网络 / 注册表 / 激活 / 共享打印 / 计划任务 / 用户资料统计）+ **一键还原**（扫描备份目录，自动装驱动 / 覆盖 hosts / 导入 WiFi 与注册表关键项，还原前自动导出回滚快照）+ 方案导出 |
+| 系统维护 | 服务医生 | ServiceMedic | 服务起不来（1053 / 1067 / 1068 / 1069 / 1058 / 1075 / 5 / 2 等）逐项排查：启动类型、依赖链（含驱动）、可执行文件与 ServiceDll、登录身份、端口占用、Server / SMB 专项、最近 7 天 SCM 事件日志（7000 / 7001 / 7009 / 7023 …）；一键修复（改自动 / 启动服务 / 启动或启用依赖 / 补引号 / 改回 LocalSystem / 修复 SMB 依赖）；附错误码对照表与体检报告导出 |
 
-## 界面（v10.5 三级菜单）
+## 界面（v10.8 三级菜单）
 
 左侧分组导航按运维场景分 5 类（网络与共享 / 设备与外设 / 系统维护 / 数据与备份 / 智能服务）：
 一级分类可折叠，二级模块直接切换，进入模块后再按模块内页签（三级）操作。顶部白色工具栏 + 卡片式首页，强调色琥珀金 `#E8A33D`。
@@ -39,8 +40,11 @@
 | ![日志哨兵](文档/界面预览/日志哨兵.png) | ![智能问答·教它](文档/界面预览/智能问答_教它.png) |
 | ![网络管家](文档/界面预览/网络管家.png) | ![注册表管理](文档/界面预览/注册表管理.png) |
 | ![目录管家](文档/界面预览/目录管家.png) | ![系统修复](文档/界面预览/系统修复.png) |
-| ![重装方案·一键备份](文档/界面预览/重装方案_一键备份.png) | ![打印雷达](文档/界面预览/打印雷达.png) |
-| ![运行库医生](文档/界面预览/运行库医生.png) | ![运行库修复方案](文档/界面预览/运行库修复方案.png) |
+| ![重装方案·一键备份](文档/界面预览/重装方案_一键备份.png) | ![重装方案·一键还原](文档/界面预览/重装方案_一键还原.png) |
+| ![打印雷达](文档/界面预览/打印雷达.png) | ![运行库医生](文档/界面预览/运行库医生.png) |
+| ![运行库修复方案](文档/界面预览/运行库修复方案.png) | ![重装方案](文档/界面预览/重装方案.png) |
+| ![服务医生](文档/界面预览/服务医生.png) | ![服务医生·诊断](文档/界面预览/服务医生_诊断.png) |
+| ![服务医生·故障对照](文档/界面预览/服务医生_故障对照.png) | ![系统修复·深色](文档/界面预览/系统修复_深色.png) |
 
 ## 运行要求
 
@@ -56,7 +60,7 @@
 powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1
 ```
 
-产物：`运维总管 OpsMaster v10.6.exe`。也可以双击 `编译.bat`；
+产物：`运维总管 OpsMaster v10.8.exe`。也可以双击 `编译.bat`；
 `启动自动更新.vbs` 会在后台守护 `src` 下的源码，改完保存自动重编。
 编译成功后会**自动同步分发目录**：新 exe 复制进 `EXE版\`（同时清掉旧版本 exe、同步 `usb.ids`），
 `web\` 全量镜像到 `网页版\web\`，保证源码、EXE版、网页版三处版本一致。
@@ -69,11 +73,11 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1
   src\Fusion.cs             外壳底座：调色板 / 弹窗 / 模块嵌入 / 自检
   src\PsEngine.cs           进程内 PowerShell 引擎（不启动 powershell.exe，避开杀软拦截）
   src\LogView.cs            日志哨兵页
-  src\modules\<模块>\*.cs   十三个模块的源码（assistant 为智能问答，runtime 为运行库医生，reinstall 为重装方案）
+  src\modules\<模块>\*.cs   十四个模块的源码（assistant 为智能问答，runtime 为运行库医生，reinstall 为重装方案，service 为服务医生）
   src\app.ico, app.manifest 图标与清单（含 DPI 设置）
   web\                      网页版（HTML + 本地 PowerShell 服务，与 exe 并行）
-    server\                 本地服务、十三个模块接口与后台任务（Launcher.cs 为启动器源码）
-    assets\                 前端外壳、样式、十三个模块页面与图标（icons\start.ico、stop.ico、app.ico）
+    server\                 本地服务、十四个模块接口与后台任务（Launcher.cs 为启动器源码）
+    assets\                 前端外壳、样式、十四个模块页面与图标（icons\start.ico、stop.ico、app.ico）
   启动网页版.exe            网页版入口：启动服务并打开 Edge 应用窗口（琥珀播放图标）
   停止网页版.exe            网页版入口：停止本地服务（珊瑚停止图标）
   启动网页版.bat            同上的命令行入口（已设为隐藏，备用）
@@ -93,6 +97,38 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1
   网页版 `assets\app.js` 的 `VERSION` 与 `server\Server.ps1` 的 `$script:Version`
 
 ## 版本历史
+
+- **v10.8**（2026-12-25）新增第十四个模块「服务医生 ServiceMedic」（exe 与网页版同步）：
+  ① **服务体检**：一次读全本机 693 项服务 / 驱动（注册表 + 服务控制器，不依赖 WMI），
+  列出状态、启动类型（含「自动（延迟）」）、登录身份、类型、依赖链，并把「设为自动启动却没在运行」的服务标红置顶；
+  支持按异常 / 已禁用 / 运行中 / 仅驱动筛选与关键字搜索，报告可导出为 txt；
+  ② **服务诊断**：针对「服务起不来」逐项给出结论与依据——启动类型被禁用、
+  依赖链递归检查（依赖不存在 / 被禁用 / 未运行，含 Srv2、Srvnet、SamSS 等人话解释）、
+  ImagePath 指向的可执行文件是否存在、svchost 型服务的 ServiceDll 是否存在、
+  自定义登录账户（1069 / 7038 根源）、端口占用（从 netstat 反查占用进程）、
+  Server / SMB 专项（Srv2 / Srvnet / SamSS 状态、445 是否监听、SMB1 开关），
+  以及**最近 7 天系统日志里该服务的 Service Control Manager 事件**（7000 / 7001 / 7009 / 7023 / 7031 / 7038 … 自动附原因）；
+  ③ **一键修复**：改为自动并启动、立即启动、按顺序启动依赖链、启用被禁用的依赖（驱动恢复为系统启动）、
+  给含空格的 ImagePath 补引号、登录身份改回 LocalSystem、Server 服务一键修复 SMB 依赖；
+  风险动作执行前二次确认，修复结果逐条写日志并自动复诊，同时记入操作审计；
+  ④ **故障对照**：19 条常见错误码（1053 / 1067 / 1068 / 1069 / 1075 / 1079 / 1058 / 5 / 2 / 3 / 7000 / 7001 / 7009 / 7023 / 7031 / 7038 / 7045 …）
+  的说明、原因与处理办法，外加「Server 服务（共享）起不来」6 步排查专章；
+  ⑤ 服务显示名自动解析 `@%SystemRoot%\...dll,-1001` 间接字符串，界面直接显示中文名；
+  ⑥ 版本号全链路同步到 v10.8（exe 文件名 / 窗口标题 / 程序集版本 / 编译脚本 / 网页版 VERSION 与 Server.ps1 / 本 README / 界面预览截图）
+
+- **v10.7**（2026-12-25）重装方案新增「一键还原」（exe 与网页版同步）：
+  ① **一键还原页签**：备份方案 / 还原方案 / 一键备份之后新增第四个页签「一键还原」，
+  默认自动带出最近一次备份目录，点「检测」扫描该目录里能自动还原的内容：
+  驱动包（数 INF，pnputil 批量装入）、hosts 文件（覆盖回系统 hosts）、WiFi 配置（逐个导入全部用户）、
+  注册表关键项（.reg 批量导入）、网络接口配置（netsh 接口配置回灌，默认不勾选，会覆盖当前 IP / DNS），
+  不可用项会直接写明原因（如「未找到 05_注册表 下的 .reg 文件」）；
+  ② **还原前自动回滚快照**：开始还原前先把当前 hosts、netsh 接口配置、ipconfig、启动项 / 环境变量注册表
+  导出到 `data\重装方案\还原回滚_计算机_时间`（网页版在 `data\web\reinstall` 下），并生成「回滚说明.md」，还原出问题可按说明逐项取回；
+  ③ **执行与保护**：还原全过程写日志（成功 / 失败逐条列出），支持中途「取消还原」（当前项目结束后停止），
+  非管理员启动会先提示（驱动与 hosts 需要管理员）；备份记录只列「重装备份_*」，不会把回滚目录当成备份；
+  ④ **界面遮挡修复**：重装方案各页的内容区原来被页签栏盖住顶部 44px（标题与提示文字藏在下面），
+  现留出页签高度的上边距，备份方案 / 还原方案 / 一键备份 / 一键还原 / 备份记录五页标题全部完整可见；
+  ⑤ 版本号全链路同步到 v10.7（exe 文件名 / 窗口标题 / 程序集版本 / 编译脚本 / 网页版 VERSION 与 Server.ps1 / 本 README）
 
 - **v10.6**（2026-12-24）六项稳定性 / 性能修正（exe 与网页版同步）：
   ① **网页版文字显示不全修复**：首页卡片说明、顶部模块标签去掉了 `-webkit-line-clamp + overflow:hidden`，
