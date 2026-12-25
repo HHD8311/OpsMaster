@@ -305,14 +305,16 @@ namespace Fusion
         public const int FolderMove = 13; // 文件夹 + 箭头（目录管家）
         public const int Pill = 14;       // 圆角方块 + 十字（运行库医生）
         public const int Chat = 15;       // 对话气泡（智能问答）
+        public const int Wrench = 16;     // 齿轮 + 内环（服务医生）
 
-        // 模块序号 → 图标（首页卡片 / 左侧栏共用）：0 共享管家，1 智能问答，2~9 顺延，10 目录管家，11 运行库医生
+        // 模块序号 → 图标（首页卡片 / 左侧栏共用）：0 共享管家，1 智能问答，2~9 顺延，10 目录管家，11 运行库医生，13 服务医生
         public static int ForModule(int idx)
         {
             if (idx == 0) return Folder;
             if (idx == 1) return Chat;
             if (idx >= 2 && idx <= 9) return idx - 1;
             if (idx == 10) return FolderMove;
+            if (idx == 13) return Wrench;
             return Pill;
         }
 
@@ -518,6 +520,21 @@ namespace Fusion
                         g.DrawLine(p, 16.2f, 2.6f, 15.2f, 3.6f);
                         break;
                     }
+                case 16: // 齿轮 + 内环（服务医生：系统服务）
+                    {
+                        g.DrawEllipse(p, 3.6f, 3.6f, 10.8f, 10.8f);
+                        g.DrawEllipse(p, 7f, 7f, 4f, 4f);
+                        for (int i = 0; i < 8; i++)
+                        {
+                            double a = i * Math.PI / 4;
+                            float x1 = 9f + (float)(5.4 * Math.Cos(a));
+                            float y1 = 9f + (float)(5.4 * Math.Sin(a));
+                            float x2 = 9f + (float)(7.2 * Math.Cos(a));
+                            float y2 = 9f + (float)(7.2 * Math.Sin(a));
+                            g.DrawLine(p, x1, y1, x2, y2);
+                        }
+                        break;
+                    }
             }
         }
     }
@@ -529,7 +546,7 @@ namespace Fusion
         public string[] Items = new string[0];
         public string[] Groups = new string[0];
         public int[][] GroupMods = new int[0][];
-        public string Ver = "v10.6";
+        public string Ver = "v10.8";
         public int SelectedIndex = -1;          // 模块序号，-1 = 首页
         public string HoverTip = "";            // 当前悬停项的提示（顶栏右侧显示，不弹系统气泡）
 
@@ -878,7 +895,7 @@ namespace Fusion
         Form owner;
         int hover = -1;
         public string Title = "运维总管";
-        public string Ver = "v10.6";
+        public string Ver = "v10.8";
         public string Crumb = "首页";
         public string Hint = "";
         public TextBox Search;
@@ -1655,17 +1672,17 @@ namespace Fusion
                 Txt(g, "运维总管", tf, new Rectangle(r.X + 26, r.Y + 20, 320, 38), Pal.Text,
                     TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
             using (Font sf = Pal.FontUI(9.5F, FontStyle.Regular))
-                Txt(g, "OpsMaster · 十三合一桌面运维工具箱", sf,
+                Txt(g, "OpsMaster · 十四合一桌面运维工具箱", sf,
                     new Rectangle(r.X + 27, r.Y + 60, 420, 20), Pal.Sub,
                     TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
             using (Font sf = Pal.FontUI(8.25F, FontStyle.Regular))
-                Txt(g, "网络与共享 · 设备与外设 · 系统维护 · 数据与备份 · 智能服务　｜　共享管家 · 智能问答 · 扫描搭档 · 打印雷达 · USB 值守 · 网络管家 · 日志哨兵 · 系统修复 · 驱动备份 · 注册表管理 · 目录管家 · 运行库医生 · 重装方案", sf,
+                Txt(g, "网络与共享 · 设备与外设 · 系统维护 · 数据与备份 · 智能服务　｜　共享管家 · 智能问答 · 扫描搭档 · 打印雷达 · USB 值守 · 网络管家 · 日志哨兵 · 系统修复 · 驱动备份 · 注册表管理 · 目录管家 · 运行库医生 · 重装方案 · 服务医生", sf,
                     new Rectangle(r.X + 27, r.Y + 82, Math.Max(80, r.Width - 300), 18), Pal.Sub,
                     TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
 
             // 右侧版本 / 权限胶囊（管理员权限用绿色高光渲染）
             bool admin = Sys.IsAdmin;
-            string[] chips = new string[] { "v10.6", admin ? "管理员权限" : "普通权限" };
+            string[] chips = new string[] { "v10.8", admin ? "管理员权限" : "普通权限" };
             int right = r.Right - 22;
             for (int i = chips.Length - 1; i >= 0; i--)
             {
