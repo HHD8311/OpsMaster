@@ -79,12 +79,12 @@ namespace PowerKit
                 ColumnCount = 2,
                 BackColor = Fusion.Pal.Bg,
                 Location = new Point(12, 10),
-                Height = 1054
+                Height = 1074
             };
             _grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50F));
             _grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50F));
             // 固定行高：计划(跨列) / 动作+状态 / 超时+合盖 / 高级+电池 / 日志(跨列)
-            int[] rowHeights = { 184, 224, 224, 272, 150 };
+            int[] rowHeights = { 184, 224, 232, 284, 150 };
             _grid.RowCount = rowHeights.Length;
             foreach (int h in rowHeights) _grid.RowStyles.Add(new RowStyle(SizeType.Absolute, h));
             _scroll.Controls.Add(_grid);
