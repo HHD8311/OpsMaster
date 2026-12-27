@@ -1,12 +1,13 @@
 ﻿# ═══════════════════════════════════════════════════════════
-#  磁盘清理 DiskClean · 扫描 / 清理核心（v11.0 新增）
+#  磁盘清理 DiskClean · 扫描 / 清理核心（v11.1 重构）
+#  目录化清单：清理组（一级）→ 明细叶子（二级，按软件 + 文件类型）
 #  本文件只定义函数，不在顶层执行任务；
 #  由 Worker.ps1 以 Kind=diskclean 调用 Invoke-DiskCleanTask，
 #  Api.DiskClean.ps1 也会 dot-source 本文件以复用扫描函数。
 #  兼容 PowerShell 5.1（禁止 PS7 语法）
 # ═══════════════════════════════════════════════════════════
 
-# ── 通用小工具（本文件独立可用，不依赖 Worker 进程的函数集） ──
+# ── 通用小工具 ──
 
 function Test-DcAdmin {
     try {
@@ -67,7 +68,19 @@ function Get-DcDirStat([string]$path) {
     return [pscustomobject]@{ size = $size; files = $files }
 }
 
-# 多路径汇总
+# 仅统计目录根下文件（Prefetch）
+function Get-DcRootFileStat([string]$path) {
+    $size = [int64]0; $files = 0
+    if ([string]::IsNullOrWhiteSpace($path) -or -not (Test-Path -LiteralPath $path)) {
+        return [pscustomobject]@{ size = [int64]0; files = 0 }
+    }
+    try {
+        $fs = @(Get-ChildItem -LiteralPath $path -File -Force -ErrorAction SilentlyContinue)
+        foreach ($f in $fs) { $size += [int64]$f.Length; $files++ }
+    } catch { }
+    return [pscustomobject]@{ size = $size; files = $files }
+}
+
 function Get-DcMultiStat([string[]]$paths) {
     $size = [int64]0
     $files = 0
@@ -92,7 +105,7 @@ function Get-DcFileStat([string]$path) {
     return [pscustomobject]@{ size = [int64]0; files = 0 }
 }
 
-# 解析 powercfg / vssadmin 输出中的容量文本（如 "1.15 GB"）
+# 解析 powercfg / vssadmin 输出中的容量文本
 function Parse-DcSizeText([string]$text) {
     $v = [int64]0
     if ([string]::IsNullOrWhiteSpace($text)) { return $v }
@@ -122,201 +135,367 @@ function Get-DcRecycleRoots {
     return $roots
 }
 
-# Edge / Chrome 只统计指定缓存子目录（不碰书签、密码、历史）
-function Get-DcBrowserCachePaths {
-    $roots = @()
-    $bases = @(
-        (Join-Path $env:LOCALAPPDATA 'Microsoft\Edge\User Data'),
-        (Join-Path $env:LOCALAPPDATA 'Google\Chrome\User Data')
+# ── 目录化清单（与 exe DiskCleanCore.cs 同 id / 同顺序）──
+
+function Get-DcGroups {
+    return @(
+        @{ id='temp-user'; name='用户临时文件'; kind='dir'; level='safe' }
+        @{ id='temp-windows'; name='Windows 临时文件'; kind='dir'; level='safe' }
+        @{ id='thumbnails'; name='缩略图与图标缓存'; kind='cache'; level='safe' }
+        @{ id='dxcache'; name='DirectX 着色器缓存'; kind='cache'; level='safe' }
+        @{ id='wer'; name='Windows 错误报告'; kind='wer'; level='safe' }
+        @{ id='delivery'; name='传递优化缓存'; kind='update'; level='safe' }
+        @{ id='recycle'; name='回收站'; kind='recycle'; level='safe' }
+        @{ id='browser-cache'; name='浏览器缓存'; kind='browser'; level='safe' }
+        @{ id='inet-cache'; name='Windows 网络缓存（INetCache）'; kind='cache'; level='safe' }
+        @{ id='store-apps'; name='商店应用临时数据'; kind='dir'; level='safe' }
+        @{ id='wechat'; name='微信缓存（聊天软件）'; kind='wechat'; level='safe' }
+        @{ id='qq'; name='QQ / TIM 缓存与日志'; kind='qq'; level='safe' }
+        @{ id='wxwork'; name='企业微信缓存'; kind='wechat'; level='safe' }
+        @{ id='dingtalk'; name='钉钉缓存与日志'; kind='dingtalk'; level='safe' }
+        @{ id='editors'; name='VS Code / Cursor 编辑器缓存'; kind='dev'; level='safe' }
+        @{ id='teams'; name='Microsoft Teams 缓存'; kind='cache'; level='safe' }
+        @{ id='slack'; name='Slack 缓存'; kind='cache'; level='safe' }
+        @{ id='discord'; name='Discord 缓存'; kind='cache'; level='safe' }
+        @{ id='dev-npm'; name='npm 包缓存'; kind='dev'; level='safe' }
+        @{ id='dev-pip'; name='pip 包缓存'; kind='dev'; level='safe' }
+        @{ id='dev-yarn'; name='Yarn 包缓存'; kind='dev'; level='safe' }
+        @{ id='dev-nuget'; name='NuGet 包缓存'; kind='dev'; level='warn' }
+        @{ id='dev-maven'; name='Maven 本地依赖仓库'; kind='dev'; level='warn' }
+        @{ id='dev-gradle'; name='Gradle 缓存'; kind='dev'; level='warn' }
+        @{ id='jetbrains'; name='JetBrains IDE 缓存与日志'; kind='dev'; level='safe' }
+        @{ id='music-cache'; name='音乐软件缓存'; kind='cache'; level='warn' }
+        @{ id='office-filecache'; name='Office 文件缓存'; kind='data'; level='warn' }
+        @{ id='update-cache'; name='Windows 更新下载缓存'; kind='update'; level='warn' }
+        @{ id='prefetch'; name='预读取文件 Prefetch'; kind='system'; level='warn' }
+        @{ id='dumps'; name='内存转储（蓝屏日志）'; kind='dump'; level='warn' }
+        @{ id='logs-old'; name='旧系统日志（CBS / DISM / Setup）'; kind='logs'; level='warn' }
+        @{ id='windows-old'; name='Windows.old 旧系统'; kind='windowsold'; level='danger' }
+        @{ id='upgrade-temp'; name='Windows 升级临时文件'; kind='windowsold'; level='danger' }
+        @{ id='shadow'; name='系统还原点 / 卷影副本'; kind='shadow'; level='danger' }
+        @{ id='hiberfil'; name='休眠文件 hiberfil.sys'; kind='hiberfil'; level='danger' }
+        @{ id='dism'; name='组件存储清理（DISM）'; kind='dism'; level='warn' }
     )
-    foreach ($base in $bases) {
-        if (-not (Test-Path -LiteralPath $base)) { continue }
-        $profs = @()
-        try { $profs = @(Get-ChildItem -LiteralPath $base -Directory -Force -ErrorAction SilentlyContinue) } catch { }
-        foreach ($prof in $profs) {
-            if ($prof.Name -ne 'Default' -and $prof.Name -notlike 'Profile *') { continue }
-            foreach ($sub in @('Cache', 'CacheData', 'Code Cache', 'GPUCache')) {
-                $cp = Join-Path $prof.FullName $sub
-                if (Test-Path -LiteralPath $cp) { $roots += $cp }
-            }
-        }
-    }
-    return $roots
 }
 
-# ── 扫描项解释（与 exe 版同口径，id 固定） ──
-
-function Get-DcExplain([string]$id) {
+# 组说明（长文本，与 exe 一致）
+function Get-DcGroupExplain([string]$id) {
     switch ($id) {
-        'temp-user' {
-            return '这是当前用户的临时文件目录（%TEMP%），软件安装、解压、运行时产生的中转文件都放在这里。删除影响：正在运行的程序若占用个别文件会自动跳过，不影响系统与已安装软件；删除后不能恢复，但这些文件本就是一次性中转数据。建议：可直接清理，安全项，系统会自动重建需要的目录。'
-        }
-        'temp-windows' {
-            return '这是 Windows 系统级临时目录（C:\Windows\Temp），系统服务与安装程序使用。删除影响：普通权限下无权限的文件会被跳过，已存在的临时文件删除后不可恢复但通常无用途。建议：可安全清理；若以管理员身份运行可清得更彻底。'
-        }
-        'thumbnails' {
-            return '这是资源管理器的缩略图与图标缓存（thumbcache_*.db、iconcache_*.db、IconCache.db）。删除影响：仅让文件夹缩略图、图标需要重新生成，不会删除任何照片或文档；缓存被系统占用时会跳过，重启资源管理器或电脑后可再清。建议：可安全清理，首次打开图片文件夹会稍慢一瞬。'
-        }
-        'dxcache' {
-            return '这是 DirectX 着色器缓存（D3DSCache），游戏与 3D 程序编译着色器后缓存于此。删除影响：不影响游戏存档与设置，下次运行游戏时会重新编译着色器，首次加载可能略慢。建议：可安全清理。'
-        }
-        'wer' {
-            return '这是 Windows 错误报告队列（ProgramData 与用户目录下的 WER），保存程序崩溃报告与内存转储副本。删除影响：只影响历史故障报告，不影响系统运行；报告删除后不可恢复，若近期需要向厂商排查崩溃可先保留。建议：没有正在排查的蓝屏/崩溃问题时可清理。'
-        }
-        'delivery' {
-            return '这是 Windows 更新传递优化（Delivery Optimization）的下载缓存，位于 NetworkService 配置文件下。删除影响：仅清除已下载的更新安装包缓存，不影响已安装更新；系统需要时会重新下载。建议：可安全清理，完整统计需要管理员权限。'
-        }
-        'recycle' {
-            return '这是各盘回收站（$Recycle.Bin），存放你删除到回收站的文件。删除影响：清空后回收站中的文件无法再通过“还原”找回，请先确认没有误删文件。建议：确认无误后再清理；可与“仅安全项”一起执行。'
-        }
-        'browser-cache' {
-            return '这是 Edge / Chrome 各配置文件下的网页缓存（仅 Cache、CacheData、Code Cache、GPUCache 子目录）。删除影响：网页首次打开会稍慢，需要重新缓存；书签、密码、自动填充、历史记录均不会被触碰。建议：可安全清理；清理前最好关闭浏览器，占用中的文件会自动跳过。'
-        }
-        'update-cache' {
-            return '这是 Windows 更新下载缓存（SoftwareDistribution\Download），已下载的更新安装包。删除影响：已安装的更新不受影响；未完成的更新下次检查时会重新下载。清理时会临时停止 wuauserv（Windows Update）服务并在结束后重新启动。需要管理员权限。建议：磁盘紧张时可清理，谨慎操作。'
-        }
-        'prefetch' {
-            return '这是 Windows 预读取目录（Prefetch），记录应用启动跟踪信息以加速开机与启动。删除影响：短期内应用启动可能变慢，系统会在使用中重新生成；不影响功能与数据。需要管理员权限。建议：可清理但收益较小，不建议频繁清理。'
-        }
-        'dumps' {
-            return '这是系统内存转储文件（C:\Windows\MEMORY.DMP 与 Minidump 目录），蓝屏或崩溃时生成，供排查故障使用。删除影响：删除后无法再分析历史蓝屏原因；不影响系统运行。需要管理员权限。建议：确认近期没有需要分析的蓝屏问题后再删除。'
-        }
-        'logs-old' {
-            return '这是旧的系统组件日志（C:\Windows\Logs\CBS 等）与 WindowsUpdate.log，记录系统服务与更新安装过程。删除影响：仅丢失历史排障日志，不影响系统功能；删除后不可恢复。需要管理员权限。建议：系统运行稳定、不需要回溯安装日志时可清理。'
-        }
-        'windows-old' {
-            return '这是系统升级/重装后保留的旧 Windows 目录（Windows.old），用于回退到上一版本系统。删除影响：删除后将无法通过“恢复”回退到旧版本 Windows，目录内旧系统文件不可恢复；你的个人文档通常在新系统用户目录中，不受影响。高风险，需要管理员权限。建议：确认新系统运行稳定、不需要回退后再删除，优先使用系统自带“磁盘清理/以前的 Windows 安装”。'
-        }
-        'shadow' {
-            return '这是系统还原点与卷影副本（VSS），用于系统还原、文件以前版本恢复。删除影响：删除全部还原点后无法再把系统还原到之前的状态，也无法恢复文件的“以前的版本”；不影响当前系统运行。高风险，需要管理员权限，删除动作执行 vssadmin delete shadows /all /quiet。建议：清理前先确认当前系统状态良好，必要时先在“系统保护”中新建一个还原点。'
-        }
-        'hiberfil' {
-            return '这是休眠文件 C:\hiberfil.sys，大小约为物理内存的 40%–75%，用于休眠与快速启动。直接删除文件会被系统重建，因此本模块通过 powercfg /hibernate off 关闭休眠来移除它。删除影响：关闭后“休眠”功能与“快速启动”不可用，开机可能略慢；以后可用 powercfg /hibernate on 重新开启。高风险，需要管理员权限。建议：笔记本若依赖休眠/快速启动请保留；台式机或不需要休眠时可关闭释放数 GB 空间。'
-        }
-        'dism' {
-            return '这是系统组件存储（WinSxS）清理动作，通过 DISM /Online /Cleanup-Image /StartComponentCleanup 执行，清理被取代的旧系统更新组件。无法提前精确预估可释放大小（需 DISM 分析），通常为数百 MB 到数 GB；执行时间可能长达十几分钟到半小时，期间系统正常使用但磁盘占用较高。删除影响：清理后无法卸载已被取代的旧更新，不影响当前系统；操作安全、微软官方支持。建议：作为独立动作单独执行，适合磁盘长期紧张时使用。'
-        }
+        'temp-user' { '当前登录用户的临时文件目录（%TEMP%，通常位于 AppData\Local\Temp）。软件安装、解压、运行时产生的一次性中转文件都在这里。删除不影响已安装软件和个人文档；占用中的文件会自动跳过，可由系统或软件随时重建。' }
+        'temp-windows' { 'Windows 系统临时目录（C:\Windows\Temp）。系统级安装、更新与运行产生的临时文件，删除只影响临时数据；普通权限下受保护文件会跳过，管理员身份可清得更彻底。' }
+        'thumbnails' { '资源管理器缩略图与图标缓存（thumbcache_*.db、iconcache_*.db、IconCache.db）。删除后浏览文件夹时自动重建，不会删除任何图片或文档；首次打开图片文件夹可能稍慢。' }
+        'dxcache' { 'DirectX 着色器缓存（%LOCALAPPDATA%\D3DSCache）。游戏与 3D 应用的着色器缓存，删除后首次运行会重新编译，可能短暂加载变慢，不影响存档与设置。' }
+        'wer' { 'Windows 错误报告（WER）队列、归档与用户崩溃转储（CrashDumps）。删除不影响系统运行；若近期正在排查软件崩溃，建议先保留。' }
+        'delivery' { '传递优化（Delivery Optimization）下载缓存：Windows 更新与商店下载的安装包分片。清理不影响已安装更新与应用，需要时重新下载；完整统计需要管理员权限。' }
+        'recycle' { '所有固定盘回收站（$Recycle.Bin）。清空后无法从回收站还原，请先确认没有误删文件。' }
+        'browser-cache' { 'Edge、Chrome、QQ浏览器、360浏览器、Firefox、Brave 等浏览器各配置文件下的网页缓存（Cache/CacheData/Code Cache/GPUCache/cache2 等）。仅清缓存，不触碰收藏夹、密码、Cookie、历史与登录状态；建议关闭浏览器后清理。' }
+        'inet-cache' { 'Windows / IE / WinINet 网络临时缓存（INetCache），包括网页与媒体缓存。Cookie 单独存放、不在清理范围，不影响登录状态。' }
+        'store-apps' { 'Microsoft Store 应用的 TempState 与 AC\Temp 临时目录（Packages\*）。只清临时状态文件，不影响应用、账号与已保存数据；占用文件会跳过。' }
+        'wechat' { '微信（4.0 xwechat_files 与旧版 WeChat Files）账号目录下的 cache、temp、log 等缓存与临时文件。不触碰聊天记录、接收文件、图片视频原文件与表情收藏；缩略图会按需重新加载。' }
+        'qq' { 'QQ NT（Documents\Tencent Files）账号目录下的 log、log-cache、wmpf\cache 等日志与小程序运行缓存。不触碰聊天记录、接收文件（File）、照片墙等用户数据。' }
+        'wxwork' { '企业微信（WXWork）目录下的 Cache/Temp/Log 缓存与日志，不触碰文档与聊天文件。' }
+        'dingtalk' { '钉钉（DingTalk）目录下的 Cache/Temp/Log 缓存、临时文件与运行日志，不触碰聊天记录与接收文件。' }
+        'editors' { 'VS Code、Cursor、VSCodium 的 Cache、CachedData、Code Cache、GPUCache 与 logs。删除后首次启动重建缓存，不影响设置、插件与工程文件。' }
+        'teams' { '经典版 Microsoft Teams 的 Cache、Code Cache、GPUCache、blob_storage、logs、tmp。部分版本清理后需要重新登录；聊天数据在云端不受影响。' }
+        'slack' { 'Slack 的 Cache、Code Cache、GPUCache 与 logs，删除后首次启动重新加载，不影响工作区数据。' }
+        'discord' { 'Discord 的 Cache、Code Cache、GPUCache 与 logs，资源重新下载，不影响账号与聊天记录。' }
+        'dev-npm' { 'npm 全局下载缓存（%LOCALAPPDATA%\npm-cache）。清理后 npm install 重新下载，不影响已安装的 node_modules 与项目代码。' }
+        'dev-pip' { 'Python pip 下载缓存（%LOCALAPPDATA%\pip\Cache）。清理后安装包重新下载，不影响已安装环境。' }
+        'dev-yarn' { 'Yarn 包缓存（%LOCALAPPDATA%\Yarn\Cache）。清理后安装依赖重新下载，不影响项目 node_modules。' }
+        'dev-nuget' { 'NuGet v3-cache 为 HTTP 下载缓存（可安全清理）；.nuget\packages 为全局依赖包（谨慎：离线构建失效，需要时自动还原）。' }
+        'dev-maven' { 'Maven 本地仓库（.m2\repository），构建依赖 jar/pom。清理后下次构建重新下载，不删除项目源码。' }
+        'dev-gradle' { 'Gradle 缓存（.gradle\caches），依赖包与构建缓存。清理后首次构建重新下载，不影响项目源码。' }
+        'jetbrains' { 'JetBrains IDE 的 caches、tmp、log（%LOCALAPPDATA%\JetBrains）。清理后首次打开项目重建索引，大项目可能耗时；不影响工程与设置。' }
+        'music-cache' { '网易云音乐、QQ音乐等的播放缓存（加密在线数据）。清理后需重新联网加载；不扫描下载目录，不影响已保存歌曲。' }
+        'office-filecache' { 'Office 上传中心文件缓存（OfficeFileCache），可能含尚未同步的文档临时副本。确认所有文档已同步后再清理，故列为谨慎项。' }
+        'update-cache' { 'Windows 更新下载缓存（SoftwareDistribution\Download）。清理时自动停止并重启 wuauserv，不删除已安装更新；需要管理员权限，建议更新重启后执行。' }
+        'prefetch' { '预读取目录 C:\Windows\Prefetch，记录程序启动轨迹。清理后短期首次启动软件可能略慢，系统自动重建；需要管理员权限。' }
+        'dumps' { '系统崩溃转储 C:\MEMORY.DMP、C:\Windows\Minidump 与用户 CrashDumps。删除不影响系统运行；若要排查蓝屏请先保留；需要管理员权限。' }
+        'logs-old' { 'Windows 组件服务旧日志（Logs\CBS、DISM、Setup、WindowsUpdate.log）。仅丢失历史排障日志，正在写入的会跳过；需要管理员权限。' }
+        'windows-old' { '系统升级后保留的旧 Windows 副本（常达十几 GB），用于约 10 天内回退。删除后无法卸载更新或回退，不可恢复；需要管理员权限。' }
+        'upgrade-temp' { '升级临时目录 $WINDOWS.~BT / $WINDOWS.~WS（系统盘根目录隐藏目录），含安装介质与回退文件。确认系统正常后可清理，删除后不可回退；需要管理员权限。' }
+        'shadow' { '系统还原点与卷影副本（vssadmin）。删除后无法系统还原或恢复“以前的版本”，不可恢复；需要管理员权限，操作删除全部卷影副本。' }
+        'hiberfil' { '休眠文件 C:\hiberfil.sys（约等于物理内存）。通过 powercfg /hibernate off 关闭休眠由系统移除；关闭后休眠与快速启动不可用，可在电源管理重新开启；需要管理员权限。' }
+        'dism' { 'WinSxS 组件存储清理（DISM StartComponentCleanup），扫描不预估大小，耗时数分钟到数十分钟；清理后已安装更新无法卸载，需要管理员权限。' }
     }
     return ''
 }
 
-function New-DcItem([string]$id, [string]$name, [string]$path, [int64]$size, [int]$files,
-        [string]$level, [bool]$needAdmin, [string]$kind, [bool]$available) {
-    return [pscustomobject]@{
-        id        = $id
-        name      = $name
-        path      = $path
-        size      = $size
-        files     = $files
-        level     = $level
-        explain   = (Get-DcExplain $id)
-        needAdmin = $needAdmin
-        kind      = $kind
-        available = $available
+# 叶子目录：用构造函数保持表格紧凑
+function New-DcLeaf([string]$id, [string]$group, [string]$name, [string]$sw, [string]$type,
+        [string]$level, [bool]$admin, [string]$src, [hashtable]$extra, [string]$note) {
+    $h = [ordered]@{
+        id = $id; group = $group; name = $name; sw = $sw; type = $type
+        level = $level; admin = $admin; src = $src; note = $note
+        paths = @(); patterns = @(); names = @(); roots = @(); depth = 0
+        special = ''; stopService = $false
     }
+    if ($null -ne $extra) {
+        foreach ($k in $extra.Keys) { $h[$k] = $extra[$k] }
+    }
+    return [pscustomobject]$h
 }
 
-# ── 扫描入口 ──
-function Invoke-DiskCleanScan {
-    $admin = Test-DcAdmin
-    $list = New-Object System.Collections.ArrayList
+# ── 叶子清单（与 exe BuildLeaves 同构）──
+function Get-DcLeaves {
+    $win = $env:SystemRoot
+    $la = $env:LOCALAPPDATA
+    $ad = $env:APPDATA
+    $pd = $env:ProgramData
+    $up = $env:USERPROFILE
+    $sysDrive = $env:SystemDrive
+    $docs = Join-Path $up 'Documents'
+    $L = New-Object System.Collections.ArrayList
+    function Add-L($leaf) { [void]$script:DcLeavesList.Add($leaf) }
 
-    # 1 用户临时文件
-    $tempPaths = @($env:TEMP)
-    if ($env:TMP -and $env:TMP -ne $env:TEMP) { $tempPaths += $env:TMP }
-    $st = Get-DcMultiStat $tempPaths
-    [void]$list.Add((New-DcItem 'temp-user' '用户临时文件' ($tempPaths -join '；') $st.size $st.files 'safe' $false 'dir' $true))
+    $script:DcLeavesList = New-Object System.Collections.ArrayList
 
-    # 2 Windows 临时文件
-    $winTemp = Join-Path $env:SystemRoot 'Temp'
-    $st = Get-DcDirStat $winTemp
-    [void]$list.Add((New-DcItem 'temp-windows' 'Windows 临时文件' $winTemp $st.size $st.files 'safe' $false 'dir' $true))
+    # 系统基础
+    Add-L (New-DcLeaf 'temp-user' 'temp-user' '用户临时目录 %TEMP% / %TMP%' 'Windows' '临时文件' 'safe' $false 'dirs' @{ paths=@($env:TEMP,$env:TMP) } '软件安装与运行时的一次性中转文件，占用中的会跳过。')
+    Add-L (New-DcLeaf 'temp-windows' 'temp-windows' 'Windows 临时目录 C:\Windows\Temp' 'Windows' '临时文件' 'safe' $false 'dirs' @{ paths=@((Join-Path $win 'Temp')) } '系统级临时文件，受保护文件会跳过。')
+    Add-L (New-DcLeaf 'thumbnails' 'thumbnails' '缩略图 / 图标缓存数据库' 'Windows' '缓存文件' 'safe' $false 'glob' @{ paths=@((Join-Path $la 'Microsoft\Windows\Explorer')); patterns=@('thumbcache_*.db','iconcache*.db') } 'thumbcache_*.db 与 IconCache.db，系统自动重建。')
+    Add-L (New-DcLeaf 'thumbnails-icon' 'thumbnails' '用户目录 IconCache.db' 'Windows' '缓存文件' 'safe' $false 'files' @{ paths=@((Join-Path $la 'IconCache.db')) } '图标缓存主文件。')
+    Add-L (New-DcLeaf 'dxcache' 'dxcache' 'DirectX 着色器缓存 D3DSCache' 'Windows / 游戏' '缓存文件' 'safe' $false 'dirs' @{ paths=@((Join-Path $la 'D3DSCache')) } '游戏着色器缓存，删除后首次启动重新编译。')
+    Add-L (New-DcLeaf 'wer-system' 'wer' '系统错误报告（ProgramData\WER）' 'Windows' '报告文件' 'safe' $false 'dirs' @{ paths=@((Join-Path $pd 'Microsoft\Windows\WER')) } '系统级崩溃报告队列与归档。')
+    Add-L (New-DcLeaf 'wer-user' 'wer' '用户错误报告（AppData\WER）' 'Windows' '报告文件' 'safe' $false 'dirs' @{ paths=@((Join-Path $la 'Microsoft\Windows\WER')) } '当前用户的崩溃报告。')
+    Add-L (New-DcLeaf 'delivery' 'delivery' '传递优化下载缓存' 'Windows Update' '更新安装包' 'safe' $false 'dirs' @{ paths=@((Join-Path $win 'ServiceProfiles\NetworkService\AppData\Local\Microsoft\Windows\DeliveryOptimization\Cache')) } '更新与商店下载分片，完整统计需要管理员权限。')
+    Add-L (New-DcLeaf 'recycle' 'recycle' '各固定盘回收站（$Recycle.Bin）' 'Windows' '回收站' 'safe' $false 'special' @{ special='recycle' } '清空所有盘回收站，不可恢复，请先检查。')
 
-    # 3 缩略图 / 图标缓存
-    $expDir = Join-Path $env:LOCALAPPDATA 'Microsoft\Windows\Explorer'
-    $thumbSize = [int64]0; $thumbFiles = 0
-    if (Test-Path -LiteralPath $expDir) {
-        foreach ($pat in @('thumbcache_*.db', 'iconcache_*.db')) {
+    # 浏览器
+    $browsers = @(
+        @('edge','Edge', (Join-Path $la 'Microsoft\Edge\User Data')),
+        @('chrome','Chrome', (Join-Path $la 'Google\Chrome\User Data')),
+        @('qq','QQ浏览器', (Join-Path $la 'Tencent\QQBrowser\User Data')),
+        @('360','360浏览器', (Join-Path $la '360Chrome\Chrome\User Data')),
+        @('360x','360极速浏览器X', (Join-Path $la '360ChromeX\Chrome\User Data')),
+        @('brave','Brave', (Join-Path $la 'BraveSoftware\Brave-Browser\User Data'))
+    )
+    foreach ($b in $browsers) {
+        Add-L (New-DcLeaf ("browser-" + $b[0]) 'browser-cache' ($b[1] + ' 缓存（Cache / Code Cache / GPUCache 等）') $b[1] '缓存文件' 'safe' $false 'chromium' @{ paths=@($b[2]) } '仅清理各 Profile 下的 Cache、CacheData、Code Cache、GPUCache；不触碰书签、密码、Cookie。')
+    }
+    $ff = Join-Path $la 'Mozilla\Firefox\Profiles'
+    Add-L (New-DcLeaf 'browser-firefox' 'browser-cache' 'Firefox 缓存（cache2 / startupCache / shader-cache）' 'Firefox' '缓存文件' 'safe' $false 'wild' @{ paths=@((Join-Path $ff '*\cache2'),(Join-Path $ff '*\startupCache'),(Join-Path $ff '*\shader-cache')) } 'Firefox 磁盘缓存与着色器缓存。')
+
+    # INetCache / 商店应用
+    Add-L (New-DcLeaf 'inet-cache' 'inet-cache' 'IE / WinINet 网络缓存 INetCache' 'Windows' '缓存文件' 'safe' $false 'dirs' @{ paths=@((Join-Path $la 'Microsoft\Windows\INetCache')) } '网页与媒体临时缓存，不影响 Cookie 与登录。')
+    Add-L (New-DcLeaf 'store-tempstate' 'store-apps' '商店应用 TempState 临时状态' 'Microsoft Store 应用' '临时文件' 'safe' $false 'discover' @{ roots=@((Join-Path $la 'Packages')); names=@('TempState'); depth=2 } '各商店应用的 TempState 目录。')
+    Add-L (New-DcLeaf 'store-ac-temp' 'store-apps' '商店应用 AC\Temp 临时目录' 'Microsoft Store 应用' '临时文件' 'safe' $false 'wild' @{ paths=@((Join-Path $la 'Packages\*\AC\Temp')) } '应用访问令牌目录下的临时文件。')
+
+    # 微信 / QQ / 企业微信 / 钉钉
+    $wxRoots = @((Join-Path $docs 'xwechat_files'), (Join-Path $docs 'WeChat Files'))
+    Add-L (New-DcLeaf 'wechat-cache' 'wechat' '微信 cache 缓存目录' '微信' '缓存文件' 'safe' $false 'discover' @{ roots=$wxRoots; names=@('cache','Cache'); depth=5 } '微信账号 cache 缓存（4.0 与旧版均覆盖）；不含聊天文件。')
+    Add-L (New-DcLeaf 'wechat-temp' 'wechat' '微信 temp 临时目录' '微信' '临时文件' 'safe' $false 'discover' @{ roots=$wxRoots; names=@('temp','Temp'); depth=5 } '微信运行临时文件。')
+    Add-L (New-DcLeaf 'wechat-log' 'wechat' '微信日志目录' '微信' '日志文件' 'safe' $false 'discover' @{ roots=$wxRoots; names=@('log','logs','Log','Logs'); depth=5 } '微信运行日志，不影响聊天记录。')
+    Add-L (New-DcLeaf 'qq-log' 'qq' 'QQ NT 日志（log / log-cache）' 'QQ / TIM' '日志文件' 'safe' $false 'discover' @{ roots=@((Join-Path $docs 'Tencent Files')); names=@('log','logs','log-cache','Log','Logs'); depth=5 } 'QQ NT 运行日志与日志缓存。')
+    Add-L (New-DcLeaf 'qq-cache' 'qq' 'QQ 小程序/运行缓存（wmpf\cache 等）' 'QQ / TIM' '缓存文件' 'safe' $false 'discover' @{ roots=@((Join-Path $docs 'Tencent Files')); names=@('cache','Cache'); depth=5 } 'QQ 小程序运行框架缓存；不触碰 File 与 PhotoWall。')
+    Add-L (New-DcLeaf 'wxwork-cache' 'wxwork' '企业微信 Cache / Temp / Log' '企业微信' '缓存文件' 'safe' $false 'discover' @{ roots=@((Join-Path $docs 'WXWork')); names=@('Cache','cache','Temp','temp','Log','log'); depth=5 } '企业微信缓存、临时文件与日志。')
+    Add-L (New-DcLeaf 'dingtalk-cache' 'dingtalk' '钉钉 Cache / Temp / Log' '钉钉' '缓存文件' 'safe' $false 'discover' @{ roots=@((Join-Path $docs 'DingTalk'),(Join-Path $ad 'DingTalk'),(Join-Path $la 'DingTalk')); names=@('Cache','cache','Temp','temp','Log','log'); depth=5 } '钉钉缓存、临时文件与日志。')
+
+    # 编辑器
+    foreach ($ed in @(@('vscode','VS Code','Code'), @('cursor','Cursor','Cursor'), @('vscodium','VSCodium','VSCodium'))) {
+        $root = Join-Path $ad $ed[2]
+        Add-L (New-DcLeaf ("editor-" + $ed[0] + "-cache") 'editors' ($ed[1] + ' 缓存（Cache/CachedData/Code Cache/GPUCache）') $ed[1] '缓存文件' 'safe' $false 'dirs' @{ paths=@((Join-Path $root 'Cache'),(Join-Path $root 'CachedData'),(Join-Path $root 'Code Cache'),(Join-Path $root 'GPUCache')) } '编辑器网页/编译缓存，自动重建。')
+        Add-L (New-DcLeaf ("editor-" + $ed[0] + "-log") 'editors' ($ed[1] + ' 日志（logs）') $ed[1] '日志文件' 'safe' $false 'dirs' @{ paths=@((Join-Path $root 'logs')) } '编辑器运行日志。')
+    }
+
+    # Teams / Slack / Discord
+    $teams = Join-Path $ad 'Microsoft\Teams'
+    Add-L (New-DcLeaf 'teams-cache' 'teams' 'Teams 缓存（Cache/Code Cache/GPUCache/blob_storage）' 'Microsoft Teams' '缓存文件' 'safe' $false 'dirs' @{ paths=@((Join-Path $teams 'Cache'),(Join-Path $teams 'Code Cache'),(Join-Path $teams 'GPUCache'),(Join-Path $teams 'blob_storage')) } '经典版 Teams 网页缓存。')
+    Add-L (New-DcLeaf 'teams-log' 'teams' 'Teams 日志与临时目录（logs/tmp）' 'Microsoft Teams' '日志文件' 'safe' $false 'dirs' @{ paths=@((Join-Path $teams 'logs'),(Join-Path $teams 'tmp')) } 'Teams 运行日志与临时文件。')
+    $slack = Join-Path $ad 'Slack'
+    Add-L (New-DcLeaf 'slack-cache' 'slack' 'Slack 缓存（Cache/Code Cache/GPUCache）' 'Slack' '缓存文件' 'safe' $false 'dirs' @{ paths=@((Join-Path $slack 'Cache'),(Join-Path $slack 'Code Cache'),(Join-Path $slack 'GPUCache')) } 'Slack 资源缓存。')
+    Add-L (New-DcLeaf 'slack-log' 'slack' 'Slack 日志（logs）' 'Slack' '日志文件' 'safe' $false 'dirs' @{ paths=@((Join-Path $slack 'logs')) } 'Slack 运行日志。')
+    $discord = Join-Path $ad 'discord'
+    Add-L (New-DcLeaf 'discord-cache' 'discord' 'Discord 缓存（Cache/Code Cache/GPUCache）' 'Discord' '缓存文件' 'safe' $false 'dirs' @{ paths=@((Join-Path $discord 'Cache'),(Join-Path $discord 'Code Cache'),(Join-Path $discord 'GPUCache')) } 'Discord 资源缓存。')
+    Add-L (New-DcLeaf 'discord-log' 'discord' 'Discord 日志（logs）' 'Discord' '日志文件' 'safe' $false 'dirs' @{ paths=@((Join-Path $discord 'logs')) } 'Discord 运行日志。')
+
+    # 开发工具
+    Add-L (New-DcLeaf 'dev-npm' 'dev-npm' 'npm-cache 下载缓存' 'npm' '缓存文件' 'safe' $false 'dirs' @{ paths=@((Join-Path $la 'npm-cache')) } 'npm 包下载缓存，可安全清理。')
+    Add-L (New-DcLeaf 'dev-pip' 'dev-pip' 'pip Cache 下载缓存' 'Python pip' '缓存文件' 'safe' $false 'dirs' @{ paths=@((Join-Path $la 'pip\Cache')) } 'pip 安装包缓存。')
+    Add-L (New-DcLeaf 'dev-yarn' 'dev-yarn' 'Yarn Cache 包缓存' 'Yarn' '缓存文件' 'safe' $false 'dirs' @{ paths=@((Join-Path $la 'Yarn\Cache')) } 'Yarn 包缓存。')
+    Add-L (New-DcLeaf 'nuget-v3' 'dev-nuget' 'NuGet HTTP 缓存（v3-cache）' 'NuGet' '缓存文件' 'safe' $false 'dirs' @{ paths=@((Join-Path $la 'NuGet\v3-cache')) } 'NuGet HTTP 下载缓存，可安全清理。')
+    Add-L (New-DcLeaf 'nuget-packages' 'dev-nuget' '全局依赖包 .nuget\packages' 'NuGet' '数据文件' 'warn' $false 'dirs' @{ paths=@((Join-Path $up '.nuget\packages')) } '全局 NuGet 包；离线构建会失效，需要时自动还原。')
+    Add-L (New-DcLeaf 'dev-maven' 'dev-maven' 'Maven 本地仓库 .m2\repository' 'Maven' '数据文件' 'warn' $false 'dirs' @{ paths=@((Join-Path $up '.m2\repository')) } '构建依赖仓库，清理后重新下载。')
+    Add-L (New-DcLeaf 'dev-gradle' 'dev-gradle' 'Gradle caches 构建缓存' 'Gradle' '缓存文件' 'warn' $false 'dirs' @{ paths=@((Join-Path $up '.gradle\caches')) } '依赖与构建缓存，清理后首次构建较慢。')
+    Add-L (New-DcLeaf 'jetbrains-cache' 'jetbrains' 'IDE caches / tmp 缓存' 'JetBrains IDE' '缓存文件' 'safe' $false 'discover' @{ roots=@((Join-Path $la 'JetBrains')); names=@('caches','tmp'); depth=2 } '各版本 IDE 的 caches/tmp，重建索引需要时间。')
+    Add-L (New-DcLeaf 'jetbrains-log' 'jetbrains' 'IDE log 日志' 'JetBrains IDE' '日志文件' 'safe' $false 'discover' @{ roots=@((Join-Path $la 'JetBrains')); names=@('log','logs'); depth=2 } 'IDE 运行日志。')
+    Add-L (New-DcLeaf 'music-cache' 'music-cache' '音乐播放缓存（网易云/QQ音乐）' '音乐软件' '缓存文件' 'warn' $false 'discover' @{ roots=@((Join-Path $la 'NetEase\CloudMusic'),(Join-Path $la 'Tencent\QQMusic')); names=@('Cache','cache'); depth=3 } '在线播放缓存，清理后需重新联网加载；不影响下载歌曲。')
+    Add-L (New-DcLeaf 'office-filecache' 'office-filecache' 'Office 上传中心文件缓存' 'Microsoft Office' '数据文件' 'warn' $false 'dirs' @{ paths=@((Join-Path $la 'Microsoft\Office\16.0\OfficeFileCache')) } '可能含未同步文档副本，确认同步后再清理。')
+
+    # 系统项
+    Add-L (New-DcLeaf 'update-cache' 'update-cache' 'SoftwareDistribution\Download 更新安装包' 'Windows Update' '更新安装包' 'warn' $true 'dirs' @{ paths=@((Join-Path $win 'SoftwareDistribution\Download')); stopService=$true } '清理时自动停止并重启 wuauserv。')
+    Add-L (New-DcLeaf 'prefetch' 'prefetch' 'Prefetch 预读取文件' 'Windows' '系统文件' 'warn' $true 'rootfiles' @{ paths=@((Join-Path $win 'Prefetch')) } '仅删除目录根下文件，子目录保留。')
+    Add-L (New-DcLeaf 'dumps-mem' 'dumps' '完整内存转储 MEMORY.DMP' 'Windows' '崩溃转储' 'warn' $true 'files' @{ paths=@((Join-Path $sysDrive 'MEMORY.DMP')) } '蓝屏完整内核转储，常达数 GB。')
+    Add-L (New-DcLeaf 'dumps-mini' 'dumps' '小型转储 Minidump' 'Windows' '崩溃转储' 'warn' $true 'dirs' @{ paths=@((Join-Path $win 'Minidump')) } '蓝屏小型转储文件。')
+    Add-L (New-DcLeaf 'dumps-user' 'dumps' '用户崩溃转储 CrashDumps' '应用程序' '崩溃转储' 'warn' $false 'dirs' @{ paths=@((Join-Path $la 'CrashDumps')) } '应用程序崩溃转储（.dmp）。')
+    Add-L (New-DcLeaf 'logs-cbs' 'logs-old' 'CBS 组件服务日志' 'Windows' '日志文件' 'warn' $true 'dirs' @{ paths=@((Join-Path $win 'Logs\CBS')) } '组件更新与修复日志。')
+    Add-L (New-DcLeaf 'logs-dism' 'logs-old' 'DISM 日志' 'Windows' '日志文件' 'warn' $true 'dirs' @{ paths=@((Join-Path $win 'Logs\DISM')) } 'DISM 操作日志。')
+    Add-L (New-DcLeaf 'logs-setup' 'logs-old' 'Setup 安装日志' 'Windows' '日志文件' 'warn' $true 'dirs' @{ paths=@((Join-Path $win 'Logs\Setup')) } '系统安装/升级日志。')
+    Add-L (New-DcLeaf 'logs-windowsupdate' 'logs-old' 'WindowsUpdate.log' 'Windows' '日志文件' 'warn' $true 'files' @{ paths=@((Join-Path $win 'WindowsUpdate.log')) } 'Windows Update 客户端日志。')
+    Add-L (New-DcLeaf 'windows-old' 'windows-old' '旧系统目录 Windows.old' 'Windows' '旧系统文件' 'danger' $true 'tree' @{ paths=@((Join-Path $sysDrive 'Windows.old')) } '整目录删除，不可恢复；建议用 cleanmgr。')
+    Add-L (New-DcLeaf 'upgrade-bt' 'upgrade-temp' '$WINDOWS.~BT 升级临时目录' 'Windows' '升级临时文件' 'danger' $true 'tree' @{ paths=@((Join-Path $sysDrive '$WINDOWS.~BT')) } '升级安装介质与回退文件。')
+    Add-L (New-DcLeaf 'upgrade-ws' 'upgrade-temp' '$WINDOWS.~WS 升级临时目录' 'Windows' '升级临时文件' 'danger' $true 'tree' @{ paths=@((Join-Path $sysDrive '$WINDOWS.~WS')) } '升级工作目录。')
+    Add-L (New-DcLeaf 'shadow' 'shadow' '全部卷影副本 / 系统还原点' 'Windows' '系统还原' 'danger' $true 'special' @{ special='shadow' } 'vssadmin delete shadows /all，删除全部还原点。')
+    Add-L (New-DcLeaf 'hiberfil' 'hiberfil' '休眠文件（powercfg /hibernate off）' 'Windows' '休眠文件' 'danger' $true 'special' @{ special='hiberfil' } '关闭休眠由系统移除 hiberfil.sys。')
+    Add-L (New-DcLeaf 'dism' 'dism' 'DISM 组件存储清理' 'Windows' '系统组件' 'warn' $true 'special' @{ special='dism' } 'StartComponentCleanup，耗时较长。')
+
+    return @($script:DcLeavesList)
+}
+
+# 全部合法 id（组 + 叶子），供接口白名单
+function Get-DcCatalogIds {
+    $ids = New-Object System.Collections.ArrayList
+    foreach ($g in (Get-DcGroups)) { [void]$ids.Add($g.id) }
+    foreach ($lf in (Get-DcLeaves)) { [void]$ids.Add($lf.id) }
+    return @($ids)
+}
+
+# ── 目标解析 ──
+
+function Find-DcDirs([string]$root, [string[]]$names, [int]$maxDepth) {
+    $found = New-Object System.Collections.ArrayList
+    if (-not (Test-Path -LiteralPath $root)) { return @() }
+    $stack = New-Object System.Collections.Stack
+    $stack.Push(@{ path = $root; depth = 0 })
+    while ($stack.Count -gt 0) {
+        $cur = $stack.Pop()
+        $dir = [string]$cur.path; $depth = [int]$cur.depth
+        if ($depth -gt $maxDepth) { continue }
+        $subs = @()
+        try { $subs = @(Get-ChildItem -LiteralPath $dir -Directory -Force -ErrorAction SilentlyContinue) } catch { }
+        foreach ($d in $subs) {
             try {
-                $fs = @(Get-ChildItem -LiteralPath $expDir -Filter $pat -File -Force -ErrorAction SilentlyContinue)
-                foreach ($f in $fs) { $thumbSize += [int64]$f.Length; $thumbFiles++ }
-            } catch { }
+                if (($d.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { continue }
+            } catch { continue }
+            $match = $false
+            foreach ($n in $names) { if ($d.Name -ieq $n) { $match = $true; break } }
+            if ($match) { [void]$found.Add($d.FullName) }
+            elseif ($depth + 1 -lt $maxDepth) { $stack.Push(@{ path = $d.FullName; depth = ($depth + 1) }) }
         }
     }
-    $iconDb = Join-Path $env:LOCALAPPDATA 'IconCache.db'
-    $ist = Get-DcFileStat $iconDb
-    $thumbSize += $ist.size; $thumbFiles += $ist.files
-    [void]$list.Add((New-DcItem 'thumbnails' '缩略图与图标缓存' ($expDir + '（thumbcache/iconcache）；' + $iconDb) $thumbSize $thumbFiles 'safe' $false 'dir' $true))
+    return @($found)
+}
 
-    # 4 DirectX 着色器缓存
-    $dxc = Join-Path $env:LOCALAPPDATA 'D3DSCache'
-    $st = Get-DcDirStat $dxc
-    [void]$list.Add((New-DcItem 'dxcache' 'DirectX 着色器缓存' $dxc $st.size $st.files 'safe' $false 'dir' $true))
+function Get-DcChromiumTargets([string]$root) {
+    $targets = New-Object System.Collections.ArrayList
+    if (-not (Test-Path -LiteralPath $root)) { return @() }
+    $profs = @()
+    try { $profs = @(Get-ChildItem -LiteralPath $root -Directory -Force -ErrorAction SilentlyContinue) } catch { }
+    foreach ($p in $profs) {
+        if ($p.Name -ne 'Default' -and $p.Name -notlike 'Profile *') { continue }
+        foreach ($cn in @('Cache','CacheData','Code Cache','GPUCache')) {
+            $cp = Join-Path $p.FullName $cn
+            if (Test-Path -LiteralPath $cp) { [void]$targets.Add($cp) }
+        }
+    }
+    return @($targets)
+}
 
-    # 5 Windows 错误报告
-    $werPaths = @(
-        (Join-Path $env:ProgramData 'Microsoft\Windows\WER'),
-        (Join-Path $env:LOCALAPPDATA 'Microsoft\Windows\WER')
-    )
-    $st = Get-DcMultiStat $werPaths
-    [void]$list.Add((New-DcItem 'wer' 'Windows 错误报告' ($werPaths -join '；') $st.size $st.files 'safe' $false 'dir' $true))
+# 返回 target 数组：@{ path; mode }，mode=dirs/rootfiles/files/tree/special
+function Get-DcLeafTargets($leaf) {
+    $targets = New-Object System.Collections.ArrayList
+    switch ($leaf.src) {
+        'dirs' {
+            foreach ($p in @($leaf.paths)) {
+                if ($p -and (Test-Path -LiteralPath $p)) { [void]$targets.Add(@{ path = $p; mode = 'dirs' }) }
+            }
+        }
+        'wild' {
+            foreach ($p in @($leaf.paths)) {
+                $dir = Split-Path -Path $p -Parent
+                $filter = Split-Path -Path $p -Leaf
+                if ($dir -and (Test-Path -LiteralPath $dir)) {
+                    try {
+                        foreach ($h in @(Get-ChildItem -LiteralPath $dir -Directory -Filter $filter -Force -ErrorAction SilentlyContinue)) {
+                            [void]$targets.Add(@{ path = $h.FullName; mode = 'dirs' })
+                        }
+                    } catch { }
+                } elseif (Test-Path -LiteralPath $p) {
+                    [void]$targets.Add(@{ path = $p; mode = 'dirs' })
+                }
+            }
+        }
+        'rootfiles' {
+            foreach ($p in @($leaf.paths)) {
+                if ($p -and (Test-Path -LiteralPath $p)) { [void]$targets.Add(@{ path = $p; mode = 'rootfiles' }) }
+            }
+        }
+        'glob' {
+            $dir = @($leaf.paths | Select-Object -First 1)[0]
+            if ($dir -and (Test-Path -LiteralPath $dir)) {
+                foreach ($pat in @($leaf.patterns)) {
+                    try {
+                        foreach ($f in @(Get-ChildItem -LiteralPath $dir -File -Filter $pat -Force -ErrorAction SilentlyContinue)) {
+                            [void]$targets.Add(@{ path = $f.FullName; mode = 'files' })
+                        }
+                    } catch { }
+                }
+            }
+        }
+        'files' {
+            foreach ($p in @($leaf.paths)) {
+                if ($p -and (Test-Path -LiteralPath $p -PathType Leaf)) { [void]$targets.Add(@{ path = $p; mode = 'files' }) }
+            }
+        }
+        'tree' {
+            foreach ($p in @($leaf.paths)) {
+                if ($p -and (Test-Path -LiteralPath $p)) { [void]$targets.Add(@{ path = $p; mode = 'tree' }) }
+            }
+        }
+        'discover' {
+            foreach ($root in @($leaf.roots)) {
+                foreach ($d in (Find-DcDirs $root @($leaf.names) ([int]$leaf.depth))) {
+                    [void]$targets.Add(@{ path = $d; mode = 'dirs' })
+                }
+            }
+        }
+        'chromium' {
+            foreach ($root in @($leaf.paths)) {
+                foreach ($d in (Get-DcChromiumTargets $root)) {
+                    [void]$targets.Add(@{ path = $d; mode = 'dirs' })
+                }
+            }
+        }
+        'special' {
+            [void]$targets.Add(@{ path = ''; mode = 'special' })
+        }
+    }
+    # 同一路径去重（TEMP/TMP 可能相同，避免重复统计与删除）
+    $seenPath = @{}
+    $uniq = New-Object System.Collections.ArrayList
+    foreach ($t in $targets) {
+        $key = ([string]$t.path).TrimEnd('\').ToLowerInvariant()
+        if ($seenPath.ContainsKey($key)) { continue }
+        $seenPath[$key] = $true
+        [void]$uniq.Add($t)
+    }
+    return @($uniq)
+}
 
-    # 6 传递优化缓存
-    $doCache = Join-Path $env:SystemRoot 'ServiceProfiles\NetworkService\AppData\Local\Microsoft\Windows\DeliveryOptimization\Cache'
-    $st = Get-DcDirStat $doCache
-    [void]$list.Add((New-DcItem 'delivery' '传递优化缓存' $doCache $st.size $st.files 'safe' $false 'dir' $true))
+# ── 扫描入口：组（聚合叶子）──
 
-    # 7 回收站
-    $rbPaths = Get-DcRecycleRoots
-    $st = Get-DcMultiStat $rbPaths
-    [void]$list.Add((New-DcItem 'recycle' '回收站' (($rbPaths | ForEach-Object { $_ }) -join '；') $st.size $st.files 'safe' $false 'recycle' $true))
+function Invoke-DiskCleanScan {
+    $admin = Test-DcAdmin
+    $groups = Get-DcGroups
+    $leaves = Get-DcLeaves
+    $leafByGroup = @{}
+    foreach ($lf in $leaves) {
+        if (-not $leafByGroup.ContainsKey($lf.group)) { $leafByGroup[$lf.group] = New-Object System.Collections.ArrayList }
+        [void]$leafByGroup[$lf.group].Add($lf)
+    }
 
-    # 8 浏览器缓存（仅指定子目录）
-    $browserPaths = Get-DcBrowserCachePaths
-    $st = Get-DcMultiStat $browserPaths
-    $browserPathText = 'Edge/Chrome 各配置文件下的 Cache / CacheData / Code Cache / GPUCache'
-    [void]$list.Add((New-DcItem 'browser-cache' 'Edge / Chrome 缓存' $browserPathText $st.size $st.files 'safe' $false 'dir' $true))
+    $win = $env:SystemRoot
+    $sysDrive = $env:SystemDrive
+    $la = $env:LOCALAPPDATA
+    $pd = $env:ProgramData
 
-    # 9 Windows 更新下载缓存
-    $wuCache = Join-Path $env:SystemRoot 'SoftwareDistribution\Download'
-    $st = Get-DcDirStat $wuCache
-    [void]$list.Add((New-DcItem 'update-cache' 'Windows 更新下载缓存' $wuCache $st.size $st.files 'warn' $true 'dir' $true))
-
-    # 10 Prefetch
-    $prefetch = Join-Path $env:SystemRoot 'Prefetch'
-    $st = Get-DcDirStat $prefetch
-    [void]$list.Add((New-DcItem 'prefetch' 'Prefetch 预读取' $prefetch $st.size $st.files 'warn' $true 'dir' $true))
-
-    # 11 内存转储
-    $memDmp = Join-Path $env:SystemRoot 'MEMORY.DMP'
-    $miniDir = Join-Path $env:SystemRoot 'Minidump'
-    $dmpSize = [int64]0; $dmpFiles = 0
-    $m1 = Get-DcFileStat $memDmp; $dmpSize += $m1.size; $dmpFiles += $m1.files
-    $m2 = Get-DcDirStat $miniDir; $dmpSize += $m2.size; $dmpFiles += $m2.files
-    [void]$list.Add((New-DcItem 'dumps' '内存转储文件' ($memDmp + '；' + $miniDir + '\*.dmp') $dmpSize $dmpFiles 'warn' $true 'dir' $true))
-
-    # 12 旧系统日志
-    $cbsDir = Join-Path $env:SystemRoot 'Logs\CBS'
-    $winUpdateLog = Join-Path $env:SystemRoot 'WindowsUpdate.log'
-    $logsSize = [int64]0; $logsFiles = 0
-    $l1 = Get-DcDirStat $cbsDir; $logsSize += $l1.size; $logsFiles += $l1.files
-    $l2 = Get-DcFileStat $winUpdateLog; $logsSize += $l2.size; $logsFiles += $l2.files
-    [void]$list.Add((New-DcItem 'logs-old' '旧系统日志（CBS / WindowsUpdate）' ($cbsDir + '；' + $winUpdateLog) $logsSize $logsFiles 'warn' $true 'dir' $true))
-
-    # 13 Windows.old
-    $oldDir = Join-Path $env:SystemDrive 'Windows.old'
-    $st = Get-DcDirStat $oldDir
-    [void]$list.Add((New-DcItem 'windows-old' 'Windows.old 旧系统' $oldDir $st.size $st.files 'danger' $true 'windowsold' $true))
-
-    # 14 系统还原点 / 卷影副本
-    $shadowCount = 0; $shadowUsed = [int64]0; $shadowAvailable = $true
-    if (-not $admin) {
-        $shadowAvailable = $false
-    } else {
+    # 卷影副本数量（仅管理员）
+    $shadowCount = 0
+    $shadowUsed = [int64]0
+    if ($admin) {
         try {
             $sr = Invoke-DiskNative 'vssadmin.exe' 'list shadows' 30000
             if ($sr.code -eq 0) {
-                # 兼容中英文输出：Shadow Copy ID / 卷影副本 ID
                 $shadowCount = ([regex]::Matches($sr.text, '(?:Shadow Copy ID|卷影副本\s*ID)\s*[:：]')).Count
             }
             $ss = Invoke-DiskNative 'vssadmin.exe' 'list shadowstorage' 30000
@@ -324,33 +503,114 @@ function Invoke-DiskCleanScan {
                 $mm = [regex]::Match($ss.text, '(?:Used Shadow Copy Storage space|已用卷影(?:副本|复制)存储空间|已使用卷影(?:副本|复制)存储空间)\s*[:：]\s*([0-9]+(?:\.[0-9]+)?\s*[KMGTP]?B)', 'IgnoreCase')
                 if ($mm.Success) { $shadowUsed = Parse-DcSizeText $mm.Groups[1].Value }
             }
-        } catch { $shadowAvailable = $false }
+        } catch { }
     }
-    $shadowPath = 'vssadmin list shadows（系统还原点 / 卷影副本，跨盘统计）'
-    [void]$list.Add((New-DcItem 'shadow' '系统还原点 / 卷影副本' $shadowPath $shadowUsed $shadowCount 'danger' $true 'shadow' $shadowAvailable))
 
-    # 15 休眠文件
-    $hiber = Join-Path $env:SystemDrive 'hiberfil.sys'
-    $hst = Get-DcFileStat $hiber
-    [void]$list.Add((New-DcItem 'hiberfil' '休眠文件 hiberfil.sys' $hiber $hst.size $hst.files 'danger' $true 'hiberfil' $hst.files -gt 0))
+    $list = New-Object System.Collections.ArrayList
 
-    # 16 DISM 组件存储清理（非目录扫描，大小无法预估）
-    [void]$list.Add((New-DcItem 'dism' '系统组件存储清理（DISM）' 'Dism.exe /Online /Cleanup-Image /StartComponentCleanup' 0 0 'warn' $true 'dism' $true))
+    foreach ($g in $groups) {
+        $children = New-Object System.Collections.ArrayList
+        $gSize = [int64]0; $gFiles = 0; $gLevel = $g.level; $gAdmin = $false
+        $paths = New-Object System.Collections.Generic.List[string]
 
-    # 枚举输出，调用方用 @() 收集；不要用逗号包裹（否则 JSON 会多一层数组）
-    return $list
+        foreach ($lf in @($leafByGroup[$g.id])) {
+            $targets = Get-DcLeafTargets $lf
+            $cSize = [int64]0; $cFiles = 0; $available = $true; $pathParts = @()
+
+            if ($lf.src -eq 'special') {
+                switch ($lf.special) {
+                    'shadow' {
+                        $cFiles = $shadowCount
+                        $cSize = $shadowUsed
+                        $pathParts = @('vssadmin list shadows（系统还原点 / 卷影副本，跨盘统计）')
+                        $available = ($admin -and $shadowCount -gt 0)
+                    }
+                    'hiberfil' {
+                        $h = Join-Path $sysDrive 'hiberfil.sys'
+                        $st = Get-DcFileStat $h
+                        $cSize = $st.size; $cFiles = $st.files
+                        $pathParts = @($h)
+                        $available = ($cFiles -gt 0)
+                    }
+                    'recycle' {
+                        $rb = Get-DcRecycleRoots
+                        $st = Get-DcMultiStat $rb
+                        $cSize = $st.size; $cFiles = $st.files
+                        $pathParts = @('所有固定盘的 \$Recycle.Bin')
+                    }
+                    'dism' {
+                        $pathParts = @('Dism.exe /Online /Cleanup-Image /StartComponentCleanup')
+                    }
+                }
+            } else {
+                foreach ($t in $targets) {
+                    if ($t.mode -eq 'files') {
+                        $st = Get-DcFileStat $t.path
+                    } elseif ($t.mode -eq 'rootfiles') {
+                        $st = Get-DcRootFileStat $t.path
+                    } else {
+                        $st = Get-DcDirStat $t.path
+                    }
+                    $cSize += $st.size
+                    $cFiles += $st.files
+                    if ($pathParts.Count -lt 6 -and $t.path) { $pathParts += $t.path }
+                }
+                if ($targets.Count -eq 0) { $available = $false }
+            }
+
+            $child = [pscustomobject]@{
+                id        = $lf.id
+                name      = $lf.name
+                software  = $lf.sw
+                ftype     = $lf.type
+                path      = ($pathParts -join '；')
+                note      = $lf.note
+                size      = $cSize
+                files     = $cFiles
+                level     = $lf.level
+                needAdmin = [bool]$lf.admin
+                available = $available
+            }
+            [void]$children.Add($child)
+            $gSize += $cSize; $gFiles += $cFiles
+            if ($lf.level -eq 'danger') { $gLevel = 'danger' }
+            elseif ($lf.level -eq 'warn' -and $gLevel -ne 'danger') { $gLevel = 'warn' }
+            if ($lf.admin) { $gAdmin = $true }
+            foreach ($pp in $pathParts) {
+                if ($paths.Count -ge 3) { break }
+                if ($pp -and -not $paths.Contains($pp)) { [void]$paths.Add($pp) }
+            }
+        }
+
+        $item = [pscustomobject]@{
+            id        = $g.id
+            name      = $g.name
+            path      = ($paths -join '；')
+            size      = $gSize
+            files     = $gFiles
+            level     = $gLevel
+            explain   = (Get-DcGroupExplain $g.id)
+            needAdmin = $gAdmin
+            kind      = $g.kind
+            available = $true
+            children  = @($children)
+        }
+        [void]$list.Add($item)
+    }
+
+    return @($list)
 }
 
 # ── 删除实现 ──
 
-# 删除目录内容但保留根目录；返回 deleted/skipped/failed
+# 删除目录内容但保留根目录
 function Remove-DcDirContents([string]$path) {
     $deleted = 0; $skipped = 0; $failed = 0
     if ([string]::IsNullOrWhiteSpace($path) -or -not (Test-Path -LiteralPath $path)) {
         return [pscustomobject]@{ deleted = 0; skipped = 0; failed = 0 }
     }
     $files = @()
-    try { $files = @(Get-ChildItem -LiteralPath $path -Recurse -File -Force -ErrorAction SilentlyContinue) } catch { }
+    try { $files = @(Get-ChildItem -LiteralPath $path -Recurse -File -Force -ErrorAction SilentlyContinue -Attributes !ReparsePoint) } catch { }
     foreach ($f in $files) {
         try {
             Remove-Item -LiteralPath $f.FullName -Force -ErrorAction Stop
@@ -364,9 +624,8 @@ function Remove-DcDirContents([string]$path) {
             }
         }
     }
-    # 删除已清空的子目录（从最深层开始）
     try {
-        $dirs = @(Get-ChildItem -LiteralPath $path -Directory -Recurse -Force -ErrorAction SilentlyContinue |
+        $dirs = @(Get-ChildItem -LiteralPath $path -Directory -Recurse -Force -ErrorAction SilentlyContinue -Attributes !ReparsePoint |
             Sort-Object -Property FullName -Descending)
         foreach ($d in $dirs) {
             try { Remove-Item -LiteralPath $d.FullName -Force -Recurse -ErrorAction Stop } catch { }
@@ -375,7 +634,21 @@ function Remove-DcDirContents([string]$path) {
     return [pscustomobject]@{ deleted = $deleted; skipped = $skipped; failed = $failed }
 }
 
-# 整棵目录删除（Windows.old）：优先用 Worker 进程已有的 Remove-TreeFast，否则 robocopy 镜像兜底
+# 仅删除目录根下文件（Prefetch）
+function Remove-DcRootFiles([string]$path) {
+    $deleted = 0; $skipped = 0; $failed = 0
+    if (-not (Test-Path -LiteralPath $path)) { return [pscustomobject]@{ deleted = 0; skipped = 0; failed = 0 } }
+    try {
+        $files = @(Get-ChildItem -LiteralPath $path -File -Force -ErrorAction SilentlyContinue)
+        foreach ($f in $files) {
+            try { Remove-Item -LiteralPath $f.FullName -Force -ErrorAction Stop; $deleted++ }
+            catch { $skipped++ }
+        }
+    } catch { }
+    return [pscustomobject]@{ deleted = $deleted; skipped = $skipped; failed = $failed }
+}
+
+# 整棵目录删除（Windows.old / 升级临时目录）：优先 Remove-TreeFast，否则 robocopy 镜像兜底
 function Remove-DcTree([string]$path) {
     if ([string]::IsNullOrWhiteSpace($path) -or -not (Test-Path -LiteralPath $path)) { return }
     if (Get-Command Remove-TreeFast -CommandType Function -ErrorAction SilentlyContinue) {
@@ -403,7 +676,7 @@ function Remove-DcTree([string]$path) {
     }
 }
 
-# 清空回收站（SHEmptyRecycleBin；失败回退 Clear-RecycleBin）
+# 清空回收站
 function Clear-DcRecycleBin {
     $pre = Get-DcMultiStat (Get-DcRecycleRoots)
     $deleted = 0; $skipped = 0; $failed = 0; $message = ''
@@ -418,7 +691,6 @@ public static class OpsDcRecycleBin {
 }
 '@
         }
-        # SHERB_NOCONFIRMATION | SHERB_NOPROGRESSUI | SHERB_NOSOUND
         $rc = [OpsDcRecycleBin]::SHEmptyRecycleBin([IntPtr]::Zero, $null, 7)
         if ($rc -eq 0) {
             $deleted = $pre.files
@@ -440,7 +712,6 @@ public static class OpsDcRecycleBin {
     return [pscustomobject]@{ deleted = $deleted; skipped = $skipped; failed = $failed; message = $message }
 }
 
-# 各盘可用空间快照
 function Get-DcFreeMap {
     $h = @{}
     try {
@@ -456,7 +727,33 @@ function Get-DcOptValue($opt, [string]$key, $default) {
     return $default
 }
 
-# ── 按 id 执行清理 ──
+# 组 id → 叶子 id 展开
+function Get-DcLeafIdsFor([string[]]$ids) {
+    $leaves = Get-DcLeaves
+    $byGroup = @{}
+    foreach ($lf in $leaves) {
+        if (-not $byGroup.ContainsKey($lf.group)) { $byGroup[$lf.group] = New-Object System.Collections.ArrayList }
+        [void]$byGroup[$lf.group].Add($lf.id)
+    }
+    $leafIds = New-Object System.Collections.ArrayList
+    $seen = @{}
+    foreach ($raw in $ids) {
+        $s = [string]$raw
+        if (-not $s) { continue }
+        if ($byGroup.ContainsKey($s)) {
+            foreach ($kid in $byGroup[$s]) {
+                if (-not $seen.ContainsKey($kid)) { $seen[$kid] = $true; [void]$leafIds.Add($kid) }
+            }
+        } else {
+            $hit = $false
+            foreach ($lf in $leaves) { if ($lf.id -eq $s) { $hit = $true; break } }
+            if ($hit -and -not $seen.ContainsKey($s)) { $seen[$s] = $true; [void]$leafIds.Add($s) }
+        }
+    }
+    return @($leafIds)
+}
+
+# ── 按 id 执行清理（组 / 叶子均可）──
 function Invoke-DiskCleanByIds([string[]]$ids, [hashtable]$opt) {
     if ($null -eq $ids) { $ids = @() }
     $runDism = [bool](Get-DcOptValue $opt 'runDism' $false)
@@ -464,9 +761,15 @@ function Invoke-DiskCleanByIds([string[]]$ids, [hashtable]$opt) {
     $stopUpdateService = [bool](Get-DcOptValue $opt 'stopUpdateService' $true)
     $cancelFlag = [string](Get-DcOptValue $opt 'cancelFlag' '')
 
-    # 回收站选项与 id 去重合并
     if ($recycleBin -and ($ids -notcontains 'recycle')) { $ids = @($ids) + @('recycle') }
     if ($runDism -and ($ids -notcontains 'dism')) { $ids = @($ids) + @('dism') }
+
+    # 展开为叶子 id
+    $ids = Get-DcLeafIdsFor $ids
+
+    $leaves = Get-DcLeaves
+    $leafMap = @{}
+    foreach ($lf in $leaves) { $leafMap[$lf.id] = $lf }
 
     $before = Get-DcFreeMap
     $details = New-Object System.Collections.ArrayList
@@ -480,174 +783,97 @@ function Invoke-DiskCleanByIds([string[]]$ids, [hashtable]$opt) {
             Write-DcLog '收到取消请求，停止后续清理项' 'warn'
             break
         }
-        $id = [string]$id
-        Write-DcLog "▶ 清理：$id" 'step'
+        $lf = $leafMap[$id]
+        if ($null -eq $lf) {
+            Write-DcLog "未知清理项，已跳过：$id" 'warn'
+            continue
+        }
+        if ($lf.special -eq 'dism') { $runDism = $true; continue }
+
+        Write-DcLog ("▶ " + $lf.sw + " · " + $lf.name) 'step'
         $itemDeleted = 0; $itemSkipped = 0; $itemFailed = 0; $msg = ''; $ok = $true
 
-        switch ($id) {
-            'temp-user' {
-                foreach ($p in @($env:TEMP, $env:TMP)) {
-                    if ([string]::IsNullOrWhiteSpace($p) -or $p -eq 'C:\Windows\Temp') { continue }
-                    $r = Remove-DcDirContents $p
-                    $itemDeleted += $r.deleted; $itemSkipped += $r.skipped; $itemFailed += $r.failed
+        # 特殊动作
+        if ($lf.src -eq 'special') {
+            switch ($lf.special) {
+                'recycle' {
+                    $rb = Clear-DcRecycleBin
+                    $itemDeleted += $rb.deleted; $itemSkipped += $rb.skipped; $itemFailed += $rb.failed
+                    $msg = $rb.message
+                    if ($rb.failed -gt 0) { $ok = $false }
                 }
-                $msg = '用户临时目录已清理（占用文件已跳过）'
-            }
-            'temp-windows' {
-                $r = Remove-DcDirContents (Join-Path $env:SystemRoot 'Temp')
-                $itemDeleted += $r.deleted; $itemSkipped += $r.skipped; $itemFailed += $r.failed
-                $msg = 'Windows 临时目录已清理'
-            }
-            'thumbnails' {
-                $expDir = Join-Path $env:LOCALAPPDATA 'Microsoft\Windows\Explorer'
-                $targets = @()
-                if (Test-Path -LiteralPath $expDir) {
-                    foreach ($pat in @('thumbcache_*.db', 'iconcache_*.db')) {
-                        try { $targets += @(Get-ChildItem -LiteralPath $expDir -Filter $pat -File -Force -ErrorAction SilentlyContinue) } catch { }
+                'shadow' {
+                    $sr = Invoke-DiskNative 'vssadmin.exe' 'delete shadows /all /quiet' 300000
+                    if ($sr.code -eq 0) { $msg = '全部卷影副本/还原点已删除' }
+                    else {
+                        $ok = $false; $itemFailed = 1
+                        $tail = ($sr.text.Trim() -split "`r?`n" | Select-Object -Last 2 | Out-String).Trim()
+                        $msg = '删除卷影副本失败（需管理员权限）：' + $tail
                     }
                 }
-                $iconDb = Join-Path $env:LOCALAPPDATA 'IconCache.db'
-                if (Test-Path -LiteralPath $iconDb -PathType Leaf) { $targets += (Get-Item -LiteralPath $iconDb -Force) }
-                foreach ($f in $targets) {
-                    try { Remove-Item -LiteralPath $f.FullName -Force -ErrorAction Stop; $itemDeleted++ }
-                    catch {
-                        $itemSkipped++
-                        if (-not $msg) { $msg = '部分缓存被资源管理器占用，已跳过，可重启后再清' }
-                    }
-                }
-                if (-not $msg) { $msg = '缩略图/图标缓存已清理' }
-            }
-            'dxcache' {
-                $r = Remove-DcDirContents (Join-Path $env:LOCALAPPDATA 'D3DSCache')
-                $itemDeleted += $r.deleted; $itemSkipped += $r.skipped; $itemFailed += $r.failed
-                $msg = 'DirectX 着色器缓存已清理'
-            }
-            'wer' {
-                foreach ($p in @((Join-Path $env:ProgramData 'Microsoft\Windows\WER'), (Join-Path $env:LOCALAPPDATA 'Microsoft\Windows\WER'))) {
-                    $r = Remove-DcDirContents $p
-                    $itemDeleted += $r.deleted; $itemSkipped += $r.skipped; $itemFailed += $r.failed
-                }
-                $msg = 'Windows 错误报告已清理'
-            }
-            'delivery' {
-                $p = Join-Path $env:SystemRoot 'ServiceProfiles\NetworkService\AppData\Local\Microsoft\Windows\DeliveryOptimization\Cache'
-                $r = Remove-DcDirContents $p
-                $itemDeleted += $r.deleted; $itemSkipped += $r.skipped; $itemFailed += $r.failed
-                $msg = '传递优化缓存已清理'
-            }
-            'recycle' {
-                $rb = Clear-DcRecycleBin
-                $itemDeleted += $rb.deleted; $itemSkipped += $rb.skipped; $itemFailed += $rb.failed
-                $msg = $rb.message
-                if ($rb.failed -gt 0) { $ok = $false }
-            }
-            'browser-cache' {
-                foreach ($p in (Get-DcBrowserCachePaths)) {
-                    $r = Remove-DcDirContents $p
-                    $itemDeleted += $r.deleted; $itemSkipped += $r.skipped; $itemFailed += $r.failed
-                }
-                $msg = '浏览器缓存目录已清理（书签/密码/历史未触碰）'
-            }
-            'update-cache' {
-                $wu = Join-Path $env:SystemRoot 'SoftwareDistribution\Download'
-                if ($stopUpdateService) {
-                    Write-DcLog '停止 Windows Update 服务（wuauserv）…'
-                    try { Stop-Service -Name wuauserv -Force -ErrorAction Stop; $wuStopped = $true }
-                    catch {
-                        Write-DcLog ('停止 wuauserv 失败，继续尝试删除：' + $_.Exception.Message) 'warn'
-                    }
-                }
-                try {
-                    $r = Remove-DcDirContents $wu
-                    $itemDeleted += $r.deleted; $itemSkipped += $r.skipped; $itemFailed += $r.failed
-                    $msg = '更新下载缓存已清理'
-                } finally {
-                    if ($stopUpdateService -and $wuStopped) {
-                        try { Start-Service -Name wuauserv -ErrorAction SilentlyContinue } catch { }
-                    }
-                }
-            }
-            'prefetch' {
-                $r = Remove-DcDirContents (Join-Path $env:SystemRoot 'Prefetch')
-                $itemDeleted += $r.deleted; $itemSkipped += $r.skipped; $itemFailed += $r.failed
-                $msg = 'Prefetch 已清理（系统会重新预读）'
-            }
-            'dumps' {
-                $memDmp = Join-Path $env:SystemRoot 'MEMORY.DMP'
-                if (Test-Path -LiteralPath $memDmp -PathType Leaf) {
-                    try { Remove-Item -LiteralPath $memDmp -Force -ErrorAction Stop; $itemDeleted++ }
-                    catch { $itemSkipped++ }
-                }
-                $r = Remove-DcDirContents (Join-Path $env:SystemRoot 'Minidump')
-                $itemDeleted += $r.deleted; $itemSkipped += $r.skipped; $itemFailed += $r.failed
-                $msg = '内存转储已清理'
-            }
-            'logs-old' {
-                $r = Remove-DcDirContents (Join-Path $env:SystemRoot 'Logs\CBS')
-                $itemDeleted += $r.deleted; $itemSkipped += $r.skipped; $itemFailed += $r.failed
-                $wuLog = Join-Path $env:SystemRoot 'WindowsUpdate.log'
-                if (Test-Path -LiteralPath $wuLog -PathType Leaf) {
-                    try { Remove-Item -LiteralPath $wuLog -Force -ErrorAction Stop; $itemDeleted++ }
-                    catch { $itemSkipped++ }
-                }
-                $msg = '旧系统日志已清理'
-            }
-            'windows-old' {
-                $oldDir = Join-Path $env:SystemDrive 'Windows.old'
-                if (Test-Path -LiteralPath $oldDir) {
-                    Remove-DcTree $oldDir
-                    if (Test-Path -LiteralPath $oldDir) {
-                        $itemFailed = 1; $ok = $false
-                        $msg = 'Windows.old 未能完全删除（可能需要管理员权限或文件被占用）'
+                'hiberfil' {
+                    $hr = Invoke-DiskNative 'powercfg.exe' '/hibernate off' 60000
+                    if ($hr.code -eq 0) {
+                        $msg = '已关闭休眠，hiberfil.sys 将由系统移除；快速启动同步关闭'
+                        Start-Sleep -Seconds 2
                     } else {
-                        $msg = 'Windows.old 已删除'
+                        $ok = $false; $itemFailed = 1
+                        $msg = '关闭休眠失败（需管理员权限）：' + $hr.text.Trim()
                     }
-                } else {
-                    $msg = 'Windows.old 不存在，无需处理'
                 }
             }
-            'shadow' {
-                $sr = Invoke-DiskNative 'vssadmin.exe' 'delete shadows /all /quiet' 300000
-                if ($sr.code -eq 0) {
-                    $msg = '全部卷影副本/还原点已删除'
-                } else {
-                    $ok = $false; $itemFailed = 1
-                    $msg = '删除卷影副本失败（需管理员权限）：' + ($sr.text.Trim() -split "`r?`n" | Select-Object -Last 2 | Out-String).Trim()
+        } else {
+            # 更新缓存：停启 wuauserv
+            $svcStoppedHere = $false
+            if ($lf.stopService -and $stopUpdateService) {
+                Write-DcLog '停止 Windows Update 服务（wuauserv）…'
+                try {
+                    Stop-Service -Name wuauserv -Force -ErrorAction Stop
+                    $wuStopped = $true; $svcStoppedHere = $true
+                } catch {
+                    Write-DcLog ('停止 wuauserv 失败，继续尝试删除：' + $_.Exception.Message) 'warn'
                 }
             }
-            'hiberfil' {
-                # 不直接删除文件：通过 powercfg 关闭休眠，系统自行移除 hiberfil.sys
-                $hr = Invoke-DiskNative 'powercfg.exe' '/hibernate off' 60000
-                if ($hr.code -eq 0) {
-                    $msg = '已关闭休眠，hiberfil.sys 将由系统移除；快速启动同步关闭'
-                    Start-Sleep -Seconds 2
-                } else {
-                    $ok = $false; $itemFailed = 1
-                    $msg = '关闭休眠失败（需管理员权限）：' + $hr.text.Trim()
+            try {
+                $targets = Get-DcLeafTargets $lf
+                foreach ($t in $targets) {
+                    if (-not [string]::IsNullOrWhiteSpace($cancelFlag) -and (Test-Path -LiteralPath $cancelFlag)) {
+                        $cancelled = $true; break
+                    }
+                    switch ($t.mode) {
+                        'dirs' {
+                            $r = Remove-DcDirContents $t.path
+                            $itemDeleted += $r.deleted; $itemSkipped += $r.skipped; $itemFailed += $r.failed
+                        }
+                        'rootfiles' {
+                            $r = Remove-DcRootFiles $t.path
+                            $itemDeleted += $r.deleted; $itemSkipped += $r.skipped; $itemFailed += $r.failed
+                        }
+                        'files' {
+                            try {
+                                Remove-Item -LiteralPath $t.path -Force -ErrorAction Stop
+                                $itemDeleted++
+                            } catch { $itemSkipped++ }
+                        }
+                        'tree' {
+                            Remove-DcTree $t.path
+                            if (Test-Path -LiteralPath $t.path) { $itemFailed++; $ok = $false }
+                            else { $itemDeleted++ }
+                        }
+                    }
                 }
-            }
-            'dism' {
-                Write-DcLog 'DISM 组件存储清理可能需要较长时间，请耐心等待…' 'step'
-                $dr = Invoke-DiskNative 'Dism.exe' '/Online /Cleanup-Image /StartComponentCleanup' 1800000
-                if ($dr.code -eq 0) {
-                    $msg = 'DISM 组件清理完成'
-                } else {
-                    $ok = $false; $itemFailed = 1
-                    $msg = 'DISM 清理返回码 ' + $dr.code
+                if (-not $msg) { $msg = $lf.name + ' 处理完成' }
+            } finally {
+                if ($svcStoppedHere) {
+                    try { Start-Service -Name wuauserv -ErrorAction SilentlyContinue } catch { }
                 }
-                $tail = ($dr.text -split "`r?`n" | Where-Object { $_.Trim() } | Select-Object -Last 6) -join ' / '
-                if ($tail) { Write-DcLog $tail }
-            }
-            default {
-                $msg = '未知清理项：' + $id
-                $ok = $false
             }
         }
 
         if (-not $msg) { $msg = '处理完成' }
         Write-DcLog ("  " + $msg + "（删除文件 $itemDeleted，跳过 $itemSkipped，失败 $itemFailed）") $(if ($ok) { 'ok' } else { 'warn' })
         [void]$details.Add([pscustomobject]@{
-            id = $id; name = $id; ok = $ok
+            id = $id; name = $lf.name; software = $lf.sw; ok = $ok
             deletedFiles = $itemDeleted; skipped = $itemSkipped; failed = $itemFailed; message = $msg
         })
         $totalDeleted += $itemDeleted
@@ -655,7 +881,25 @@ function Invoke-DiskCleanByIds([string[]]$ids, [hashtable]$opt) {
         $totalFailed += $itemFailed
     }
 
-    # 恢复 wuauserv（兜底：正常分支已恢复，这里防止异常退出）
+    # DISM 独立动作
+    if ($runDism -and -not $cancelled) {
+        Write-DcLog 'DISM 组件存储清理可能需要较长时间，请耐心等待…' 'step'
+        $dr = Invoke-DiskNative 'Dism.exe' '/Online /Cleanup-Image /StartComponentCleanup' 1800000
+        if ($dr.code -eq 0) {
+            Write-DcLog 'DISM 组件清理完成' 'ok'
+        } else {
+            $totalFailed++
+            Write-DcLog ('DISM 清理返回码 ' + $dr.code) 'warn'
+        }
+        $tail = ($dr.text -split "`r?`n" | Where-Object { $_.Trim() } | Select-Object -Last 6) -join ' / '
+        if ($tail) { Write-DcLog $tail }
+        [void]$details.Add([pscustomobject]@{
+            id = 'dism'; name = 'DISM 组件存储清理'; software = 'Windows'; ok = ($dr.code -eq 0)
+            deletedFiles = 0; skipped = 0; failed = $(if ($dr.code -eq 0) { 0 } else { 1 }); message = 'DISM StartComponentCleanup'
+        })
+    }
+
+    # 兜底恢复 wuauserv
     if ($stopUpdateService -and $wuStopped) {
         try { Start-Service -Name wuauserv -ErrorAction SilentlyContinue } catch { }
     }
@@ -681,7 +925,7 @@ function Invoke-DiskCleanByIds([string[]]$ids, [hashtable]$opt) {
     }
 }
 
-# ── 后台任务入口（Worker.ps1 switch 调用；本文件不做顶层执行） ──
+# ── 后台任务入口 ──
 function Invoke-DiskCleanTask {
     $ids = @()
     if ($null -ne $script:Args -and $null -ne $script:Args.items) {

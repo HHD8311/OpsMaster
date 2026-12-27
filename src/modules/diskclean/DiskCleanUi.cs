@@ -1,14 +1,14 @@
 // ============================================================
-//  磁盘清理（DiskCleaner）—— 界面
-//  顶部磁盘总览 / 等级工具条 / 自绘卡片列表（可展开解释）/
-//  底部选择汇总 + 开始清理 + 实时日志 + 进度；后台 Task 执行。
+//  磁盘清理（DiskCleaner）—— 界面（v11.1）
+//  顶部磁盘总览 / 等级工具条 / TreeView 二级目录（清理组 → 明细叶子，
+//  叶子标注软件来源与文件分类）/ 选中项说明条 /
+//  底部选择汇总 + 开始清理 + 实时日志；后台 Task 执行。
 //  配色全部取自 Fusion.Pal，深浅主题切换由外壳重建界面。
 // ============================================================
 using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
-using System.Diagnostics;
 using System.IO;
 using System.Text;
 using System.Threading.Tasks;
@@ -22,25 +22,31 @@ namespace DiskCleaner
         private static readonly Font FTitle = Fusion.Pal.FontUI(15F, FontStyle.Bold);
         private static readonly Font FSmall = Fusion.Pal.FontUI(8.25F, FontStyle.Regular);
         private static readonly Font FCard = Fusion.Pal.FontUI(9.5F, FontStyle.Bold);
-        private static readonly Font FPath = Fusion.Pal.FontUI(8.5F, FontStyle.Regular);
+        private static readonly Font FTree = Fusion.Pal.FontUI(9.25F, FontStyle.Regular);
+        private static readonly Font FTreeBold = Fusion.Pal.FontUI(9.25F, FontStyle.Bold);
         private static readonly Font FLog = new Font("Consolas", 9F, FontStyle.Regular);
 
         private TableLayoutPanel _root;
         private FlowLayoutPanel _disks;
         private Panel _toolbar;
         private Panel _listHost;
+        private TreeView _tree;
+        private Panel _infoBar;
+        private Label _infoTitle, _infoDesc, _infoPath;
         private TextBox _log;
         private ProgressBar _prog;
         private Label _selInfo;
         private Button _btnScan, _btnSafe, _btnWarn, _btnAll, _btnSelectAll, _btnClear;
         private Button _btnDism, _btnCleanmgr, _btnStart, _btnCancel;
+        private Button _btnExpand, _btnCollapse;
 
-        private readonly List<CleanCard> _cards = new List<CleanCard>();
         private List<CleanItem> _items = new List<CleanItem>();
+        private readonly Dictionary<string, CleanItem> _groupById = new Dictionary<string, CleanItem>(StringComparer.Ordinal);
+        private readonly Dictionary<string, CleanChild> _childById = new Dictionary<string, CleanChild>(StringComparer.Ordinal);
         private bool _scanning;
         private bool _running;
         private volatile bool _cancel;
-        private bool _suppressDanger;
+        private bool _syncing;
         private bool _disposed;
 
         public MainForm()
@@ -95,7 +101,7 @@ namespace DiskCleaner
 
             Label sub = new Label
             {
-                Text = "DiskCleaner   ·   安全清理临时文件与缓存 / 高风险项单独确认 / 释放空间权威统计",
+                Text = "DiskCleaner   ·   二级明细：按软件 / 文件类型（缓存·临时·日志·转储…）展开勾选 / 高风险单独确认",
                 AutoSize = true,
                 Font = FBody,
                 ForeColor = Fusion.Pal.Sub,
@@ -125,10 +131,7 @@ namespace DiskCleaner
             card.Paint += delegate(object s, PaintEventArgs e)
             {
                 using (Pen p = new Pen(Fusion.Pal.Line))
-                {
-                    Rectangle r = new Rectangle(0, 0, card.Width - 1, card.Height - 1);
-                    e.Graphics.DrawRectangle(p, r);
-                }
+                    e.Graphics.DrawRectangle(p, 0, 0, card.Width - 1, card.Height - 1);
             };
             _root.Controls.Add(card, 0, 1);
 
@@ -151,46 +154,64 @@ namespace DiskCleaner
             _root.Controls.Add(_toolbar, 0, 2);
 
             int x = 0;
-            _btnScan = MkBtn("重新扫描", true, 96);
+            _btnScan = MkBtn("重新扫描", true, 88);
             _btnScan.Location = new Point(x, 8);
             _btnScan.Click += delegate { DoScan(); };
-            x += 104;
+            x += 96;
 
-            _btnSafe = MkBtn("仅安全项（推荐）", false, 132);
+            _btnSafe = MkBtn("仅安全项", false, 104);
             _btnSafe.Location = new Point(x, 8);
             _btnSafe.Click += delegate { ApplyLevel(CleanLevel.Safe); };
-            x += 140;
+            x += 112;
 
-            _btnWarn = MkBtn("安全 + 谨慎", false, 116);
+            _btnWarn = MkBtn("安全+谨慎", false, 100);
             _btnWarn.Location = new Point(x, 8);
             _btnWarn.Click += delegate { ApplyLevel(CleanLevel.Warn); };
-            x += 124;
+            x += 108;
 
-            _btnAll = MkBtn("全部（含高风险）", false, 132);
+            _btnAll = MkBtn("全部(含高风险)", false, 122);
             _btnAll.Location = new Point(x, 8);
             _btnAll.Click += delegate { ApplyLevel(CleanLevel.Danger); };
-            x += 140;
+            x += 130;
 
-            _btnSelectAll = MkBtn("全选", false, 64);
+            _btnSelectAll = MkBtn("全选", false, 56);
             _btnSelectAll.Location = new Point(x, 8);
             _btnSelectAll.Click += delegate { SelectAll(); };
-            x += 72;
+            x += 64;
 
-            _btnClear = MkBtn("清空", false, 64);
+            _btnClear = MkBtn("清空", false, 56);
             _btnClear.Location = new Point(x, 8);
             _btnClear.Click += delegate { SetAllChecked(false); };
-            x += 72;
+            x += 64;
 
-            _btnDism = MkBtn("系统组件清理(DISM)", false, 158);
+            _btnExpand = MkBtn("展开明细", false, 80);
+            _btnExpand.Location = new Point(x, 8);
+            _btnExpand.Click += delegate { SetAllExpand(true); };
+            x += 88;
+
+            _btnCollapse = MkBtn("收起明细", false, 80);
+            _btnCollapse.Location = new Point(x, 8);
+            _btnCollapse.Click += delegate { SetAllExpand(false); };
+            x += 88;
+
+            _btnDism = MkBtn("DISM 组件清理", false, 128);
             _btnDism.Location = new Point(x, 8);
             _btnDism.Click += delegate { RunDismOnly(); };
-            x += 166;
+            x += 136;
 
-            _btnCleanmgr = MkBtn("cleanmgr 系统清理", false, 142);
+            _btnCleanmgr = MkBtn("cleanmgr", false, 96);
             _btnCleanmgr.Location = new Point(x, 8);
             _btnCleanmgr.Click += delegate { OpenCleanmgr(); };
 
-            foreach (Control c in _toolbar.Controls) c.Anchor = AnchorStyles.Top | AnchorStyles.Left;
+            Control[] toolbarButtons = new Control[] {
+                _btnScan, _btnSafe, _btnWarn, _btnAll, _btnSelectAll, _btnClear,
+                _btnExpand, _btnCollapse, _btnDism, _btnCleanmgr
+            };
+            foreach (Control c in toolbarButtons)
+            {
+                c.Anchor = AnchorStyles.Top | AnchorStyles.Left;
+                _toolbar.Controls.Add(c);
+            }
         }
 
         private void BuildListHost()
@@ -199,22 +220,87 @@ namespace DiskCleaner
             {
                 Dock = DockStyle.Fill,
                 BackColor = Fusion.Pal.Bg,
-                AutoScroll = true,
                 Margin = new Padding(12, 0, 12, 0)
             };
             _root.Controls.Add(_listHost, 0, 3);
-            _listHost.Resize += delegate { RelayoutCards(); };
 
-            Label hint = new Label
+            // 说明条（底部）
+            _infoBar = new Panel
             {
-                Text = "点击卡片可展开详细说明；高风险项勾选时会二次确认。",
-                AutoSize = true,
-                ForeColor = Fusion.Pal.Sub,
-                Font = FSmall,
-                BackColor = Color.Transparent,
-                Location = new Point(14, 8)
+                Dock = DockStyle.Bottom,
+                Height = 64,
+                BackColor = Fusion.Pal.CardAlt,
+                Padding = new Padding(10, 6, 10, 6)
             };
-            _listHost.Controls.Add(hint);
+            _infoBar.Paint += delegate(object s, PaintEventArgs e)
+            {
+                using (Pen p = new Pen(Fusion.Pal.Line))
+                    e.Graphics.DrawRectangle(p, 0, 0, _infoBar.Width - 1, _infoBar.Height - 1);
+            };
+            _listHost.Controls.Add(_infoBar);
+
+            _infoTitle = new Label
+            {
+                Text = "勾选上方明细；单击任一行可在此查看分类说明与实际路径。",
+                Location = new Point(10, 4),
+                Size = new Size(600, 18),
+                Font = FCard,
+                ForeColor = Fusion.Pal.Text,
+                BackColor = Color.Transparent,
+                TextAlign = ContentAlignment.MiddleLeft
+            };
+            _infoBar.Controls.Add(_infoTitle);
+            _infoDesc = new Label
+            {
+                Text = "",
+                Location = new Point(10, 22),
+                Size = new Size(600, 22),
+                Font = FSmall,
+                ForeColor = Fusion.Pal.Sub,
+                BackColor = Color.Transparent
+            };
+            _infoBar.Controls.Add(_infoDesc);
+            _infoPath = new Label
+            {
+                Location = new Point(10, 46),
+                Size = new Size(600, 16),
+                Font = FSmall,
+                ForeColor = Fusion.Pal.Sub,
+                BackColor = Color.Transparent,
+                AutoEllipsis = true
+            };
+            _infoBar.Controls.Add(_infoPath);
+            _infoBar.Resize += delegate
+            {
+                int w = _infoBar.Width - 20;
+                _infoTitle.Width = w;
+                _infoDesc.Width = w;
+                _infoPath.Width = w;
+            };
+
+            // 目录树（填充剩余区域）
+            Panel treeHost = new Panel { Dock = DockStyle.Fill, BackColor = Fusion.Pal.Card, Padding = new Padding(1) };
+            _listHost.Controls.Add(treeHost);
+            treeHost.BringToFront();
+
+            _tree = new TreeView
+            {
+                Dock = DockStyle.Fill,
+                CheckBoxes = true,
+                ShowLines = true,
+                ShowRootLines = true,
+                HideSelection = false,
+                BorderStyle = BorderStyle.None,
+                BackColor = Fusion.Pal.Card,
+                ForeColor = Fusion.Pal.Text,
+                Font = FTree,
+                ItemHeight = 22,
+                Indent = 20,
+                Scrollable = true
+            };
+            _tree.AfterCheck += TreeAfterCheck;
+            _tree.AfterSelect += TreeAfterSelect;
+            treeHost.Controls.Add(_tree);
         }
 
         private void BuildBottom()
@@ -329,8 +415,7 @@ namespace DiskCleaner
             _disks.Controls.Clear();
             try
             {
-                DriveInfo[] drives = DriveInfo.GetDrives();
-                foreach (DriveInfo d in drives)
+                foreach (DriveInfo d in DriveInfo.GetDrives())
                 {
                     try
                     {
@@ -397,25 +482,18 @@ namespace DiskCleaner
             }
         }
 
-        // ==================== 扫描与卡片 ====================
+        // ==================== 扫描与目录树 ====================
 
         private void DoScan()
         {
             if (_scanning) return;
             _scanning = true;
             _btnScan.Enabled = false;
-            _listHost.Controls.Clear();
-            _cards.Clear();
-            Label wait = new Label
-            {
-                Text = "正在扫描可清理项目（目录较多时可能需要数秒）……",
-                AutoSize = true,
-                ForeColor = Fusion.Pal.Sub,
-                Font = FBody,
-                BackColor = Color.Transparent,
-                Location = new Point(16, 18)
-            };
-            _listHost.Controls.Add(wait);
+            _tree.BeginUpdate();
+            _tree.Nodes.Clear();
+            TreeNode wait = _tree.Nodes.Add("正在扫描可清理项目（目录较多时可能需要数秒）……");
+            wait.ForeColor = Fusion.Pal.Sub;
+            _tree.EndUpdate();
             _prog.Visible = true;
             _prog.Style = ProgressBarStyle.Marquee;
             _prog.MarqueeAnimationSpeed = 24;
@@ -434,95 +512,230 @@ namespace DiskCleaner
                     _prog.Visible = false;
                     if (err != null)
                     {
-                        _listHost.Controls.Clear();
-                        Label e = new Label
-                        {
-                            Text = "扫描失败：" + err,
-                            AutoSize = true,
-                            ForeColor = Fusion.Pal.Danger,
-                            Location = new Point(16, 18)
-                        };
-                        _listHost.Controls.Add(e);
+                        _tree.Nodes.Clear();
+                        TreeNode e = _tree.Nodes.Add("扫描失败：" + err);
+                        e.ForeColor = Fusion.Pal.Danger;
                         AppendLog("扫描失败：" + err);
                         return;
                     }
-                    BuildCards(items);
-                    AppendLog("扫描完成，共 " + items.Count + " 项；安全项已默认勾选。");
+                    BuildTree(items);
+                    int leaves = 0;
+                    foreach (CleanItem it in items) leaves += it.Children.Count;
+                    AppendLog("扫描完成：" + items.Count + " 个清理组、" + leaves + " 个明细项；安全项已默认勾选。");
                 });
             });
         }
 
-        private void BuildCards(List<CleanItem> items)
+        private void BuildTree(List<CleanItem> items)
         {
             _items = items;
-            _cards.Clear();
-            _listHost.Controls.Clear();
-            int idx = 0;
-            foreach (CleanItem it in items)
+            _groupById.Clear();
+            _childById.Clear();
+            _tree.BeginUpdate();
+            _tree.Nodes.Clear();
+            _syncing = true;
+            foreach (CleanItem g in items)
             {
-                CleanCard card = new CleanCard(it, idx);
-                card.CheckedChanged += delegate(object s2, EventArgs e2) { OnCardCheck(card); };
-                card.CardLayoutChanged += delegate { RelayoutCards(); };
-                _listHost.Controls.Add(card);
-                _cards.Add(card);
-                idx++;
-            }
-            RelayoutCards();
-            UpdateSelection();
-        }
-
-        private void RelayoutCards()
-        {
-            if (_listHost == null) return;
-            int w = _listHost.ClientSize.Width - 24;
-            if (w < 200) w = 200;
-            int y = 10;
-            foreach (CleanCard c in _cards)
-            {
-                c.Location = new Point(12, y);
-                c.FitWidth(w);
-                y += c.Height + 8;
-            }
-            _listHost.AutoScrollMinSize = new Size(0, y + 10);
-        }
-
-        private void OnCardCheck(CleanCard card)
-        {
-            if (!_suppressDanger && card.Chk.Checked && card.Item.Level == CleanLevel.Danger)
-            {
-                string text = "你勾选了高风险项「" + card.Item.Name + "」。\r\n\r\n" +
-                              "该项删除/关闭后可能无法恢复：\r\n" + card.Item.Explain +
-                              "\r\n\r\n确认要勾选此项吗？";
-                DialogResult r = Fusion.Dlg.Show(this, text, "高风险操作确认",
-                    MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
-                if (r != DialogResult.Yes)
+                _groupById[g.Id] = g;
+                TreeNode gn = new TreeNode(GroupText(g))
                 {
-                    _suppressDanger = true;
-                    card.Chk.Checked = false;
-                    _suppressDanger = false;
+                    Tag = "g:" + g.Id,
+                    ForeColor = LevelColor(g.Level),
+                    NodeFont = FTreeBold
+                };
+                foreach (CleanChild ch in g.Children)
+                {
+                    _childById[ch.Id] = ch;
+                    TreeNode cn = new TreeNode(ChildText(ch))
+                    {
+                        Tag = "l:" + ch.Id,
+                        ForeColor = ch.Available ? Fusion.Pal.Text : Fusion.Pal.Sub,
+                        Checked = ch.Level == CleanLevel.Safe && ch.Available
+                    };
+                    gn.Nodes.Add(cn);
+                }
+                _tree.Nodes.Add(gn);
+                gn.Expand();
+                UpdateGroupCheck(gn);
+            }
+            _syncing = false;
+            _tree.EndUpdate();
+            UpdateSelection();
+            ShowInfo(null);
+        }
+
+        private static string GroupText(CleanItem g)
+        {
+            return g.Name + "　（" + g.Children.Count + " 项明细 · " +
+                   DiskCleanRunner.Human(g.Size) + " · " + g.Files.ToString("N0") + " 个文件）";
+        }
+
+        private static string ChildText(CleanChild ch)
+        {
+            string size = ch.Size > 0 ? DiskCleanRunner.Human(ch.Size) : "—";
+            string files = ch.Files > 0 ? ch.Files.ToString("N0") + " 个文件" : "未统计到文件";
+            string sw = string.IsNullOrEmpty(ch.Software) ? "" : ch.Software + " · ";
+            return sw + "[" + ch.Ftype + "] " + ch.Name + "　" + size + " · " + files;
+        }
+
+        private void SetAllExpand(bool expand)
+        {
+            foreach (TreeNode n in _tree.Nodes)
+            {
+                if (expand) n.Expand(); else n.Collapse();
+            }
+        }
+
+        // ---------- 勾选联动 ----------
+
+        private void TreeAfterCheck(object sender, TreeViewEventArgs e)
+        {
+            if (_syncing) return;
+            bool isGroup = e.Node.Tag is string && ((string)e.Node.Tag).StartsWith("g:");
+            if (isGroup)
+            {
+                CleanItem g = FindGroup(((string)e.Node.Tag).Substring(2));
+                bool hasDanger = false;
+                foreach (TreeNode cn in e.Node.Nodes)
+                {
+                    CleanChild ch = ChildOf(cn);
+                    if (ch != null && ch.Level == CleanLevel.Danger) hasDanger = true;
+                }
+                if (e.Node.Checked && hasDanger)
+                {
+                    string text = "你勾选了组「" + g.Name + "」中的高风险明细。\r\n\r\n" +
+                                  "高风险项删除后可能无法恢复（旧系统 / 还原点 / 休眠等）。\r\n确认勾选该组全部明细吗？";
+                    DialogResult r = Fusion.Dlg.Show(this, text, "高风险操作确认",
+                        MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
+                    if (r != DialogResult.Yes)
+                    {
+                        _syncing = true;
+                        e.Node.Checked = false;
+                        _syncing = false;
+                        UpdateSelection();
+                        return;
+                    }
+                }
+                _syncing = true;
+                foreach (TreeNode cn in e.Node.Nodes)
+                {
+                    CleanChild ch = ChildOf(cn);
+                    if (ch == null) continue;
+                    cn.Checked = e.Node.Checked && ch.Available;
+                }
+                _syncing = false;
+            }
+            else
+            {
+                CleanChild ch = FindChild(((string)e.Node.Tag).Substring(2));
+                if (e.Node.Checked && ch != null && ch.Level == CleanLevel.Danger)
+                {
+                    DialogResult r = Fusion.Dlg.Show(this,
+                        "你勾选了高风险明细「" + ch.Name + "」。\r\n\r\n" + ch.Note +
+                        "\r\n\r\n删除/关闭后可能无法恢复，确认要勾选吗？",
+                        "高风险操作确认", MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
+                    if (r != DialogResult.Yes)
+                    {
+                        _syncing = true;
+                        e.Node.Checked = false;
+                        _syncing = false;
+                    }
                 }
             }
+            UpdateGroupCheck(e.Node.Parent ?? e.Node);
             UpdateSelection();
         }
+
+        private void UpdateGroupCheck(TreeNode groupNode)
+        {
+            if (groupNode == null) return;
+            int total = groupNode.Nodes.Count;
+            int on = 0;
+            foreach (TreeNode cn in groupNode.Nodes) if (cn.Checked) on++;
+            _syncing = true;
+            groupNode.Checked = total > 0 && on == total;
+            _syncing = false;
+            CleanItem g = FindGroup(((string)groupNode.Tag).Substring(2));
+            if (g != null) groupNode.Text = (on > 0 && on < total ? "◐ " : "") + GroupText(g);
+        }
+
+        private void TreeAfterSelect(object sender, TreeViewEventArgs e)
+        {
+            ShowInfo(e.Node);
+        }
+
+        private void ShowInfo(TreeNode node)
+        {
+            if (node == null)
+            {
+                _infoTitle.Text = "勾选上方明细；单击任一行可在此查看分类说明与实际路径。";
+                _infoDesc.Text = "";
+                _infoPath.Text = "";
+                return;
+            }
+            string tag = node.Tag as string;
+            if (tag == null) return;
+            if (tag.StartsWith("g:"))
+            {
+                CleanItem g = FindGroup(tag.Substring(2));
+                if (g == null) return;
+                _infoTitle.Text = "【" + LevelText(g.Level) + "】" + g.Name +
+                                  "（" + g.Children.Count + " 个明细）";
+                _infoDesc.Text = g.Explain;
+                _infoPath.Text = g.Path ?? "";
+            }
+            else
+            {
+                CleanChild ch = FindChild(tag.Substring(2));
+                if (ch == null) return;
+                _infoTitle.Text = "[" + ch.Ftype + "] " + ch.Software + " · " + ch.Name +
+                                  (ch.NeedAdmin ? "（需管理员）" : "");
+                _infoDesc.Text = ch.Note ?? "";
+                _infoPath.Text = ch.Path ?? "";
+            }
+        }
+
+        private CleanItem FindGroup(string id)
+        {
+            CleanItem g;
+            return _groupById.TryGetValue(id, out g) ? g : null;
+        }
+
+        private CleanChild FindChild(string id)
+        {
+            CleanChild c;
+            return _childById.TryGetValue(id, out c) ? c : null;
+        }
+
+        private CleanChild ChildOf(TreeNode n)
+        {
+            if (n == null || n.Tag == null) return null;
+            string tag = n.Tag as string;
+            if (tag == null || !tag.StartsWith("l:")) return null;
+            return FindChild(tag.Substring(2));
+        }
+
+        // ---------- 等级选择 ----------
 
         private void ApplyLevel(CleanLevel max)
         {
-            if (_cards.Count == 0) { Fusion.Dlg.Show(this, "请先点击「重新扫描」。", "提示"); return; }
-            bool allowDanger = max == CleanLevel.Danger;
-            if (allowDanger && !ConfirmDanger("一键选择全部项目",
-                "「全部（含高风险）」会勾选 Windows.old、卷影副本、休眠文件等不可恢复项目。\r\n这些操作删除后无法还原，确认要全部勾选吗？"))
+            if (_items.Count == 0) { Fusion.Dlg.Show(this, "请先点击「重新扫描」。", "提示"); return; }
+            if (max == CleanLevel.Danger)
             {
-                // 用户拒绝高风险：退回到 安全 + 谨慎
-                SetLevelChecks(CleanLevel.Warn);
-                return;
+                if (!ConfirmDanger("一键选择全部项目",
+                    "「全部（含高风险）」会勾选 Windows.old、升级临时目录、卷影副本、休眠文件等不可恢复项目。\r\n这些操作删除后无法还原，确认要全部勾选吗？"))
+                {
+                    SetLevelChecks(CleanLevel.Warn);
+                    return;
+                }
             }
             SetLevelChecks(max);
         }
 
         private void SelectAll()
         {
-            if (_cards.Count == 0) return;
-            if (!ConfirmDanger("全选", "「全选」包含全部高风险项（Windows.old、卷影副本、休眠文件），删除后不可恢复。\r\n确认全选吗？"))
+            if (_items.Count == 0) return;
+            if (!ConfirmDanger("全选", "「全选」包含全部高风险项（Windows.old、卷影副本、休眠文件等），删除后不可恢复。\r\n确认全选吗？"))
             {
                 SetLevelChecks(CleanLevel.Warn);
                 return;
@@ -532,20 +745,35 @@ namespace DiskCleaner
 
         private void SetLevelChecks(CleanLevel max)
         {
-            _suppressDanger = true;
-            foreach (CleanCard c in _cards)
+            _syncing = true;
+            foreach (TreeNode gn in _tree.Nodes)
             {
-                c.Chk.Checked = (c.Item.Level <= max);
+                foreach (TreeNode cn in gn.Nodes)
+                {
+                    CleanChild ch = ChildOf(cn);
+                    if (ch == null) continue;
+                    cn.Checked = ch.Available && ch.Level <= max;
+                }
+                UpdateGroupCheck(gn);
             }
-            _suppressDanger = false;
+            _syncing = false;
             UpdateSelection();
         }
 
         private void SetAllChecked(bool v)
         {
-            _suppressDanger = true;
-            foreach (CleanCard c in _cards) c.Chk.Checked = v;
-            _suppressDanger = false;
+            _syncing = true;
+            foreach (TreeNode gn in _tree.Nodes)
+            {
+                foreach (TreeNode cn in gn.Nodes)
+                {
+                    CleanChild ch = ChildOf(cn);
+                    if (ch == null) continue;
+                    cn.Checked = v && ch.Available;
+                }
+                UpdateGroupCheck(gn);
+            }
+            _syncing = false;
             UpdateSelection();
         }
 
@@ -560,16 +788,29 @@ namespace DiskCleaner
             int n = 0;
             long sum = 0;
             bool adminWarn = false;
-            foreach (CleanCard c in _cards)
+            foreach (KeyValuePair<string, CleanChild> kv in _childById)
             {
-                if (!c.Chk.Checked) continue;
+                CleanChild ch = kv.Value;
+                if (!IsChildChecked(ch.Id)) continue;
                 n++;
-                sum += c.Item.Size;
-                if (c.Item.NeedAdmin && !Fusion.Sys.IsAdmin) adminWarn = true;
+                sum += ch.Size;
+                if (ch.NeedAdmin && !Fusion.Sys.IsAdmin) adminWarn = true;
             }
             string extra = adminWarn ? "　（含需管理员项，非提权将部分跳过）" : "";
-            _selInfo.Text = "已选 " + n + " 项 · 约 " + DiskCleanRunner.Human(sum) + extra;
+            _selInfo.Text = "已选 " + n + " 项明细 · 约 " + DiskCleanRunner.Human(sum) + extra;
             _btnStart.Enabled = n > 0 && !_running;
+        }
+
+        private bool IsChildChecked(string id)
+        {
+            foreach (TreeNode gn in _tree.Nodes)
+            {
+                foreach (TreeNode cn in gn.Nodes)
+                {
+                    if (cn.Tag is string && (string)cn.Tag == "l:" + id) return cn.Checked;
+                }
+            }
+            return false;
         }
 
         // ==================== 执行清理 ====================
@@ -578,36 +819,40 @@ namespace DiskCleaner
         {
             if (_running) return;
             List<string> ids = new List<string>();
-            List<CleanItem> picked = new List<CleanItem>();
+            List<string> groupNames = new List<string>();
             long sum = 0;
-            foreach (CleanCard c in _cards)
+            bool hasDanger = false;
+            bool hasAdmin = false;
+            foreach (TreeNode gn in _tree.Nodes)
             {
-                if (c.Chk.Checked)
+                int groupCount = 0;
+                foreach (TreeNode cn in gn.Nodes)
                 {
-                    ids.Add(c.Item.Id);
-                    picked.Add(c.Item);
-                    sum += c.Item.Size;
+                    CleanChild ch = ChildOf(cn);
+                    if (ch == null || !cn.Checked) continue;
+                    ids.Add(ch.Id);
+                    sum += ch.Size;
+                    groupCount++;
+                    if (ch.Level == CleanLevel.Danger) hasDanger = true;
+                    if (ch.NeedAdmin && !Fusion.Sys.IsAdmin) hasAdmin = true;
+                }
+                if (groupCount > 0)
+                {
+                    CleanItem g = FindGroup(((string)gn.Tag).Substring(2));
+                    groupNames.Add("· [" + LevelText(g.Level) + "] " + g.Name + "（" + groupCount + " 项明细）");
                 }
             }
             if (ids.Count == 0 && !dismOnly)
             {
-                Fusion.Dlg.Show(this, "请先勾选要清理的项目。", "提示");
+                Fusion.Dlg.Show(this, "请先勾选要清理的明细项（展开清理组后勾选）。", "提示");
                 return;
             }
 
             StringBuilder sb = new StringBuilder();
-            sb.Append("即将清理以下 ").Append(ids.Count).Append(" 项（约 ")
-              .Append(DiskCleanRunner.Human(sum)).Append("）：\r\n\r\n");
-            bool hasDanger = false;
-            bool hasAdmin = false;
-            foreach (CleanItem it in picked)
-            {
-                sb.Append("· [").Append(LevelText(it.Level)).Append("] ").Append(it.Name).Append("\r\n");
-                if (it.Level == CleanLevel.Danger) hasDanger = true;
-                if (it.NeedAdmin && !Fusion.Sys.IsAdmin) hasAdmin = true;
-            }
-            if (dismOnly)
-                sb.Append("· [谨慎] 组件存储清理（DISM，耗时可能很长）\r\n");
+            sb.Append("即将清理 ").Append(ids.Count).Append(" 个明细项（约 ")
+              .Append(DiskCleanRunner.Human(sum)).Append("），涉及：\r\n\r\n");
+            foreach (string line in groupNames) sb.Append(line).Append("\r\n");
+            if (dismOnly) sb.Append("· [谨慎] 组件存储清理（DISM，耗时可能很长）\r\n");
             sb.Append("\r\n被占用的文件会自动跳过；清理期间请勿关闭程序。");
             if (hasDanger) sb.Append("\r\n其中包含高风险项，删除后不可恢复！");
             if (hasAdmin) sb.Append("\r\n当前不是管理员，需管理员的项目可能失败或部分跳过。");
@@ -636,7 +881,7 @@ namespace DiskCleaner
             _running = true;
             _cancel = false;
             SetRunningUi(true);
-            AppendLog("=== " + DateTime.Now.ToString("HH:mm:ss") + " 开始清理（" + ids.Count + " 项" +
+            AppendLog("=== " + DateTime.Now.ToString("HH:mm:ss") + " 开始清理（" + ids.Count + " 项明细" +
                       (runDism ? "，含 DISM" : "") + "）===");
 
             Task.Factory.StartNew(delegate
@@ -711,60 +956,41 @@ namespace DiskCleaner
                 _prog.Style = ProgressBarStyle.Continuous;
                 _prog.Value = 0;
             }
-            foreach (CleanCard c in _cards) c.Chk.Enabled = !running;
+            _tree.Enabled = !running;
         }
 
         private int CountChecked()
         {
             int n = 0;
-            foreach (CleanCard c in _cards) if (c.Chk.Checked) n++;
+            foreach (TreeNode gn in _tree.Nodes)
+                foreach (TreeNode cn in gn.Nodes)
+                    if (cn.Checked) n++;
             return n;
         }
 
         private void OpenCleanmgr()
         {
-            try
-            {
-                Process.Start("cleanmgr.exe");
-            }
+            try { System.Diagnostics.Process.Start("cleanmgr.exe"); }
             catch (Exception ex)
             {
                 Fusion.Dlg.Show(this, "无法打开系统磁盘清理：" + ex.Message, "提示");
             }
         }
 
-        private static string IdName(string id)
+        private string IdName(string id)
         {
-            if (string.IsNullOrEmpty(id)) return "系统";
-            foreach (CleanItem it in AllKnownNames)
-                if (it.Id == id) return it.Name;
+            CleanChild ch;
+            if (_childById.TryGetValue(id, out ch)) return ch.Software + "·" + ch.Name;
+            CleanItem g;
+            if (_groupById.TryGetValue(id, out g)) return g.Name;
             return id;
         }
 
-        private static readonly CleanItem[] AllKnownNames = BuildNameMap();
-
-        private static CleanItem[] BuildNameMap()
+        private static Color LevelColor(CleanLevel l)
         {
-            // 仅用于日志中的 id→中文名回显（扫描尚未完成时也可显示）
-            return new CleanItem[]
-            {
-                new CleanItem { Id = DiskCleanScanner.IdTempUser, Name = "用户临时文件" },
-                new CleanItem { Id = DiskCleanScanner.IdTempWindows, Name = "Windows 临时文件" },
-                new CleanItem { Id = DiskCleanScanner.IdThumbnails, Name = "缩略图与图标缓存" },
-                new CleanItem { Id = DiskCleanScanner.IdDxcache, Name = "DirectX 着色器缓存" },
-                new CleanItem { Id = DiskCleanScanner.IdWer, Name = "Windows 错误报告" },
-                new CleanItem { Id = DiskCleanScanner.IdDelivery, Name = "传递优化缓存" },
-                new CleanItem { Id = DiskCleanScanner.IdBrowserCache, Name = "浏览器缓存" },
-                new CleanItem { Id = DiskCleanScanner.IdRecycle, Name = "回收站" },
-                new CleanItem { Id = DiskCleanScanner.IdUpdateCache, Name = "更新下载缓存" },
-                new CleanItem { Id = DiskCleanScanner.IdPrefetch, Name = "Prefetch" },
-                new CleanItem { Id = DiskCleanScanner.IdDumps, Name = "内存转储" },
-                new CleanItem { Id = DiskCleanScanner.IdLogsOld, Name = "旧系统日志" },
-                new CleanItem { Id = DiskCleanScanner.IdWindowsOld, Name = "Windows.old" },
-                new CleanItem { Id = DiskCleanScanner.IdShadow, Name = "卷影副本" },
-                new CleanItem { Id = DiskCleanScanner.IdHiberfil, Name = "休眠文件" },
-                new CleanItem { Id = DiskCleanScanner.IdDism, Name = "DISM 组件清理" }
-            };
+            if (l == CleanLevel.Safe) return Fusion.Pal.Ok;
+            if (l == CleanLevel.Warn) return Fusion.Pal.Warn;
+            return Fusion.Pal.Danger;
         }
 
         private static string LevelText(CleanLevel l)
@@ -801,224 +1027,6 @@ namespace DiskCleaner
         {
             _disposed = true;
             base.Dispose(disposing);
-        }
-    }
-
-    // ==================== 清理卡片 ====================
-
-    internal class CleanCard : Panel
-    {
-        public readonly CleanItem Item;
-        public readonly CheckBox Chk;
-        public event EventHandler CheckedChanged;
-        public event EventHandler CardLayoutChanged;
-
-        private readonly Label _name;
-        private readonly Label _badge;
-        private readonly Label _admin;
-        private readonly Label _meta;
-        private readonly Label _path;
-        private readonly Label _explain;
-        private bool _expanded;
-
-        private static readonly Font FName = Fusion.Pal.FontUI(9.5F, FontStyle.Bold);
-        private static readonly Font FMeta = Fusion.Pal.FontUI(8.5F, FontStyle.Regular);
-        private static readonly Font FPath = Fusion.Pal.FontUI(8.25F, FontStyle.Regular);
-        private static readonly Font FExplain = Fusion.Pal.FontUI(8.5F, FontStyle.Regular);
-
-        public CleanCard(CleanItem item, int index)
-        {
-            Item = item;
-            BackColor = Fusion.Pal.Card;
-            Margin = new Padding(0);
-            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer |
-                     ControlStyles.ResizeRedraw, true);
-
-            Chk = new CheckBox
-            {
-                Location = new Point(14, 12),
-                Size = new Size(20, 20),
-                Checked = item.Level == CleanLevel.Safe,
-                BackColor = Color.Transparent,
-                Cursor = Cursors.Hand
-            };
-            Chk.CheckedChanged += delegate(object s, EventArgs e)
-            {
-                EventHandler h = CheckedChanged;
-                if (h != null) h(this, EventArgs.Empty);
-            };
-            Controls.Add(Chk);
-
-            _name = new Label
-            {
-                Text = item.Name,
-                AutoSize = true,
-                Font = FName,
-                ForeColor = Fusion.Pal.Text,
-                BackColor = Color.Transparent,
-                Location = new Point(40, 9)
-            };
-            Controls.Add(_name);
-
-            Color levelColor = LevelColor(item.Level);
-            _badge = new Label
-            {
-                Text = LevelText(item.Level),
-                Size = new Size(52, 19),
-                TextAlign = ContentAlignment.MiddleCenter,
-                Font = FMeta,
-                ForeColor = Color.White,
-                BackColor = levelColor,
-                Location = new Point(0, 10)
-            };
-            Controls.Add(_badge);
-
-            _admin = new Label
-            {
-                Text = item.NeedAdmin ? "需管理员" : "",
-                AutoSize = true,
-                Font = FMeta,
-                ForeColor = Fusion.Pal.DangerText,
-                BackColor = Color.Transparent,
-                Location = new Point(0, 11)
-            };
-            Controls.Add(_admin);
-
-            _meta = new Label
-            {
-                Text = MetaText(item),
-                AutoSize = true,
-                Font = FMeta,
-                ForeColor = Fusion.Pal.Sub,
-                BackColor = Color.Transparent,
-                Location = new Point(40, 33)
-            };
-            Controls.Add(_meta);
-
-            _path = new Label
-            {
-                Text = item.Path,
-                AutoSize = false,
-                Font = FPath,
-                ForeColor = Fusion.Pal.Sub,
-                BackColor = Color.Transparent,
-                Location = new Point(40, 51),
-                Height = 16,
-                Width = 400
-            };
-            Controls.Add(_path);
-
-            _explain = new Label
-            {
-                Text = item.Explain,
-                AutoSize = false,
-                Visible = false,
-                Font = FExplain,
-                ForeColor = Fusion.Pal.Text,
-                BackColor = Fusion.Pal.CardAlt,
-                Location = new Point(40, 68),
-                Height = 40,
-                Width = 400,
-                Padding = new Padding(8, 6, 8, 6)
-            };
-            Controls.Add(_explain);
-
-            // 点击卡片空白/文字区展开解释（复选框除外）
-            Click += delegate { Toggle(); };
-            _name.Click += delegate { Toggle(); };
-            _meta.Click += delegate { Toggle(); };
-            _path.Click += delegate { Toggle(); };
-            _badge.Click += delegate { Toggle(); };
-        }
-
-        public bool Expanded
-        {
-            get { return _expanded; }
-        }
-
-        public void Toggle()
-        {
-            _expanded = !_expanded;
-            _explain.Visible = _expanded;
-            FitWidth(Width);
-            EventHandler h = CardLayoutChanged;
-            if (h != null) h(this, EventArgs.Empty);
-        }
-
-        public void FitWidth(int w)
-        {
-            int contentW = w - 64;
-            if (contentW < 120) contentW = 120;
-
-            _name.MaximumSize = new Size(Math.Max(60, contentW - 150), 0);
-            _name.AutoSize = true;
-            _path.Width = contentW;
-
-            // 右侧徽标 / 管理员标签靠右
-            int right = w - 14;
-            _badge.Location = new Point(right - _badge.Width, 10);
-            int adminW = _admin.Text.Length > 0 ? TextRenderer.MeasureText(_admin.Text, FMeta).Width + 8 : 0;
-            if (adminW > 0)
-            {
-                _admin.Location = new Point(_badge.Left - adminW - 6, 11);
-                _admin.Width = adminW;
-            }
-
-            if (_expanded)
-            {
-                int ew = contentW - 16;
-                Size es = TextRenderer.MeasureText(_explain.Text, FExplain,
-                    new Size(ew, int.MaxValue), TextFormatFlags.WordBreak | TextFormatFlags.NoPadding);
-                _explain.Width = ew;
-                _explain.Height = Math.Max(40, es.Height + 16);
-                Height = 68 + _explain.Height + 10;
-            }
-            else
-            {
-                Height = 72;
-            }
-            Invalidate();
-        }
-
-        protected override void OnPaint(PaintEventArgs e)
-        {
-            base.OnPaint(e);
-            Graphics g = e.Graphics;
-            g.SmoothingMode = SmoothingMode.AntiAlias;
-            Rectangle r = new Rectangle(0, 0, Width - 1, Height - 1);
-            using (GraphicsPath gp = Fusion.Gfx.Round(r, 8))
-            {
-                using (SolidBrush b = new SolidBrush(Fusion.Pal.Card))
-                    g.FillPath(b, gp);
-                using (Pen p = new Pen(Fusion.Pal.Line))
-                    g.DrawPath(p, gp);
-            }
-            // 左侧等级色条
-            Color c = LevelColor(Item.Level);
-            using (SolidBrush b = new SolidBrush(c))
-            using (GraphicsPath bar = Fusion.Gfx.Round(new Rectangle(0, 8, 4, Height - 16), 2))
-                g.FillPath(b, bar);
-        }
-
-        private static Color LevelColor(CleanLevel l)
-        {
-            if (l == CleanLevel.Safe) return Fusion.Pal.Ok;
-            if (l == CleanLevel.Warn) return Fusion.Pal.Warn;
-            return Fusion.Pal.Danger;
-        }
-
-        private static string LevelText(CleanLevel l)
-        {
-            return l == CleanLevel.Safe ? "安全" : (l == CleanLevel.Warn ? "谨慎" : "高风险");
-        }
-
-        private static string MetaText(CleanItem it)
-        {
-            if (it.Kind == "组件存储") return "非目录项 · 执行时由 DISM 分析可清理量";
-            if (it.Kind == "还原点")
-                return it.Files > 0 ? ("检测到 " + it.Files + " 个卷影副本 · 占用由系统管理") : "未检测到卷影副本或无权限枚举";
-            string size = it.Size > 0 ? DiskCleanRunner.Human(it.Size) : "0 B";
-            return size + " · " + it.Files.ToString("N0") + " 个文件";
         }
     }
 }

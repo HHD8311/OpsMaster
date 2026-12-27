@@ -1,8 +1,8 @@
-﻿# 运维总管 OpsMaster v11.0
+﻿# 运维总管 OpsMaster v11.1
 
-[![GitHub](https://img.shields.io/badge/GitHub-HHD8311%2FOpsMaster-181A20?logo=github)](https://github.com/HHD8311/OpsMaster) [![Release](https://img.shields.io/badge/release-v11.0-E8A33D)](https://github.com/HHD8311/OpsMaster/releases/tag/v11.0)
+[![GitHub](https://img.shields.io/badge/GitHub-HHD8311%2FOpsMaster-181A20?logo=github)](https://github.com/HHD8311/OpsMaster) [![Release](https://img.shields.io/badge/release-v11.1-E8A33D)](https://github.com/HHD8311/OpsMaster/releases/tag/v11.1)
 
-仓库地址：https://github.com/HHD8311/OpsMaster ｜ 下载：[OpsMaster-v11.0.exe](https://github.com/HHD8311/OpsMaster/releases/download/v11.0/OpsMaster-v11.0.exe)
+仓库地址：https://github.com/HHD8311/OpsMaster ｜ 下载：[OpsMaster-v11.1.exe](https://github.com/HHD8311/OpsMaster/releases/download/v11.1/OpsMaster-v11.1.exe)
 
 十六合一 Windows 桌面运维工具箱：**单文件 exe、免安装、绿色、无第三方运行库**。
 面向电脑桌面运维工程师，把日常现场最常用的十六件事收进一个窗口，菜单按「一级分类 → 二级模块 → 三级页签」组织。
@@ -27,7 +27,7 @@
 | 系统维护 | 运行库医生 | RuntimeMedic | 运行库体检（.NET / VC++ / DirectX / MSXML / WebView2 / 常见 DLL / COM 组件）、一键修复（重新注册组件、ngen、PATH、.NET 3.5、DISM、SFC）、缺失依赖诊断（解析 PE 导入表，指出缺哪个运行库），诊断出问题自动生成修复方案并支持一键下载安装官方运行库（VC++ 2005-2022 / DirectX 9 / .NET 4.8 / WebView2）。 |
 | 数据与备份 | 重装方案 | ReinstallPlan | 重装前备份方案（逐项可勾选）+ 重装后还原方案（5 步 27 项）+ 一键备份（**十大类 → 二级明细弹窗勾选，36 个子项，选择持久化**；驱动 / 软件清单 / 网络 / 注册表 / 激活 / 共享打印 / 计划任务 / 用户资料统计，未选子项不产生文件）+ **一键还原**（检测到每个具体文件：驱动目录 / 每个 WiFi XML / 每个 .reg / hosts / netsh 配置，分组勾选、文件级还原，还原前自动导出回滚快照）+ 方案导出 |
 | 系统维护 | 服务医生 | ServiceMedic | 服务起不来（1053 / 1067 / 1068 / 1069 / 1058 / 1075 / 5 / 2 等）逐项排查：启动类型、依赖链（含驱动）、可执行文件与 ServiceDll、登录身份、端口占用、Server / SMB 专项、最近 7 天 SCM 事件日志（7000 / 7001 / 7009 / 7023 …）；一键修复（改自动 / 启动服务 / 启动或启用依赖 / 补引号 / 改回 LocalSystem / 修复 SMB 依赖）；附错误码对照表与体检报告导出 |
-| 系统维护 | 磁盘清理 | DiskCleaner | 扫描系统盘 16 类可清理内容（临时文件 / 缩略图 / 着色器缓存 / 错误报告 / 传递优化 / 回收站 / 浏览器缓存 / 更新缓存 / Prefetch / 转储 / 旧日志 / Windows.old / 卷影副本 / 休眠文件 / DISM 组件清理），每项标注**安全 / 谨慎 / 高风险**三级影响并给出详细解释，支持按等级一键选择、逐项勾选、高风险二次确认；后台清理实时日志，按磁盘前后空间差统计释放量，DISM / cleanmgr 入口，不碰用户文档与下载 |
+| 系统维护 | 磁盘清理 | DiskCleaner | **36 个清理组、64 个明细项的二级目录**（清理组 → 按软件/文件类型细分：缓存文件 / 临时文件 / 日志文件 / 崩溃转储 / 数据文件 / 更新安装包等），覆盖系统目录、Edge/Chrome/QQ/360/Firefox/Brave 浏览器、微信（4.0/旧版）/QQ/企业微信/钉钉、VS Code/Cursor、Teams/Slack/Discord、npm/pip/Yarn/NuGet/Maven/Gradle/JetBrains、音乐与 Office 缓存、商店应用临时数据；每项标注**安全 / 谨慎 / 高风险**三级影响并给出说明与实际路径，组三态联动勾选、按等级一键选择、高风险二次确认；后台清理实时日志，按磁盘前后空间差统计释放量，DISM / cleanmgr 入口，不碰用户文档与下载 |
 | 系统维护 | 电源管理 | PowerKit | 平衡 / 节能 / 高性能 / 卓越性能计划一键切换（不存在自动创建）；睡眠 / 休眠 / 关机 / 重启（30 秒倒计时可取消）；显示器与睡眠超时（接通 / 电池）、合盖动作、休眠与快速启动开关、无线节能、PCIe ASPM；powercfg /a 睡眠能力、休眠文件、电池健康度（设计 / 满充容量）展示，无电池设备友好降级，设置立即生效 |
 
 ## 界面（v11.0 三级菜单）
@@ -102,6 +102,12 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1
   网页版 `assets\app.js` 的 `VERSION` 与 `server\Server.ps1` 的 `$script:Version`
 
 ## 版本历史
+
+- **v11.1**（2026-12-27）磁盘清理专项增强（exe 与网页版同步）：
+  ① **二级明细目录**：磁盘清理由 16 个一级项扩展为 **36 个清理组、64 个明细叶子**，树形/分组展开后可逐项勾选；每个明细标注**软件来源**（Windows / Edge / Chrome / QQ浏览器 / 360浏览器 / Firefox / 微信 / QQ / 企业微信 / 钉钉 / VS Code / Teams / Slack / Discord / npm / pip / NuGet / Maven / Gradle / JetBrains 等）与**文件分类**（缓存文件 / 临时文件 / 日志文件 / 崩溃转储 / 数据文件 / 更新安装包 / 回收站等），并显示占用大小、文件数与实际路径，单击行查看说明；组复选框三态联动，支持展开/收起全部；
+  ② **清理覆盖面大幅扩充**：新增 INetCache、商店应用 TempState/AC\Temp、微信（含 4.0 xwechat_files 的 cache/temp/log）、QQ NT（log/log-cache/wmpf 缓存）、企业微信、钉钉、VS Code/Cursor/VSCodium、Teams/Slack/Discord、npm/pip/Yarn/NuGet/Maven/Gradle/JetBrains、音乐软件缓存、OfficeFileCache、Windows 升级临时目录（$WINDOWS.~BT/~WS）、用户 CrashDumps、Setup 日志等；浏览器扩展到 Edge/Chrome/QQ浏览器/360安全浏览器/360极速X/Brave/Firefox 六款；
+  ③ **修复 exe 排版缺陷**：卡片列表宽度未跟随窗口（卡片仅占左侧窄栏、路径截断、首行与提示重叠）——磁盘清理页改为 TreeView 固定全宽目录树 + 底部说明条，窗口任意尺寸自适应；
+  ④ 执行器改为目录化通用引擎：组 id 自动展开为叶子 id，叶子级白名单/统计/删除双端同构；整目录删除增加 robocopy 镜像兜底，更新缓存自动停启 wuauserv；版本号全链路升至 v11.1。
 
 - **v11.0**（2026-12-27）十六合一：备份明细化 + 文件级还原 + 磁盘清理 + 电源管理 + 系统资源体检（exe 与网页版同步）：
   ① **一键备份二级明细**：十大备份大类均可点「明细设置」弹窗勾选子项（共 36 项：系统信息 5 / 驱动 2 / 软件 2 / 网络 5 / 注册表 5 / 用户资料 5 / 激活 3 / 共享 3 / 打印 3 / 计划任务服务 3），支持全选 / 全不选 / 恢复默认，主卡片显示「已选 x/n 项」，选择持久化（`data\重装方案\备份子项.json` / `data\web\reinstall\backup_subs.json`），未选子项不产生对应文件；旧版只传大类的请求兼容为全选；

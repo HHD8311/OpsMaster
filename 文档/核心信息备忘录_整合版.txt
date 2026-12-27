@@ -1,7 +1,7 @@
 ﻿========================================================
-  运维总管 OpsMaster v11.0 · 核心信息备忘录（十六模块整合版）
-  整理：2026-12-27（v11.0 更新）
-  工程：D:\豆包项目\Windows\运维总管   exe：运维总管 OpsMaster v11.0.exe
+  运维总管 OpsMaster v11.1 · 核心信息备忘录（十六模块整合版）
+  整理：2026-12-27（v11.1 磁盘清理二级明细增强）
+  工程：D:\豆包项目\Windows\运维总管   exe：运维总管 OpsMaster v11.1.exe
   英文名：OpsMaster（程序内统一显示；exe 文件名、窗口标题、程序集版本一并同步）
   说明：本文件把 文档\ 下各模块备忘录合并为一份主档；
         各模块细节仍保留在 核心信息备忘录_<模块名>.txt，便于单模块改版时对照。
@@ -26,14 +26,23 @@
   1. POST /api/reinstall/restore/scan 返回 groups 叶子：drivers:<目录名>、hosts、wifi:<xml>、registry:<reg>、network；
      兼容旧 items 顶层字段；POST /api/reinstall/restore 接收叶子 id，Worker 逐个 reg import / netsh add profile / pnputil 目录。
   2. exe 还原页改 TreeView 复选三态联动；回滚快照 ExportReRollback 始终先执行。
-三、磁盘清理（新模块，系统维护组索引 14）
-  exe：src\modules\diskclean\DiskCleanCore.cs（DiskCleanScanner/DiskCleanRunner/CleanItem）+ DiskCleanUi.cs（DiskCleaner.MainForm）。
-  网页：Api.DiskClean.ps1（GET /api/diskclean/scan、POST /api/diskclean/clean|dism|cleanmgr）、
-     Worker.DiskClean.ps1（Invoke-DiskCleanScan/Invoke-DiskCleanByIds/Invoke-DiskCleanTask）、diskclean.js。
-  16 项 id：temp-user/temp-windows/thumbnails/dxcache/wer/delivery/browser-cache（safe）；
+三、磁盘清理（系统维护组索引 14；v11.1 目录化重构）
+  exe：src\modules\diskclean\DiskCleanCore.cs（DiskCleanScanner/DiskCleanRunner/CleanItem/CleanChild/CleanLeafDef）+ DiskCleanUi.cs（TreeView 二级目录）。
+  网页：Api.DiskClean.ps1（GET /api/diskclean/scan、POST /api/diskclean/clean|dism|cleanmgr|cancel）、
+     Worker.DiskClean.ps1（Get-DcGroups/Get-DcLeaves 目录清单、Invoke-DiskCleanScan/Invoke-DiskCleanByIds/Invoke-DiskCleanTask）、diskclean.js。
+  v11.1 契约：36 个清理组（旧 16 id 全部保留）→ 每组 children 明细叶子（共 64 个，id 形如 browser-edge/wechat-cache/qq-log/editor-vscode-cache）；
+     叶子字段 id/group/name/sw(软件)/type(缓存文件/临时文件/日志文件/崩溃转储/数据文件/更新安装包/回收站…)/level/admin/path/size/files/note/available。
+     扫描 src 类型：dirs/wild/rootfiles/glob/files/tree/discover/chromium/special；Discover 深度受限按目录名精确匹配（命中不递归），
+     Chromium 枚举 Default/Profile * 下 Cache/CacheData/Code Cache/GPUCache；微信 4.0 根 Documents\xwechat_files\<id>\{cache,temp,log}，
+     QQ NT 根 Documents\Tencent Files\<qq>\nt_qq\nt_data\{log,log-cache} 与 wmpf\cache。
+     执行：组 id 自动展开叶子 id（Get-DcLeafIdsFor），通用 target 引擎；update-cache 停启 wuauserv；
+     tree 类（windows-old/upgrade-*）Directory.Delete 失败回退 robocopy /MIR 空目录；recycle/shadow/hiberfil/dism 为 special。
+     Api 白名单 Get-DcCatalogIds（组+叶子）；体检 clean-safe 仍传 safe 组 id，Runner 自动展开。
+  旧版 16 项 id：temp-user/temp-windows/thumbnails/dxcache/wer/delivery/browser-cache（safe）；
      update-cache/prefetch/dumps/logs-old/dism（warn，dism 为动作项）；windows-old/shadow/hiberfil（danger）。
-  回收站 SHEmptyRecycleBin；更新缓存停启 wuauserv；shadow 用 vssadmin；hiberfil 走 powercfg /hibernate off；
+  回收站 SHEmptyRecycleBin；shadow 用 vssadmin；hiberfil 走 powercfg /hibernate off；
   释放量以各固定盘清理前后 AvailableFreeSpace 差值为准；任务 kind=diskclean（Worker.ps1 分发）。
+  v11.1 exe UI：TreeView CheckBoxes（组三态联动、危险项确认、AfterSelect 底部说明条），修复 v11.0 卡片未设 Width 导致窄栏/截断/重叠。
 四、电源管理（新模块，系统维护组索引 15）
   exe：src\modules\power\PowerCore.cs + PowerUi.cs（PowerKit.MainForm；PowerCore.GetStatus/SetPlan/Action/SetSettings/SetHibernate/SetFastStartup/RunCapture）。
   网页：Api.Power.ps1（GET /api/power/status、POST plan/action/settings）、Worker.Power.ps1、power.js。
@@ -51,9 +60,9 @@
      clean-safe/recycle/flushdns/power-high/faststartup-on/hibernate-off/trim/sfc-dism；
      建议项带 steps 与入口（taskmgr/taskmgrstartup/devmgmt/ncpa/跳转 diskclean|power）。
   4. exe 自检参数：--page 15/16 新模块、--retab 1~5 重装页签、--checkup [--checktab 1|2] 体检窗。
-六、版本：11.0.0.0 / v11.0；Fusion.cs/Shell.cs 标题徽章、build.ps1、auto_build.ps1、
-  web app.js VERSION + index.html ?v=11.0、Server.ps1 Version、README、本备忘录；
-  界面预览新增 磁盘清理/电源管理/系统体检/重装方案明细 等（文档\界面预览）。
+六、版本：11.1.0.0 / v11.1；Fusion.cs/Shell.cs 标题徽章、build.ps1、auto_build.ps1、
+  web app.js VERSION + index.html ?v=11.1、Server.ps1 Version、README、本备忘录；
+  界面预览新增 磁盘清理（v11.1 二级目录）/电源管理/系统体检/重装方案明细 等（文档\界面预览）。
 七、注册改动：Fusion.cs Names/Descs/Tags 加索引 14/15、GroupMods 系统维护 {7,6,11,13,14,15}、mods[16]、
   CreateModule 14=DiskCleaner.MainForm/15=PowerKit.MainForm、--page 上限 16；
   build.ps1 模块清单加 diskclean/power；Server.ps1 Api 清单加 Api.DiskClean/Api.Power；

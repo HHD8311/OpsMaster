@@ -6,11 +6,7 @@
 
 . (Join-Path $PSScriptRoot 'Worker.DiskClean.ps1')
 
-$script:DiskCleanIds = @(
-    'temp-user', 'temp-windows', 'thumbnails', 'dxcache', 'wer', 'delivery',
-    'recycle', 'browser-cache', 'update-cache', 'prefetch', 'dumps', 'logs-old',
-    'windows-old', 'shadow', 'hiberfil', 'dism'
-)
+$script:DiskCleanIds = Get-DcCatalogIds
 
 # ── 扫描：清单项 + 固定磁盘总览 + 管理员状态 ──
 Register-Route 'GET' '/api/diskclean/scan' {
