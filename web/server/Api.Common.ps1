@@ -8,6 +8,7 @@ $script:ActionMap = @{
     'appwiz'      = @{ file = 'appwiz.cpl'; args = ''; admin = $false; label = '程序和功能' }
     'services'    = @{ file = 'services.msc'; args = ''; admin = $false; label = '服务' }
     'taskmgr'     = @{ file = 'taskmgr.exe'; args = ''; admin = $false; label = '任务管理器' }
+    'taskmgrstartup' = @{ file = 'taskmgr.exe'; args = '/0 /startup'; admin = $false; label = '任务管理器-启动应用' }
     'devmgmt'     = @{ file = 'devmgmt.msc'; args = ''; admin = $false; label = '设备管理器' }
     'diskmgmt'    = @{ file = 'diskmgmt.msc'; args = ''; admin = $true; label = '磁盘管理' }
     'ncpa'        = @{ file = 'ncpa.cpl'; args = ''; admin = $false; label = '网络连接' }

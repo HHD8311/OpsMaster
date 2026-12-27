@@ -12,6 +12,7 @@ using System.Drawing.Drawing2D;
 using System.IO;
 using System.Text;
 using System.Threading;
+using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using Microsoft.Win32;
 using GButton = Fusion.GButton;
@@ -20,6 +21,9 @@ namespace ReinstallPlan
 {
     public class MainForm : Form
     {
+        // 截图自检入口：--retab N（1~5），0/默认=备份方案
+        public static int StartTab = 0;
+
         private const string PageTitle = "重装方案";
         private const string PageSub = "ReinstallPlan   ·   重装前该备份什么 · 重装后按什么顺序还原 · 一键备份与一键还原";
         private const string CheckFile = "重装方案_勾选.txt";
@@ -41,19 +45,31 @@ namespace ReinstallPlan
             public bool Done;
         }
 
+        // FR-1：备份大类下的二级子项（id 与网页版完全一致）
+        private class SubItem
+        {
+            public string Key;
+            public string Name;
+            public string Desc;
+        }
+
         private class BackupOption
         {
             public string Key;
             public string Name;
             public string Desc;
             public bool Must;
+            public List<SubItem> Subs = new List<SubItem>();
         }
 
+        // FR-2：还原检测的文件级叶子（Group 为大类，LeafId 为 组:文件名）
         private class RestoreOption
         {
-            public string Key;
+            public string Group;
+            public string LeafId;
             public string Name;
             public string Desc;
+            public string FilePath;
             public bool Available;
             public bool DefaultOn;
         }
@@ -62,8 +78,10 @@ namespace ReinstallPlan
         private readonly List<PlanItem> _post = new List<PlanItem>();
         private readonly List<BackupOption> _options = new List<BackupOption>();
         private readonly HashSet<string> _checked = new HashSet<string>();
+        private readonly Dictionary<string, HashSet<string>> _subSel = new Dictionary<string, HashSet<string>>();
         private readonly string _dataDir;
         private readonly string _checkPath;
+        private readonly string _subPath;
 
         // ── 控件 ──
         private Panel _content;
@@ -72,7 +90,10 @@ namespace ReinstallPlan
         private Label _progress;
         private TextBox _dirBox;
         private TextBox _log;
-        private CheckedListBox _optList;
+        private Panel _optHost;
+        private readonly List<CheckBox> _optChecks = new List<CheckBox>();
+        private readonly List<Label> _optNameLabels = new List<Label>();
+        private readonly List<Label> _optCountLabels = new List<Label>();
         private GButton _btnStart;
         private GButton _btnCancel;
         private ListView _history;
@@ -83,12 +104,12 @@ namespace ReinstallPlan
 
         // 一键还原
         private TextBox _rDirBox;
-        private CheckedListBox _rList;
+        private TreeView _rTree;
         private TextBox _rLog;
         private Label _rHint;
         private GButton _rStart;
         private GButton _rCancel;
-        private readonly List<RestoreOption> _rOptions = new List<RestoreOption>();
+        private bool _treeSync;
         private volatile int _cancelRestore;
         private int _rBusy;
 
@@ -97,12 +118,16 @@ namespace ReinstallPlan
             string exeDir = Path.GetDirectoryName(Application.ExecutablePath);
             _dataDir = Path.Combine(Path.Combine(exeDir, "data"), "重装方案");
             _checkPath = Path.Combine(_dataDir, CheckFile);
+            _subPath = Path.Combine(_dataDir, "备份子项.json");
             try { if (!Directory.Exists(_dataDir)) Directory.CreateDirectory(_dataDir); } catch { }
 
             BuildPlan();
+            LoadSubs();
             LoadChecks();
             InitUi();
-            ShowTab(0);
+            int start = StartTab;
+            if (start < 0 || start > 4) start = 0;
+            ShowTab(start);
         }
 
         // ==================== 方案数据 ====================
@@ -188,6 +213,166 @@ namespace ReinstallPlan
             _options.Add(Opt("shares", "共享与权限", "共享列表、权限、连接会话", false));
             _options.Add(Opt("printers", "打印机清单", "打印机、端口、驱动型号", false));
             _options.Add(Opt("tasks", "计划任务与服务", "计划任务、自启服务、启动项", false));
+
+            FillSubs();
+        }
+
+        // FR-1：各分类的二级子项（id 与网页版一致，共 36 项）
+        private void FillSubs()
+        {
+            AddSubs("system", new string[][] {
+                new string[] { "os", "系统版本", "操作系统版本、Service Pack、系统目录与位数" },
+                new string[] { "host", "主机与域", "计算机名、当前用户、域 / 工作组信息" },
+                new string[] { "hardware", "硬件概要", "CPU、内存、主板与 BIOS 概要" },
+                new string[] { "disk", "磁盘分区", "各逻辑磁盘容量、可用空间与文件系统" },
+                new string[] { "hotfix", "补丁列表", "已安装更新 HotFix 清单（CSV）" }
+            });
+            AddSubs("drivers", new string[][] {
+                new string[] { "thirdparty", "第三方驱动包", "pnputil 导出全部第三方驱动（最慢，建议勾选）" },
+                new string[] { "log", "导出日志", "驱动导出过程的命令输出日志" }
+            });
+            AddSubs("software", new string[][] {
+                new string[] { "csv", "已安装软件 CSV", "名称 / 版本 / 发布者 / 安装日期 / 位置" },
+                new string[] { "winget", "winget 清单", "winget list 导出的软件清单" }
+            });
+            AddSubs("network", new string[][] {
+                new string[] { "ipconfig", "接口与路由", "ipconfig /all、路由表、netsh 接口配置、ARP 表" },
+                new string[] { "wifi", "WiFi 配置", "导出无线配置 XML（含密钥，注意保管）" },
+                new string[] { "hosts", "hosts 文件", "复制系统 hosts 到备份目录" },
+                new string[] { "drives", "映射驱动器", "net use 当前映射驱动器列表" },
+                new string[] { "proxy", "代理设置", "读取注册表代理开关与服务器地址" }
+            });
+            AddSubs("registry", new string[][] {
+                new string[] { "run-hklm", "HKLM 启动项", "HKLM 本机 Run 键" },
+                new string[] { "run-wow64", "HKLM 启动项(WOW64)", "32 位兼容分支 Run 键" },
+                new string[] { "run-hkcu", "HKCU 启动项", "当前用户 Run 键" },
+                new string[] { "env-hklm", "系统环境变量", "HKLM Session Manager\\Environment" },
+                new string[] { "env-hkcu", "用户环境变量", "HKCU\\Environment" }
+            });
+            AddSubs("users", new string[][] {
+                new string[] { "desktop", "桌面", "各用户桌面文件数与占用（兼容 OneDrive 重定向）" },
+                new string[] { "documents", "文档", "文档目录统计，含微信 / QQ 数据位置提示" },
+                new string[] { "pictures", "图片", "图片文件夹文件数与占用" },
+                new string[] { "downloads", "下载", "下载文件夹文件数与占用" },
+                new string[] { "favorites", "收藏夹", "收藏夹文件数与占用" }
+            });
+            AddSubs("activation", new string[][] {
+                new string[] { "dli", "激活状态", "slmgr /dli 简要授权状态" },
+                new string[] { "dlv", "激活详情", "slmgr /dlv 详细授权信息" },
+                new string[] { "oem", "OEM 密钥", "读取主板 OA3xOriginalProductKey" }
+            });
+            AddSubs("shares", new string[][] {
+                new string[] { "list", "共享列表", "Get-SmbShare 共享名 / 路径 / 说明" },
+                new string[] { "perm", "共享权限", "每个共享的访问权限（Get-SmbShareAccess）" },
+                new string[] { "sessions", "连接会话", "当前 SMB 连接会话（Get-SmbSession）" }
+            });
+            AddSubs("printers", new string[][] {
+                new string[] { "printers", "打印机清单", "打印机名称 / 驱动 / 端口" },
+                new string[] { "ports", "打印机端口", "TCP/IP 端口地址与端口号" },
+                new string[] { "drivers", "打印机驱动", "已安装打印机驱动型号与 INF 路径" }
+            });
+            AddSubs("tasks", new string[][] {
+                new string[] { "tasks", "计划任务", "schtasks 导出完整任务清单（CSV）" },
+                new string[] { "services", "自启服务", "系统服务状态与启动类型" },
+                new string[] { "startup", "启动项", "注册表 Run 与启动文件夹" }
+            });
+        }
+
+        private void AddSubs(string group, string[][] rows)
+        {
+            BackupOption o = FindOption(group);
+            if (o == null) return;
+            for (int i = 0; i < rows.Length; i++)
+            {
+                SubItem s = new SubItem();
+                s.Key = rows[i][0];
+                s.Name = rows[i][1];
+                s.Desc = rows[i][2];
+                o.Subs.Add(s);
+            }
+        }
+
+        private BackupOption FindOption(string key)
+        {
+            for (int i = 0; i < _options.Count; i++)
+                if (_options[i].Key == key) return _options[i];
+            return null;
+        }
+
+        private static HashSet<string> AllSubIds(BackupOption o)
+        {
+            HashSet<string> set = new HashSet<string>();
+            for (int i = 0; i < o.Subs.Count; i++) set.Add(o.Subs[i].Key);
+            return set;
+        }
+
+        private static bool SubExists(BackupOption o, string id)
+        {
+            for (int i = 0; i < o.Subs.Count; i++) if (o.Subs[i].Key == id) return true;
+            return false;
+        }
+
+        // 按子项定义顺序返回当前勾选的 id；缺失时按全选处理
+        private List<string> SelectedSubIds(BackupOption o)
+        {
+            HashSet<string> set;
+            if (!_subSel.TryGetValue(o.Key, out set) || set == null) return AllSubIdsOrdered(o);
+            List<string> list = new List<string>();
+            for (int i = 0; i < o.Subs.Count; i++)
+                if (set.Contains(o.Subs[i].Key)) list.Add(o.Subs[i].Key);
+            if (list.Count == 0) return AllSubIdsOrdered(o);
+            return list;
+        }
+
+        private static List<string> AllSubIdsOrdered(BackupOption o)
+        {
+            List<string> list = new List<string>();
+            for (int i = 0; i < o.Subs.Count; i++) list.Add(o.Subs[i].Key);
+            return list;
+        }
+
+        // ==================== 备份子项持久化（data\重装方案\备份子项.json） ====================
+        private void LoadSubs()
+        {
+            for (int i = 0; i < _options.Count; i++)
+                _subSel[_options[i].Key] = AllSubIds(_options[i]);
+            try
+            {
+                if (!File.Exists(_subPath)) return;
+                string json = File.ReadAllText(_subPath, Encoding.UTF8);
+                if (json == null || json.Trim().Length == 0) return;
+                JavaScriptSerializer ser = new JavaScriptSerializer();
+                Dictionary<string, List<string>> saved = ser.Deserialize<Dictionary<string, List<string>>>(json);
+                if (saved == null) return;
+                for (int i = 0; i < _options.Count; i++)
+                {
+                    BackupOption o = _options[i];
+                    List<string> ids;
+                    if (!saved.TryGetValue(o.Key, out ids) || ids == null) continue;
+                    HashSet<string> set = new HashSet<string>();
+                    for (int j = 0; j < ids.Count; j++)
+                        if (!string.IsNullOrEmpty(ids[j]) && SubExists(o, ids[j])) set.Add(ids[j]);
+                    if (set.Count > 0) _subSel[o.Key] = set;
+                }
+            }
+            catch { /* 读取失败按全选 */ }
+        }
+
+        private void SaveSubs()
+        {
+            try
+            {
+                Dictionary<string, List<string>> data = new Dictionary<string, List<string>>();
+                for (int i = 0; i < _options.Count; i++)
+                {
+                    BackupOption o = _options[i];
+                    data[o.Key] = SelectedSubIds(o);
+                }
+                JavaScriptSerializer ser = new JavaScriptSerializer();
+                string json = ser.Serialize(data);
+                File.WriteAllText(_subPath, json, new UTF8Encoding(false));
+            }
+            catch { }
         }
 
         private static BackupOption Opt(string key, string name, string desc, bool must)
@@ -600,21 +785,16 @@ namespace ReinstallPlan
             h.Location = new Point(14, 32);
             optsCard.Controls.Add(h);
 
-            _optList = new CheckedListBox();
-            _optList.SetBounds(12, 56, 760, 188);
-            _optList.Anchor = AnchorStyles.Top | AnchorStyles.Left;
-            _optList.BorderStyle = BorderStyle.None;
-            _optList.BackColor = Fusion.Pal.Card;
-            _optList.ForeColor = Fusion.Pal.Text;
-            _optList.Font = FBody;
-            _optList.CheckOnClick = true;
-            _optList.IntegralHeight = false;
-            for (int i = 0; i < _options.Count; i++)
-            {
-                BackupOption o = _options[i];
-                _optList.Items.Add(o.Name + "   —   " + o.Desc, o.Must);
-            }
-            optsCard.Controls.Add(_optList);
+            // 大类行（复选框 + 名称说明 + 已选子项计数 + 明细按钮），可纵向滚动
+            _optHost = new Panel();
+            _optHost.SetBounds(12, 56, 760, 188);
+            _optHost.Anchor = AnchorStyles.Top | AnchorStyles.Left;
+            _optHost.BorderStyle = BorderStyle.None;
+            _optHost.BackColor = Fusion.Pal.Card;
+            _optHost.AutoScroll = true;
+            optsCard.Controls.Add(_optHost);
+            BuildOptionRows();
+            _optHost.Resize += delegate { LayoutOptionRows(); };
 
             _btnStart = new GButton("开始备份");
             _btnStart.Kind = 1;
@@ -664,7 +844,7 @@ namespace ReinstallPlan
                 pick.Left = open.Left - pick.Width - 8;
                 _dirBox.Left = 300;
                 _dirBox.Width = Math.Max(120, pick.Left - 10 - _dirBox.Left);
-                if (_optList != null) _optList.Width = Math.Max(320, w - 26);
+                if (_optHost != null) _optHost.Width = Math.Max(320, w - 26);
             };
             optsCard.Resize += rowLayout;
             rowLayout(null, EventArgs.Empty);
@@ -751,12 +931,133 @@ namespace ReinstallPlan
             }
         }
 
+        // 构建大类行（每次进入「一键备份」页重建）
+        private void BuildOptionRows()
+        {
+            _optHost.Controls.Clear();
+            _optChecks.Clear();
+            _optNameLabels.Clear();
+            _optCountLabels.Clear();
+            int w = _optHost.ClientSize.Width;
+            if (w < 240) w = 736;
+            for (int i = 0; i < _options.Count; i++)
+            {
+                BackupOption o = _options[i];
+                Panel row = new Panel();
+                row.Location = new Point(0, i * 32);
+                row.Width = w;
+                row.Height = 32;
+                row.BackColor = Fusion.Pal.Card;
+                row.Tag = i;
+                row.Paint += delegate(object s, PaintEventArgs e)
+                {
+                    using (Pen pen = new Pen(Fusion.Pal.LineSoft))
+                        e.Graphics.DrawLine(pen, 8, row.Height - 1, row.Width - 8, row.Height - 1);
+                };
+
+                CheckBox cb = new CheckBox();
+                cb.AutoSize = false;
+                cb.SetBounds(10, 7, 16, 16);
+                cb.Checked = o.Must;
+                cb.BackColor = Color.Transparent;
+                cb.ForeColor = Fusion.Pal.Text;
+                cb.Tag = i;
+                row.Controls.Add(cb);
+                _optChecks.Add(cb);
+
+                Label name = new Label();
+                name.AutoSize = false;
+                name.SetBounds(34, 7, 360, 20);
+                name.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+                name.Text = o.Name + "   —   " + o.Desc;
+                name.Font = FBody;
+                name.ForeColor = Fusion.Pal.Text;
+                name.BackColor = Color.Transparent;
+                name.AutoEllipsis = true;
+                name.Tag = i;
+                row.Controls.Add(name);
+                _optNameLabels.Add(name);
+
+                Label cnt = new Label();
+                cnt.AutoSize = false;
+                cnt.SetBounds(w - 186, 8, 104, 20);
+                cnt.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+                cnt.TextAlign = ContentAlignment.MiddleRight;
+                cnt.Font = FSmall;
+                cnt.ForeColor = Fusion.Pal.Sub;
+                cnt.BackColor = Color.Transparent;
+                cnt.Tag = i;
+                row.Controls.Add(cnt);
+                _optCountLabels.Add(cnt);
+
+                GButton detail = new GButton("明细");
+                detail.SetBounds(w - 74, 3, 62, 25);
+                detail.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+                detail.Font = FSmall;
+                detail.Tag = i;
+                int idx = i;
+                detail.Click += delegate { OpenSubDialog(idx); };
+                row.Controls.Add(detail);
+
+                // 点行文字等同勾选大类；明细按钮不触发行勾选
+                EventHandler toggle = delegate { cb.Checked = !cb.Checked; };
+                row.Click += toggle;
+                name.Click += toggle;
+                cnt.Click += toggle;
+
+                _optHost.Controls.Add(row);
+                UpdateOptionCount(i);
+            }
+        }
+
+        private void LayoutOptionRows()
+        {
+            int w = _optHost.ClientSize.Width;
+            if (w < 120) return;
+            for (int i = 0; i < _optHost.Controls.Count; i++)
+            {
+                Panel row = _optHost.Controls[i] as Panel;
+                if (row == null) continue;
+                row.Width = w;
+                if (i < _optNameLabels.Count)
+                {
+                    int nw = row.Width - 230; // 右侧计数 104 + 明细按钮 62 + 间距
+                    if (nw < 120) nw = 120;
+                    _optNameLabels[i].Width = nw;
+                }
+            }
+        }
+
+        private void UpdateOptionCount(int i)
+        {
+            if (i < 0 || i >= _options.Count || i >= _optCountLabels.Count) return;
+            BackupOption o = _options[i];
+            int n = SelectedSubIds(o).Count;
+            Label lb = _optCountLabels[i];
+            lb.Text = "（" + n + "/" + o.Subs.Count + " 项）";
+            lb.ForeColor = (n == o.Subs.Count) ? Fusion.Pal.Sub : Fusion.Pal.PrimaryDeep;
+        }
+
+        private void OpenSubDialog(int index)
+        {
+            BackupOption o = _options[index];
+            using (SubItemDialog dlg = new SubItemDialog(o, _subSel.ContainsKey(o.Key) ? _subSel[o.Key] : AllSubIds(o)))
+            {
+                if (dlg.ShowDialog(this) == DialogResult.OK)
+                {
+                    _subSel[o.Key] = new HashSet<string>(dlg.Selected);
+                    SaveSubs();
+                    UpdateOptionCount(index);
+                    _status.Text = "已保存「" + o.Name + "」明细选择（data\\重装方案\\备份子项.json）";
+                }
+            }
+        }
+
         private List<string> SelectedOptions()
         {
             List<string> list = new List<string>();
-            if (_optList == null) return list;
-            for (int i = 0; i < _optList.Items.Count && i < _options.Count; i++)
-                if (_optList.GetItemChecked(i)) list.Add(_options[i].Key);
+            for (int i = 0; i < _options.Count && i < _optChecks.Count; i++)
+                if (_optChecks[i].Checked) list.Add(_options[i].Key);
             return list;
         }
 
@@ -772,6 +1073,21 @@ namespace ReinstallPlan
                 if (Fusion.Dlg.Show(this, "当前不是管理员权限，驱动导出、激活信息等可能失败。\r\n\r\n建议关闭程序后右键「以管理员身份运行」。\r\n仍然继续吗？",
                     PageTitle, MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
             }
+            // 大类 + 每类子项（缺省全选）
+            Dictionary<string, List<string>> subs = new Dictionary<string, List<string>>();
+            StringBuilder subLog = new StringBuilder();
+            for (int i = 0; i < items.Count; i++)
+            {
+                BackupOption o = FindOption(items[i]);
+                if (o == null) continue;
+                List<string> ids = SelectedSubIds(o);
+                subs[o.Key] = ids;
+                List<string> names = new List<string>();
+                for (int j = 0; j < o.Subs.Count; j++)
+                    if (ids.Contains(o.Subs[j].Key)) names.Add(o.Subs[j].Name);
+                subLog.Append(o.Name).Append("(").Append(string.Join("、", names.ToArray())).Append(")  ");
+            }
+
             _busy = 1;
             _cancelBackup = 0;
             _currentBackupDir = dir;
@@ -780,8 +1096,10 @@ namespace ReinstallPlan
             _log.Text = "";
             LogLine("备份目录：" + dir);
             LogLine("勾选项目：" + string.Join("、", items.ToArray()));
+            LogLine("备份子项：" + subLog.ToString().Trim());
             string[] arr = items.ToArray();
-            Fusion.Async2.Run(this, delegate { BackupWorker(dir, arr); }, delegate
+            Dictionary<string, List<string>> subParam = subs;
+            Fusion.Async2.Run(this, delegate { BackupWorker(dir, arr, subParam); }, delegate
             {
                 _busy = 0;
                 _btnStart.Enabled = true;
@@ -875,16 +1193,21 @@ namespace ReinstallPlan
             _rHint.Location = new Point(14, 32);
             card.Controls.Add(_rHint);
 
-            _rList = new CheckedListBox();
-            _rList.SetBounds(12, 54, 760, 128);
-            _rList.Anchor = AnchorStyles.Top | AnchorStyles.Left;
-            _rList.BorderStyle = BorderStyle.None;
-            _rList.BackColor = Fusion.Pal.Card;
-            _rList.ForeColor = Fusion.Pal.Text;
-            _rList.Font = FBody;
-            _rList.CheckOnClick = true;
-            _rList.IntegralHeight = false;
-            card.Controls.Add(_rList);
+            // FR-2：分类分组 + 文件叶子的带复选框树（自动纵向滚动）
+            _rTree = new TreeView();
+            _rTree.SetBounds(12, 54, 760, 128);
+            _rTree.Anchor = AnchorStyles.Top | AnchorStyles.Left;
+            _rTree.BorderStyle = BorderStyle.None;
+            _rTree.BackColor = Fusion.Pal.Card;
+            _rTree.ForeColor = Fusion.Pal.Text;
+            _rTree.Font = FBody;
+            _rTree.CheckBoxes = true;
+            _rTree.ShowLines = false;
+            _rTree.HideSelection = false;
+            _rTree.ShowPlusMinus = true;
+            _rTree.ItemHeight = 22;
+            _rTree.AfterCheck += RTreeAfterCheck;
+            card.Controls.Add(_rTree);
 
             Label dl = new Label();
             dl.Text = "备份目录";
@@ -946,7 +1269,7 @@ namespace ReinstallPlan
                 pick.Left = open.Left - pick.Width - 8;
                 scan.Left = pick.Left - scan.Width - 8;
                 _rDirBox.Width = Math.Max(120, scan.Left - 10 - _rDirBox.Left);
-                if (_rList != null) _rList.Width = Math.Max(320, w - 26);
+                if (_rTree != null) _rTree.Width = Math.Max(320, w - 26);
             };
             card.Resize += rowLayout;
             rowLayout(null, EventArgs.Empty);
@@ -1035,11 +1358,137 @@ namespace ReinstallPlan
             catch { return 0; }
         }
 
-        private static RestoreOption ROpt(string key, string name, string desc, bool available, bool defaultOn)
+        private static RestoreOption RLeaf(string group, string leafId, string name, string desc, string filePath, bool available, bool defaultOn)
         {
             RestoreOption o = new RestoreOption();
-            o.Key = key; o.Name = name; o.Desc = desc; o.Available = available; o.DefaultOn = defaultOn;
+            o.Group = group;
+            o.LeafId = leafId;
+            o.Name = name;
+            o.Desc = desc;
+            o.FilePath = filePath;
+            o.Available = available;
+            o.DefaultOn = defaultOn;
             return o;
+        }
+
+        private static string RestoreGroupName(string group)
+        {
+            if (group == "drivers") return "驱动包";
+            if (group == "hosts") return "hosts 文件";
+            if (group == "wifi") return "WiFi 配置";
+            if (group == "registry") return "注册表关键项";
+            if (group == "network") return "网络接口配置";
+            return group;
+        }
+
+        private static string RegBranchDesc(string fileName)
+        {
+            string n = fileName.ToLowerInvariant();
+            if (n.StartsWith("hklm_run_wow64")) return "HKLM 32 位兼容分支（WOW64）启动项";
+            if (n.StartsWith("hklm_run")) return "HKLM 本机启动项";
+            if (n.StartsWith("hkcu_run")) return "HKCU 当前用户启动项";
+            if (n.StartsWith("hklm_") && n.Contains("环境变量")) return "HKLM 系统环境变量";
+            if (n.StartsWith("hkcu_") && n.Contains("环境变量")) return "HKCU 用户环境变量";
+            return "注册表导出文件";
+        }
+
+        // FR-2：扫描备份目录，返回文件级叶子（检测 UI 与还原执行共用，保证一致）
+        private static List<RestoreOption> BuildRestoreLeaves(string dir)
+        {
+            List<RestoreOption> leaves = new List<RestoreOption>();
+
+            // drivers：02_驱动包 下每个子目录一个叶子（desc 含 INF 数）
+            string d2 = Path.Combine(dir, "02_驱动包");
+            bool driverFound = false;
+            if (Directory.Exists(d2))
+            {
+                string[] subs = Directory.GetDirectories(d2);
+                Array.Sort(subs, StringComparer.OrdinalIgnoreCase);
+                for (int i = 0; i < subs.Length; i++)
+                {
+                    string folder = subs[i];
+                    int inf = CountFiles(folder, "*.inf");
+                    if (inf > 0) driverFound = true;
+                    leaves.Add(RLeaf("drivers", "drivers:" + Path.GetFileName(folder), Path.GetFileName(folder),
+                        inf > 0 ? (inf + " 个 INF 驱动，安装时对该目录执行 pnputil /add-driver /subdirs /install")
+                                : "该目录未找到 INF 文件",
+                        folder, inf > 0, true));
+                }
+            }
+            if (!driverFound)
+                leaves.Add(RLeaf("drivers", "drivers:__none__", "（未检测到驱动目录）",
+                    "未找到 02_驱动包 下含 INF 的驱动子目录", d2, false, true));
+
+            // hosts：hosts.txt 单项
+            string hosts = Path.Combine(Path.Combine(dir, "04_网络配置"), "hosts.txt");
+            bool hasHosts = File.Exists(hosts);
+            leaves.Add(RLeaf("hosts", "hosts", "hosts.txt",
+                hasHosts ? "覆盖回系统 hosts（原文件先导出到回滚目录）" : "未找到 04_网络配置\\hosts.txt",
+                hosts, hasHosts, true));
+
+            // wifi：WiFi配置 下每个 xml 一个叶子
+            string wdir = Path.Combine(Path.Combine(dir, "04_网络配置"), "WiFi配置");
+            string[] xmls = new string[0];
+            if (Directory.Exists(wdir))
+            {
+                xmls = Directory.GetFiles(wdir, "*.xml");
+                if (xmls.Length == 0) xmls = Directory.GetFiles(wdir, "*.xml", SearchOption.AllDirectories);
+                Array.Sort(xmls, StringComparer.OrdinalIgnoreCase);
+            }
+            if (xmls.Length > 0)
+            {
+                for (int i = 0; i < xmls.Length; i++)
+                    leaves.Add(RLeaf("wifi", "wifi:" + Path.GetFileName(xmls[i]), Path.GetFileName(xmls[i]),
+                        "WiFi 配置 XML，导入到所有用户（user=all）", xmls[i], true, true));
+            }
+            else
+            {
+                leaves.Add(RLeaf("wifi", "wifi:__none__", "（未检测到 WiFi 配置）",
+                    "未找到 WiFi配置 目录下的 *.xml", wdir, false, true));
+            }
+
+            // registry：05_注册表 下每个 .reg 一个叶子
+            string rdir = Path.Combine(dir, "05_注册表");
+            string[] regs = new string[0];
+            if (Directory.Exists(rdir))
+            {
+                regs = Directory.GetFiles(rdir, "*.reg");
+                if (regs.Length == 0) regs = Directory.GetFiles(rdir, "*.reg", SearchOption.AllDirectories);
+                Array.Sort(regs, StringComparer.OrdinalIgnoreCase);
+            }
+            if (regs.Length > 0)
+            {
+                for (int i = 0; i < regs.Length; i++)
+                {
+                    string fn = Path.GetFileName(regs[i]);
+                    leaves.Add(RLeaf("registry", "registry:" + fn, fn, RegBranchDesc(fn), regs[i], true, true));
+                }
+            }
+            else
+            {
+                leaves.Add(RLeaf("registry", "registry:__none__", "（未检测到 .reg 文件）",
+                    "未找到 05_注册表 下的 .reg 文件", rdir, false, true));
+            }
+
+            // network：netsh 接口配置单项，默认不勾
+            string dump = Path.Combine(Path.Combine(dir, "04_网络配置"), "netsh接口配置.txt");
+            bool hasDump = File.Exists(dump);
+            leaves.Add(RLeaf("network", "network", "netsh接口配置.txt",
+                hasDump ? "导入 netsh 接口配置（会覆盖当前 IP / DNS）" : "未找到 netsh接口配置.txt",
+                dump, hasDump, false));
+
+            return leaves;
+        }
+
+        private static readonly string[] RestoreGroupOrder = new string[] { "drivers", "hosts", "wifi", "registry", "network" };
+
+        private static string GroupText(string group, int total, int avail, int on)
+        {
+            string name = RestoreGroupName(group);
+            if (avail == 0) return name + "（未检测到可用内容）";
+            if (on == 0) return name + "（" + total + " 项 · 未选）";
+            if (on >= avail) return name + "（" + avail + " 项可用 / 共 " + total + " 项）";
+            return name + "（已选 " + on + "/" + avail + " 项 · 部分）";
         }
 
         // 扫描备份目录，识别可以自动还原的内容
@@ -1050,46 +1499,60 @@ namespace ReinstallPlan
 
         private void ScanRestore(bool silent)
         {
-            if (_rList == null || _rDirBox == null) return;
+            if (_rTree == null || _rDirBox == null) return;
             string dir = _rDirBox.Text.Trim();
+            _treeSync = true;
+            _rTree.BeginUpdate();
+            _rTree.Nodes.Clear();
             if (dir.Length == 0 || !Directory.Exists(dir))
             {
-                _rOptions.Clear();
-                _rList.Items.Clear();
+                _rTree.EndUpdate();
+                _treeSync = false;
                 _rHint.Text = "还没有选择有效的备份目录，点「选择目录…」选一个「重装备份_*」目录";
                 return;
             }
-            _rOptions.Clear();
-            _rList.Items.Clear();
 
-            string d2 = Path.Combine(dir, "02_驱动包");
-            int inf = CountFiles(d2, "*.inf");
-            _rOptions.Add(ROpt("drivers", "驱动包", inf > 0 ? (inf + " 个 INF 驱动，用 pnputil 批量安装") : "未找到 02_驱动包 下的 INF 文件", inf > 0, true));
-
-            string hosts = Path.Combine(Path.Combine(dir, "04_网络配置"), "hosts.txt");
-            bool hasHosts = File.Exists(hosts);
-            _rOptions.Add(ROpt("hosts", "hosts 文件", hasHosts ? "覆盖回系统 hosts（原文件先导出到回滚目录）" : "未找到 04_网络配置\\hosts.txt", hasHosts, true));
-
-            int wifi = CountFiles(Path.Combine(Path.Combine(dir, "04_网络配置"), "WiFi配置"), "*.xml");
-            _rOptions.Add(ROpt("wifi", "WiFi 配置", wifi > 0 ? (wifi + " 个 WiFi 配置 XML，自动导入全部用户") : "未找到 WiFi 配置 XML", wifi > 0, true));
-
-            int reg = CountFiles(Path.Combine(dir, "05_注册表"), "*.reg");
-            _rOptions.Add(ROpt("registry", "注册表关键项", reg > 0 ? (reg + " 个 .reg（启动项 / 环境变量）") : "未找到 05_注册表 下的 .reg 文件", reg > 0, true));
-
-            string dump = Path.Combine(Path.Combine(dir, "04_网络配置"), "netsh接口配置.txt");
-            bool hasDump = File.Exists(dump);
-            _rOptions.Add(ROpt("network", "网络接口配置", hasDump ? "导入 netsh 接口配置（会覆盖当前 IP / DNS）" : "未找到 netsh接口配置.txt", hasDump, false));
-
-            int avail = 0;
-            for (int i = 0; i < _rOptions.Count; i++)
+            List<RestoreOption> leaves = BuildRestoreLeaves(dir);
+            int availTotal = 0;
+            for (int g = 0; g < RestoreGroupOrder.Length; g++)
             {
-                RestoreOption o = _rOptions[i];
-                _rList.Items.Add(o.Name + "   —   " + o.Desc, o.Available && o.DefaultOn);
-                if (o.Available) avail++;
+                string group = RestoreGroupOrder[g];
+                List<RestoreOption> groupLeaves = new List<RestoreOption>();
+                for (int i = 0; i < leaves.Count; i++)
+                    if (leaves[i].Group == group) groupLeaves.Add(leaves[i]);
+
+                int avail = 0, on = 0;
+                for (int i = 0; i < groupLeaves.Count; i++)
+                {
+                    if (groupLeaves[i].Available)
+                    {
+                        avail++;
+                        if (groupLeaves[i].DefaultOn) on++;
+                    }
+                }
+                availTotal += avail;
+
+                TreeNode gn = new TreeNode(GroupText(group, groupLeaves.Count, avail, on));
+                gn.Tag = group;
+                for (int i = 0; i < groupLeaves.Count; i++)
+                {
+                    RestoreOption o = groupLeaves[i];
+                    TreeNode ln = new TreeNode(o.Name + "   —   " + o.Desc);
+                    ln.Tag = o;
+                    if (!o.Available) ln.ForeColor = Fusion.Pal.Sub;
+                    ln.Checked = o.Available && o.DefaultOn;
+                    gn.Nodes.Add(ln);
+                }
+                gn.Checked = avail > 0 && on == avail;
+                gn.Expand();
+                _rTree.Nodes.Add(gn);
             }
-            if (avail > 0)
+            _rTree.EndUpdate();
+            _treeSync = false;
+
+            if (availTotal > 0)
             {
-                _rHint.Text = "已检测到 " + avail + " 项可自动还原，勾选后点「开始还原」";
+                _rHint.Text = "已检测到 " + availTotal + " 个可还原文件/目录（按分组勾选，组节点可全选）";
                 if (!silent) _status.Text = "检测完成 · " + dir;
             }
             else
@@ -1099,10 +1562,58 @@ namespace ReinstallPlan
             }
         }
 
-        private string RestoreNameOf(string key)
+        // 组节点 / 叶子联动（_treeSync 防止递归事件）
+        private void RTreeAfterCheck(object sender, TreeViewEventArgs e)
         {
-            for (int i = 0; i < _rOptions.Count; i++) if (_rOptions[i].Key == key) return _rOptions[i].Name;
-            return key;
+            if (_treeSync) return;
+            TreeNode node = e.Node;
+            RestoreOption leaf = node.Tag as RestoreOption;
+            if (leaf != null)
+            {
+                if (!leaf.Available && node.Checked)
+                {
+                    _treeSync = true;
+                    node.Checked = false;
+                    _treeSync = false;
+                    return;
+                }
+                RefreshGroupState(node.Parent);
+                return;
+            }
+            string group = node.Tag as string;
+            if (group != null)
+            {
+                _treeSync = true;
+                try
+                {
+                    for (int i = 0; i < node.Nodes.Count; i++)
+                    {
+                        RestoreOption o = node.Nodes[i].Tag as RestoreOption;
+                        if (o != null && o.Available) node.Nodes[i].Checked = node.Checked;
+                    }
+                }
+                finally { _treeSync = false; }
+                RefreshGroupState(node);
+            }
+        }
+
+        private void RefreshGroupState(TreeNode groupNode)
+        {
+            if (groupNode == null) return;
+            int total = groupNode.Nodes.Count;
+            int avail = 0, on = 0;
+            for (int i = 0; i < total; i++)
+            {
+                RestoreOption o = groupNode.Nodes[i].Tag as RestoreOption;
+                if (o == null || !o.Available) continue;
+                avail++;
+                if (groupNode.Nodes[i].Checked) on++;
+            }
+            string group = groupNode.Tag as string;
+            _treeSync = true;
+            try { groupNode.Checked = avail > 0 && on == avail; }
+            finally { _treeSync = false; }
+            if (group != null) groupNode.Text = GroupText(group, total, avail, on);
         }
 
         private void StartRestore()
@@ -1114,19 +1625,28 @@ namespace ReinstallPlan
                 Fusion.Dlg.Show(this, "请先选择有效的备份目录，并点「检测」。", PageTitle, MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
-            List<string> items = new List<string>();
+            List<string> leafIds = new List<string>();
             List<string> names = new List<string>();
-            for (int i = 0; i < _rList.Items.Count && i < _rOptions.Count; i++)
+            if (_rTree != null)
             {
-                if (_rList.GetItemChecked(i) && _rOptions[i].Available)
+                for (int g = 0; g < _rTree.Nodes.Count; g++)
                 {
-                    items.Add(_rOptions[i].Key);
-                    names.Add(_rOptions[i].Name);
+                    TreeNode gn = _rTree.Nodes[g];
+                    for (int i = 0; i < gn.Nodes.Count; i++)
+                    {
+                        TreeNode ln = gn.Nodes[i];
+                        RestoreOption o = ln.Tag as RestoreOption;
+                        if (o != null && o.Available && ln.Checked)
+                        {
+                            leafIds.Add(o.LeafId);
+                            names.Add(RestoreGroupName(o.Group) + " · " + o.Name);
+                        }
+                    }
                 }
             }
-            if (items.Count == 0)
+            if (leafIds.Count == 0)
             {
-                Fusion.Dlg.Show(this, "至少勾选一项可还原内容（不可用的项目会显示原因，先点「检测」）。", PageTitle, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                Fusion.Dlg.Show(this, "至少勾选一个文件级还原项（不可用的项目会置灰并显示原因，先点「检测」）。", PageTitle, MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
             if (!Fusion.Sys.IsAdmin)
@@ -1134,7 +1654,8 @@ namespace ReinstallPlan
                 if (Fusion.Dlg.Show(this, "当前不是管理员权限，驱动安装、hosts 覆盖、注册表导入都会失败。\r\n\r\n建议关闭程序后右键「以管理员身份运行」。\r\n仍然继续吗？",
                     PageTitle, MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
             }
-            string msg = "即将把以下内容写入当前系统：\r\n\r\n" + string.Join("、", names.ToArray()) +
+            string msg = "即将把以下 " + leafIds.Count + " 项写入当前系统：\r\n\r\n" +
+                string.Join("\r\n", names.ToArray()) +
                 "\r\n\r\n来源备份：" + dir +
                 "\r\n\r\n还原前会自动把当前 hosts / 网卡配置 / 注册表关键项导出到回滚目录，可手工回滚。\r\n\r\n确定开始还原吗？";
             if (Fusion.Dlg.Show(this, msg, PageTitle, MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
@@ -1145,8 +1666,8 @@ namespace ReinstallPlan
             _rCancel.Enabled = true;
             _rLog.Text = "";
             LogRestore("备份目录：" + dir);
-            LogRestore("还原项目：" + string.Join("、", names.ToArray()));
-            string[] arr = items.ToArray();
+            LogRestore("还原叶子：" + string.Join("、", names.ToArray()));
+            string[] arr = leafIds.ToArray();
             Fusion.Async2.Run(this, delegate { RestoreWorker(dir, arr); }, delegate
             {
                 _rBusy = 0;
@@ -1220,6 +1741,8 @@ namespace ReinstallPlan
             WriteText(Path.Combine(dir, "回滚说明.md"), sb.ToString());
         }
 
+        // items 为叶子 id（drivers:<目录> / wifi:<文件> / registry:<文件> / hosts / network）；
+        // 兼容旧的大类 id（drivers/hosts/wifi/registry/network）：匹配该组全部可用叶子
         private void RestoreWorker(string dir, string[] items)
         {
             List<string> ok = new List<string>();
@@ -1231,76 +1754,77 @@ namespace ReinstallPlan
                 ExportRollback(rollback);
                 LogRestore("  回滚目录：" + rollback);
 
+                // 解析本次选中的叶子（检测扫描与执行共用 BuildRestoreLeaves）
+                HashSet<string> reqIds = new HashSet<string>();
+                HashSet<string> reqGroups = new HashSet<string>();
                 for (int i = 0; i < items.Length; i++)
                 {
+                    string id = items[i];
+                    if (id == "drivers" || id == "hosts" || id == "wifi" || id == "registry" || id == "network")
+                        reqGroups.Add(id);
+                    else
+                        reqIds.Add(id);
+                }
+                List<RestoreOption> all = BuildRestoreLeaves(dir);
+                List<RestoreOption> targets = new List<RestoreOption>();
+                for (int i = 0; i < all.Count; i++)
+                {
+                    RestoreOption o = all[i];
+                    if (!o.Available) continue;
+                    if (reqIds.Contains(o.LeafId) || reqGroups.Contains(o.Group)) targets.Add(o);
+                }
+
+                for (int i = 0; i < targets.Count; i++)
+                {
                     if (_cancelRestore != 0) { LogRestore("已取消，停止后续还原项目"); break; }
-                    string k = items[i];
-                    if (k == "drivers")
+                    RestoreOption o = targets[i];
+                    string label = RestoreGroupName(o.Group) + " · " + o.Name;
+                    string outp;
+                    int code;
+                    try
                     {
-                        LogRestore("▶ 安装驱动包（pnputil /add-driver，可能较慢）");
-                        string pat = Path.Combine(Path.Combine(dir, "02_驱动包"), "*.inf");
-                        string outp;
-                        int code = RunToolCode("pnputil.exe", "/add-driver \"" + pat + "\" /subdirs /install", 1800000, out outp);
-                        if (code == 0) { ok.Add("驱动包"); LogRestore("  驱动安装完成"); }
-                        else { bad.Add("驱动包：" + FirstLine(outp)); LogRestore("  驱动安装返回 " + code + "：" + FirstLine(outp)); }
-                    }
-                    else if (k == "hosts")
-                    {
-                        LogRestore("▶ 还原 hosts");
-                        try
+                        if (o.Group == "drivers")
                         {
-                            string src = Path.Combine(Path.Combine(dir, "04_网络配置"), "hosts.txt");
+                            LogRestore("▶ 安装驱动目录：" + o.Name + "（pnputil，可能较慢）");
+                            string pat = Path.Combine(o.FilePath, "*.inf");
+                            code = RunToolCode("pnputil.exe", "/add-driver \"" + pat + "\" /subdirs /install", 1800000, out outp);
+                            if (code == 0) { ok.Add(label); LogRestore("  完成：" + o.Name); }
+                            else { bad.Add(label + "：" + FirstLine(outp)); LogRestore("  返回 " + code + "：" + FirstLine(outp)); }
+                        }
+                        else if (o.Group == "hosts")
+                        {
+                            LogRestore("▶ 还原 hosts");
                             string dst = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "drivers\\etc\\hosts");
-                            File.Copy(src, dst, true);
-                            ok.Add("hosts");
+                            File.Copy(o.FilePath, dst, true);
+                            ok.Add(label);
                             LogRestore("  已覆盖 " + dst);
                         }
-                        catch (Exception ex) { bad.Add("hosts：" + ex.Message); LogRestore("  失败：" + ex.Message); }
-                    }
-                    else if (k == "wifi")
-                    {
-                        LogRestore("▶ 导入 WiFi 配置");
-                        string wdir = Path.Combine(Path.Combine(dir, "04_网络配置"), "WiFi配置");
-                        string[] xmls = CountFiles(wdir, "*.xml") > 0 ? Directory.GetFiles(wdir, "*.xml", SearchOption.AllDirectories) : new string[0];
-                        int good = 0, fail = 0;
-                        for (int x = 0; x < xmls.Length; x++)
+                        else if (o.Group == "wifi")
                         {
-                            if (_cancelRestore != 0) break;
-                            string outp;
-                            int code = RunToolCode("netsh.exe", "wlan add profile filename=\"" + xmls[x] + "\" user=all", 60000, out outp);
-                            if (code == 0) good++;
-                            else { fail++; LogRestore("  " + Path.GetFileName(xmls[x]) + " 导入失败：" + FirstLine(outp)); }
+                            LogRestore("▶ 导入 WiFi 配置：" + o.Name);
+                            code = RunToolCode("netsh.exe", "wlan add profile filename=\"" + o.FilePath + "\" user=all", 60000, out outp);
+                            if (code == 0) { ok.Add(label); LogRestore("  已导入 " + o.Name); }
+                            else { bad.Add(label + "：" + FirstLine(outp)); LogRestore("  失败：" + FirstLine(outp)); }
                         }
-                        if (good > 0) ok.Add("WiFi " + good + " 个");
-                        if (fail > 0) bad.Add("WiFi 失败 " + fail + " 个");
-                        LogRestore("  已导入 " + good + " 个，失败 " + fail + " 个");
-                    }
-                    else if (k == "registry")
-                    {
-                        LogRestore("▶ 导入注册表关键项");
-                        string rd = Path.Combine(dir, "05_注册表");
-                        string[] regs = CountFiles(rd, "*.reg") > 0 ? Directory.GetFiles(rd, "*.reg", SearchOption.AllDirectories) : new string[0];
-                        int good = 0, fail = 0;
-                        for (int x = 0; x < regs.Length; x++)
+                        else if (o.Group == "registry")
                         {
-                            if (_cancelRestore != 0) break;
-                            string outp;
-                            int code = RunToolCode("reg.exe", "import \"" + regs[x] + "\"", 60000, out outp);
-                            if (code == 0) good++;
-                            else { fail++; LogRestore("  " + Path.GetFileName(regs[x]) + " 导入失败：" + FirstLine(outp)); }
+                            LogRestore("▶ 导入注册表文件：" + o.Name);
+                            code = RunToolCode("reg.exe", "import \"" + o.FilePath + "\"", 60000, out outp);
+                            if (code == 0) { ok.Add(label); LogRestore("  已导入 " + o.Name); }
+                            else { bad.Add(label + "：" + FirstLine(outp)); LogRestore("  失败：" + FirstLine(outp)); }
                         }
-                        if (good > 0) ok.Add("注册表 " + good + " 项");
-                        if (fail > 0) bad.Add("注册表失败 " + fail + " 项");
-                        LogRestore("  已导入 " + good + " 个，失败 " + fail + " 个");
+                        else if (o.Group == "network")
+                        {
+                            LogRestore("▶ 导入网络接口配置（netsh）");
+                            code = RunToolCode("netsh.exe", "-f \"" + o.FilePath + "\"", 120000, out outp);
+                            if (code == 0) { ok.Add(label); LogRestore("  已导入接口配置"); }
+                            else { bad.Add(label + "：" + FirstLine(outp)); LogRestore("  失败：" + FirstLine(outp)); }
+                        }
                     }
-                    else if (k == "network")
+                    catch (Exception ex)
                     {
-                        LogRestore("▶ 导入网络接口配置（netsh）");
-                        string dump = Path.Combine(Path.Combine(dir, "04_网络配置"), "netsh接口配置.txt");
-                        string outp;
-                        int code = RunToolCode("netsh.exe", "-f \"" + dump + "\"", 120000, out outp);
-                        if (code == 0) { ok.Add("网络接口配置"); LogRestore("  已导入接口配置"); }
-                        else { bad.Add("网络接口配置：" + FirstLine(outp)); LogRestore("  导入失败：" + FirstLine(outp)); }
+                        bad.Add(label + "：" + ex.Message);
+                        LogRestore("  失败：" + ex.Message);
                     }
                 }
             }
@@ -1455,7 +1979,13 @@ namespace ReinstallPlan
         }
 
         // ==================== 备份执行 ====================
+        // 旧签名兼容：无子项参数时按各大类全部子项执行
         private void BackupWorker(string dir, string[] items)
+        {
+            BackupWorker(dir, items, null);
+        }
+
+        private void BackupWorker(string dir, string[] items, Dictionary<string, List<string>> subs)
         {
             try
             {
@@ -1469,11 +1999,42 @@ namespace ReinstallPlan
                 string d7 = Path.Combine(dir, "07_激活信息");
                 string d8 = Path.Combine(dir, "08_共享与打印");
                 string d9 = Path.Combine(dir, "09_计划任务与服务");
-                EnsureDir(d1); EnsureDir(d2); EnsureDir(d3); EnsureDir(d4); EnsureDir(d5);
-                EnsureDir(d6); EnsureDir(d7); EnsureDir(d8); EnsureDir(d9);
+                // 目录按需创建：未选子项不产生空目录占位
 
                 List<string> summary = new List<string>();
                 List<string> failed = new List<string>();
+
+                // 子项是否执行：subs 缺省 / 该组缺失 / 空列表时按全选（兼容旧请求）
+                System.Func<string, string, bool> subOn = delegate(string group, string sub)
+                {
+                    if (subs == null) return true;
+                    List<string> list;
+                    if (!subs.TryGetValue(group, out list) || list == null || list.Count == 0) return true;
+                    return list.Contains(sub);
+                };
+
+                // 单个子项落盘的统一封装：成功计入 okNames，异常计入 failed
+                System.Action<List<string>, List<string>, string, string, string, Func<string>> backupOne =
+                    delegate(List<string> okNames, List<string> failedList, string group, string subName, string file, Func<string> build)
+                    {
+                        try
+                        {
+                            WriteText(file, build());
+                            okNames.Add(subName);
+                            LogLine("  已生成 " + Path.GetFileName(file));
+                        }
+                        catch (Exception ex)
+                        {
+                            failedList.Add(group + " - " + subName + "：" + ex.Message);
+                            LogLine("  " + subName + " 失败：" + ex.Message);
+                        }
+                    };
+
+                System.Func<string, int> subTotal = delegate(string group)
+                {
+                    BackupOption oo = FindOption(group);
+                    return oo == null ? 0 : oo.Subs.Count;
+                };
 
                 for (int i = 0; i < items.Length; i++)
                 {
@@ -1486,127 +2047,240 @@ namespace ReinstallPlan
                     if (k == "system")
                     {
                         LogLine("▶ 采集系统信息");
-                        try
-                        {
-                            WriteText(Path.Combine(d1, "系统信息.txt"), BuildSystemInfo());
-                            summary.Add("系统信息：系统信息.txt");
-                            LogLine("  已生成 系统信息.txt");
-                        }
-                        catch (Exception ex) { failed.Add("系统信息：" + ex.Message); LogLine("  失败：" + ex.Message); }
+                        List<string> okNames = new List<string>();
+                        if (subOn(k, "os"))
+                            backupOne(okNames, failed, "系统信息", "系统版本", Path.Combine(d1, "系统版本.txt"), BuildSysVersion);
+                        if (subOn(k, "host"))
+                            backupOne(okNames, failed, "系统信息", "主机与域", Path.Combine(d1, "主机与域.txt"), BuildHostInfo);
+                        if (subOn(k, "hardware"))
+                            backupOne(okNames, failed, "系统信息", "硬件概要", Path.Combine(d1, "硬件概要.txt"), BuildHardwareInfo);
+                        if (subOn(k, "disk"))
+                            backupOne(okNames, failed, "系统信息", "磁盘分区", Path.Combine(d1, "磁盘分区.txt"), BuildDiskInfo);
+                        if (subOn(k, "hotfix"))
+                            backupOne(okNames, failed, "系统信息", "补丁列表", Path.Combine(d1, "补丁列表.csv"), BuildHotfixCsv);
+                        if (okNames.Count > 0)
+                            summary.Add("系统信息：" + string.Join("、", okNames.ToArray()) + "（" + okNames.Count + "/" + subTotal(k) + " 项）");
                     }
                     else if (k == "drivers")
                     {
-                        LogLine("▶ 导出驱动包（pnputil，可能较慢）");
-                        string outp = RunTool("pnputil.exe", "/export-driver * \"" + d2 + "\"", 1200000);
-                        int n = Directory.Exists(d2) ? Directory.GetDirectories(d2).Length : 0;
-                        if (n == 0)
+                        List<string> okNames = new List<string>();
+                        bool wantThird = subOn(k, "thirdparty");
+                        bool wantLog = subOn(k, "log");
+                        string outp = null;
+                        if (wantThird)
                         {
-                            LogLine("  pnputil 未导出，尝试 DISM 兜底");
-                            RunTool("dism.exe", "/online /export-driver /destination:\"" + d2 + "\"", 1800000);
-                            n = Directory.Exists(d2) ? Directory.GetDirectories(d2).Length : 0;
+                            LogLine("▶ 导出第三方驱动包（pnputil，可能较慢）");
+                            EnsureDir(d2);
+                            outp = RunTool("pnputil.exe", "/export-driver * \"" + d2 + "\"", 1200000);
+                            int n = Directory.Exists(d2) ? Directory.GetDirectories(d2).Length : 0;
+                            if (n == 0)
+                            {
+                                LogLine("  pnputil 未导出，尝试 DISM 兜底");
+                                RunTool("dism.exe", "/online /export-driver /destination:\"" + d2 + "\"", 1800000);
+                                n = Directory.Exists(d2) ? Directory.GetDirectories(d2).Length : 0;
+                            }
+                            if (n > 0) { okNames.Add("第三方驱动包（" + n + " 个目录）"); LogLine("  已导出 " + n + " 个驱动目录"); }
+                            else { failed.Add("驱动包 - 第三方驱动包：未导出任何驱动（可能需要管理员权限）"); LogLine("  未导出任何驱动"); }
                         }
-                        if (n > 0) { summary.Add("驱动包：" + n + " 个驱动目录"); LogLine("  已导出 " + n + " 个驱动目录"); }
-                        else { failed.Add("驱动包：未导出任何驱动（可能需要管理员权限）"); LogLine("  未导出任何驱动"); }
-                        if (!string.IsNullOrEmpty(outp)) WriteText(Path.Combine(d2, "导出日志.txt"), outp);
+                        if (wantLog)
+                        {
+                            // 未导出驱动时，用 enum-drivers 输出作为清单日志
+                            if (string.IsNullOrEmpty(outp))
+                            {
+                                LogLine("▶ 导出驱动日志（pnputil /enum-drivers）");
+                                outp = RunTool("pnputil.exe", "/enum-drivers", 120000);
+                            }
+                            backupOne(okNames, failed, "驱动包", "导出日志", Path.Combine(d2, "导出日志.txt"), delegate { return outp; });
+                        }
+                        if (okNames.Count > 0)
+                            summary.Add("驱动包：" + string.Join("、", okNames.ToArray()) + "（" + okNames.Count + "/" + subTotal(k) + " 项）");
                     }
                     else if (k == "software")
                     {
-                        LogLine("▶ 导出已安装软件清单");
-                        try
+                        LogLine("▶ 导出软件清单");
+                        List<string> okNames = new List<string>();
+                        if (subOn(k, "csv"))
                         {
-                            List<string[]> rows = ReadSoftware();
-                            StringBuilder sb = new StringBuilder();
-                            sb.AppendLine("名称,版本,发布者,安装日期,安装位置");
-                            for (int j = 0; j < rows.Count; j++)
-                                sb.AppendLine(Csv(rows[j]));
-                            WriteText(Path.Combine(d3, "已安装软件.csv"), sb.ToString());
-                            summary.Add("软件清单：" + rows.Count + " 个已安装软件");
-                            LogLine("  已导出 " + rows.Count + " 个软件");
+                            backupOne(okNames, failed, "软件清单", "已安装软件 CSV", Path.Combine(d3, "已安装软件.csv"), delegate
+                            {
+                                List<string[]> rows = ReadSoftware();
+                                StringBuilder sb = new StringBuilder();
+                                sb.AppendLine("名称,版本,发布者,安装日期,安装位置");
+                                for (int j = 0; j < rows.Count; j++)
+                                    sb.AppendLine(Csv(rows[j]));
+                                LogLine("  已导出 " + rows.Count + " 个软件");
+                                return sb.ToString();
+                            });
                         }
-                        catch (Exception ex) { failed.Add("软件清单：" + ex.Message); LogLine("  失败：" + ex.Message); }
+                        if (subOn(k, "winget"))
+                        {
+                            backupOne(okNames, failed, "软件清单", "winget 清单", Path.Combine(d3, "winget清单.txt"), delegate
+                            {
+                                string outp = RunTool("winget.exe", "list --accept-source-agreements", 120000);
+                                return "# winget list 导出时间 " + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + "\r\n" + outp;
+                            });
+                        }
+                        if (okNames.Count > 0)
+                            summary.Add("软件清单：" + string.Join("、", okNames.ToArray()) + "（" + okNames.Count + "/" + subTotal(k) + " 项）");
                     }
                     else if (k == "network")
                     {
                         LogLine("▶ 导出网络配置");
-                        WriteText(Path.Combine(d4, "ipconfig_all.txt"), RunTool("ipconfig.exe", "/all", 60000));
-                        WriteText(Path.Combine(d4, "路由表.txt"), RunTool("cmd.exe", "/c route print", 60000));
-                        WriteText(Path.Combine(d4, "netsh接口配置.txt"), RunTool("cmd.exe", "/c netsh -c interface dump", 60000));
-                        WriteText(Path.Combine(d4, "映射驱动器.txt"), RunTool("cmd.exe", "/c net use", 30000));
-                        WriteText(Path.Combine(d4, "ARP表.txt"), RunTool("cmd.exe", "/c arp -a", 30000));
-                        string wdir = Path.Combine(d4, "WiFi配置");
-                        EnsureDir(wdir);
-                        WriteText(Path.Combine(d4, "WiFi导出.txt"), RunTool("cmd.exe", "/c netsh wlan export profile folder=\"" + wdir + "\" key=clear", 120000));
-                        try
+                        List<string> okNames = new List<string>();
+                        if (subOn(k, "ipconfig"))
                         {
-                            string hosts = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "drivers\\etc\\hosts");
-                            if (File.Exists(hosts)) File.Copy(hosts, Path.Combine(d4, "hosts.txt"), true);
+                            try
+                            {
+                                WriteText(Path.Combine(d4, "ipconfig_all.txt"), RunTool("ipconfig.exe", "/all", 60000));
+                                WriteText(Path.Combine(d4, "路由表.txt"), RunTool("cmd.exe", "/c route print", 60000));
+                                WriteText(Path.Combine(d4, "netsh接口配置.txt"), RunTool("cmd.exe", "/c netsh -c interface dump", 60000));
+                                WriteText(Path.Combine(d4, "ARP表.txt"), RunTool("cmd.exe", "/c arp -a", 30000));
+                                okNames.Add("接口与路由");
+                                LogLine("  已生成 ipconfig_all / 路由表 / netsh接口配置 / ARP表");
+                            }
+                            catch (Exception ex) { failed.Add("网络配置 - 接口与路由：" + ex.Message); LogLine("  失败：" + ex.Message); }
                         }
-                        catch { }
-                        summary.Add("网络配置：IP / 路由 / WiFi / hosts / 映射驱动器");
-                        LogLine("  已导出网络配置");
+                        if (subOn(k, "wifi"))
+                        {
+                            try
+                            {
+                                string wdir = Path.Combine(d4, "WiFi配置");
+                                EnsureDir(wdir);
+                                string wout = RunTool("cmd.exe", "/c netsh wlan export profile folder=\"" + wdir + "\" key=clear", 120000);
+                                WriteText(Path.Combine(d4, "WiFi导出.txt"), wout);
+                                okNames.Add("WiFi 配置");
+                                LogLine("  已导出 WiFi 配置到 WiFi配置 目录");
+                            }
+                            catch (Exception ex) { failed.Add("网络配置 - WiFi：" + ex.Message); LogLine("  失败：" + ex.Message); }
+                        }
+                        if (subOn(k, "hosts"))
+                        {
+                            try
+                            {
+                                string hosts = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "drivers\\etc\\hosts");
+                                if (File.Exists(hosts)) File.Copy(hosts, Path.Combine(d4, "hosts.txt"), true);
+                                else WriteText(Path.Combine(d4, "hosts.txt"), "# 未找到系统 hosts 文件\r\n");
+                                okNames.Add("hosts");
+                                LogLine("  已复制 hosts");
+                            }
+                            catch (Exception ex) { failed.Add("网络配置 - hosts：" + ex.Message); LogLine("  失败：" + ex.Message); }
+                        }
+                        if (subOn(k, "drives"))
+                            backupOne(okNames, failed, "网络配置", "映射驱动器", Path.Combine(d4, "映射驱动器.txt"),
+                                delegate { return RunTool("cmd.exe", "/c net use", 30000); });
+                        if (subOn(k, "proxy"))
+                            backupOne(okNames, failed, "网络配置", "代理设置", Path.Combine(d4, "代理设置.txt"), BuildProxyText);
+                        if (okNames.Count > 0)
+                            summary.Add("网络配置：" + string.Join("、", okNames.ToArray()) + "（" + okNames.Count + "/" + subTotal(k) + " 项）");
                     }
                     else if (k == "registry")
                     {
                         LogLine("▶ 导出注册表关键项");
-                        int okc = 0;
-                        if (RegExport("HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Run", Path.Combine(d5, "HKLM_Run.reg"))) okc++;
-                        if (RegExport("HKLM\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Run", Path.Combine(d5, "HKLM_Run_WOW64.reg"))) okc++;
-                        if (RegExport("HKCU\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Run", Path.Combine(d5, "HKCU_Run.reg"))) okc++;
-                        if (RegExport("HKLM\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Environment", Path.Combine(d5, "HKLM_环境变量.reg"))) okc++;
-                        if (RegExport("HKCU\\Environment", Path.Combine(d5, "HKCU_环境变量.reg"))) okc++;
-                        summary.Add("注册表：导出 " + okc + " 个关键分支");
-                        LogLine("  已导出 " + okc + " 个分支");
+                        EnsureDir(d5);
+                        List<string> okNames = new List<string>();
+                        // id / 显示名 / 注册表键 / 文件名
+                        string[][] regDefs = new string[][] {
+                            new string[] { "run-hklm", "HKLM 启动项", "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Run", "HKLM_Run.reg" },
+                            new string[] { "run-wow64", "HKLM 启动项(WOW64)", "HKLM\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Run", "HKLM_Run_WOW64.reg" },
+                            new string[] { "run-hkcu", "HKCU 启动项", "HKCU\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Run", "HKCU_Run.reg" },
+                            new string[] { "env-hklm", "系统环境变量", "HKLM\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Environment", "HKLM_环境变量.reg" },
+                            new string[] { "env-hkcu", "用户环境变量", "HKCU\\Environment", "HKCU_环境变量.reg" }
+                        };
+                        for (int r = 0; r < regDefs.Length; r++)
+                        {
+                            if (!subOn(k, regDefs[r][0])) continue;
+                            string file = Path.Combine(d5, regDefs[r][3]);
+                            if (RegExport(regDefs[r][2], file))
+                            {
+                                okNames.Add(regDefs[r][1]);
+                                LogLine("  已导出 " + regDefs[r][3]);
+                            }
+                            else
+                            {
+                                failed.Add("注册表 - " + regDefs[r][1] + "：导出失败");
+                                LogLine("  " + regDefs[r][3] + " 导出失败");
+                            }
+                        }
+                        if (okNames.Count > 0)
+                            summary.Add("注册表：" + string.Join("、", okNames.ToArray()) + "（" + okNames.Count + "/" + subTotal(k) + " 个分支）");
                     }
                     else if (k == "users")
                     {
                         LogLine("▶ 统计用户资料");
-                        try
+                        List<string> okNames = new List<string>();
+                        string[][] userDefs = new string[][] {
+                            new string[] { "desktop", "桌面", "桌面.txt" },
+                            new string[] { "documents", "文档", "文档.txt" },
+                            new string[] { "pictures", "图片", "图片.txt" },
+                            new string[] { "downloads", "下载", "下载.txt" },
+                            new string[] { "favorites", "收藏夹", "收藏夹.txt" }
+                        };
+                        for (int u = 0; u < userDefs.Length; u++)
                         {
-                            WriteText(Path.Combine(d6, "用户资料清单.txt"), BuildUserProfileText());
-                            summary.Add("用户资料：各用户目录占用统计（需手工复制文件）");
-                            LogLine("  已生成用户资料清单");
+                            if (!subOn(k, userDefs[u][0])) continue;
+                            string subName = userDefs[u][1];
+                            string file = Path.Combine(d6, userDefs[u][2]);
+                            backupOne(okNames, failed, "用户资料", subName, file,
+                                delegate { return BuildUserFolderText(userDefs[u][0], subName); });
                         }
-                        catch (Exception ex) { failed.Add("用户资料：" + ex.Message); LogLine("  失败：" + ex.Message); }
+                        if (okNames.Count > 0)
+                            summary.Add("用户资料：" + string.Join("、", okNames.ToArray()) + "（" + okNames.Count + "/" + subTotal(k) + " 项，仅统计需手工复制）");
                     }
                     else if (k == "activation")
                     {
                         LogLine("▶ 采集激活信息");
-                        string a1 = RunTool("cmd.exe", "/c cscript //nologo %windir%\\system32\\slmgr.vbs /dli", 60000);
-                        string a2 = RunTool("cmd.exe", "/c cscript //nologo %windir%\\system32\\slmgr.vbs /dlv", 60000);
-                        WriteText(Path.Combine(d7, "Windows激活状态.txt"), a1);
-                        WriteText(Path.Combine(d7, "Windows激活详情.txt"), a2);
-                        summary.Add("激活信息：激活状态 / 详情");
-                        LogLine("  已导出激活信息");
+                        List<string> okNames = new List<string>();
+                        if (subOn(k, "dli"))
+                            backupOne(okNames, failed, "激活信息", "激活状态", Path.Combine(d7, "Windows激活状态.txt"),
+                                delegate { return RunTool("cmd.exe", "/c cscript //nologo %windir%\\system32\\slmgr.vbs /dli", 60000); });
+                        if (subOn(k, "dlv"))
+                            backupOne(okNames, failed, "激活信息", "激活详情", Path.Combine(d7, "Windows激活详情.txt"),
+                                delegate { return RunTool("cmd.exe", "/c cscript //nologo %windir%\\system32\\slmgr.vbs /dlv", 60000); });
+                        if (subOn(k, "oem"))
+                            backupOne(okNames, failed, "激活信息", "OEM 密钥", Path.Combine(d7, "OEM密钥.txt"), BuildOemKeyText);
+                        if (okNames.Count > 0)
+                            summary.Add("激活信息：" + string.Join("、", okNames.ToArray()) + "（" + okNames.Count + "/" + subTotal(k) + " 项）");
                     }
                     else if (k == "shares")
                     {
                         LogLine("▶ 导出共享与权限");
-                        try
-                        {
-                            WriteText(Path.Combine(d8, "共享清单.txt"), BuildShares());
-                            summary.Add("共享：共享列表与路径");
-                            LogLine("  已导出共享清单");
-                        }
-                        catch (Exception ex) { failed.Add("共享：" + ex.Message); LogLine("  失败：" + ex.Message); }
+                        List<string> okNames = new List<string>();
+                        if (subOn(k, "list"))
+                            backupOne(okNames, failed, "共享与权限", "共享列表", Path.Combine(d8, "共享清单.txt"), BuildShareList);
+                        if (subOn(k, "perm"))
+                            backupOne(okNames, failed, "共享与权限", "共享权限", Path.Combine(d8, "共享权限.txt"), BuildSharePerm);
+                        if (subOn(k, "sessions"))
+                            backupOne(okNames, failed, "共享与权限", "连接会话", Path.Combine(d8, "连接会话.txt"), BuildShareSessions);
+                        if (okNames.Count > 0)
+                            summary.Add("共享与权限：" + string.Join("、", okNames.ToArray()) + "（" + okNames.Count + "/" + subTotal(k) + " 项）");
                     }
                     else if (k == "printers")
                     {
                         LogLine("▶ 导出打印机清单");
-                        try
-                        {
-                            WriteText(Path.Combine(d8, "打印机清单.txt"), BuildPrinters());
-                            summary.Add("打印机：清单与端口");
-                            LogLine("  已导出打印机清单");
-                        }
-                        catch (Exception ex) { failed.Add("打印机：" + ex.Message); LogLine("  失败：" + ex.Message); }
+                        List<string> okNames = new List<string>();
+                        if (subOn(k, "printers"))
+                            backupOne(okNames, failed, "打印机清单", "打印机清单", Path.Combine(d8, "打印机清单.txt"), BuildPrinterList);
+                        if (subOn(k, "ports"))
+                            backupOne(okNames, failed, "打印机清单", "打印机端口", Path.Combine(d8, "打印机端口.txt"), BuildPrinterPorts);
+                        if (subOn(k, "drivers"))
+                            backupOne(okNames, failed, "打印机清单", "打印机驱动", Path.Combine(d8, "打印机驱动.txt"), BuildPrinterDrivers);
+                        if (okNames.Count > 0)
+                            summary.Add("打印机清单：" + string.Join("、", okNames.ToArray()) + "（" + okNames.Count + "/" + subTotal(k) + " 项）");
                     }
                     else if (k == "tasks")
                     {
                         LogLine("▶ 导出计划任务与服务");
-                        WriteText(Path.Combine(d9, "计划任务.csv"), RunTool("schtasks.exe", "/query /fo CSV /v", 120000));
-                        WriteText(Path.Combine(d9, "自启服务.txt"), RunTool("cmd.exe", "/c sc query type= service state= all", 60000));
-                        summary.Add("计划任务与服务：计划任务 / 自启服务");
-                        LogLine("  已导出计划任务与服务");
+                        List<string> okNames = new List<string>();
+                        if (subOn(k, "tasks"))
+                            backupOne(okNames, failed, "计划任务与服务", "计划任务", Path.Combine(d9, "计划任务.csv"),
+                                delegate { return RunTool("schtasks.exe", "/query /fo CSV /v", 120000); });
+                        if (subOn(k, "services"))
+                            backupOne(okNames, failed, "计划任务与服务", "自启服务", Path.Combine(d9, "自启服务.txt"),
+                                delegate { return RunTool("cmd.exe", "/c sc query type= service state= all", 60000); });
+                        if (subOn(k, "startup"))
+                            backupOne(okNames, failed, "计划任务与服务", "启动项", Path.Combine(d9, "启动项.txt"), BuildStartupText);
+                        if (okNames.Count > 0)
+                            summary.Add("计划任务与服务：" + string.Join("、", okNames.ToArray()) + "（" + okNames.Count + "/" + subTotal(k) + " 项）");
                     }
                 }
 
@@ -1627,12 +2301,15 @@ namespace ReinstallPlan
 
                 try
                 {
+                    string summaryText = string.Join("\r\n", summary.ToArray());
                     BeginInvoke((MethodInvoker)delegate
                     {
                         if (!IsDisposed)
                         {
-                            Fusion.Dlg.Show(this, "备份完成。\r\n\r\n目录：" + dir + "\r\n文件数：" + files +
-                                (failed.Count > 0 ? "\r\n\r\n需人工处理：" + failed.Count + " 项（见清单）" : ""),
+                            string msg = "备份完成。\r\n\r\n目录：" + dir + "\r\n文件数：" + files +
+                                (summary.Count > 0 ? "\r\n\r\n已按子项备份：\r\n" + summaryText : "") +
+                                (failed.Count > 0 ? "\r\n\r\n需人工处理：" + failed.Count + " 项（见清单）" : "");
+                            Fusion.Dlg.Show(this, msg,
                                 PageTitle, MessageBoxButtons.OK, failed.Count > 0 ? MessageBoxIcon.Warning : MessageBoxIcon.Information);
                         }
                     });
@@ -1734,18 +2411,75 @@ namespace ReinstallPlan
             catch { return false; }
         }
 
-        private static string BuildSystemInfo()
+        // 01_系统信息 · 系统版本.txt
+        private static string BuildSysVersion()
         {
             StringBuilder sb = new StringBuilder();
-            sb.AppendLine("重装前系统信息");
+            sb.AppendLine("系统版本");
+            sb.AppendLine("============================================================");
+            sb.AppendLine("采集时间：" + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"));
+            sb.AppendLine("操作系统：" + Environment.OSVersion.VersionString);
+            sb.AppendLine("ServicePack：" + Environment.OSVersion.ServicePack);
+            sb.AppendLine("系统目录：" + Environment.SystemDirectory);
+            sb.AppendLine("64 位系统：" + Environment.Is64BitOperatingSystem);
+            sb.AppendLine("处理器数：" + Environment.ProcessorCount);
+            try
+            {
+                using (RegistryKey k = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Windows NT\CurrentVersion"))
+                {
+                    if (k != null)
+                    {
+                        sb.AppendLine("产品名称：" + Str(k.GetValue("ProductName")));
+                        sb.AppendLine("版本号：" + Str(k.GetValue("CurrentVersion")) + "  Build " + Str(k.GetValue("CurrentBuild")) + "." + Str(k.GetValue("UBR")));
+                        sb.AppendLine("显示版本：" + Str(k.GetValue("DisplayVersion")));
+                        sb.AppendLine("安装日期：" + Str(k.GetValue("InstallDate")));
+                    }
+                }
+            }
+            catch { }
+            return sb.ToString();
+        }
+
+        // 01_系统信息 · 主机与域.txt
+        private static string BuildHostInfo()
+        {
+            StringBuilder sb = new StringBuilder();
+            sb.AppendLine("主机与域");
             sb.AppendLine("============================================================");
             sb.AppendLine("采集时间：" + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"));
             sb.AppendLine("计算机名：" + Environment.MachineName);
             sb.AppendLine("当前用户：" + Environment.UserDomainName + "\\" + Environment.UserName);
-            sb.AppendLine("操作系统：" + Environment.OSVersion.VersionString);
-            sb.AppendLine("系统目录：" + Environment.SystemDirectory);
-            sb.AppendLine("64 位系统：" + Environment.Is64BitOperatingSystem);
-            sb.AppendLine("处理器数：" + Environment.ProcessorCount);
+            sb.AppendLine("域 / 工作组：" + Environment.UserDomainName);
+            try
+            {
+                sb.AppendLine("完整计算机名：" + System.Net.Dns.GetHostName());
+            }
+            catch { }
+            try
+            {
+                sb.AppendLine("工作组（wmic）：");
+                sb.AppendLine(RunTool("wmic.exe", "computersystem get Name,Domain,Workgroup,PartOfDomain /format:list", 60000));
+            }
+            catch { }
+            return sb.ToString();
+        }
+
+        // 01_系统信息 · 硬件概要.txt
+        private static string BuildHardwareInfo()
+        {
+            StringBuilder sb = new StringBuilder();
+            sb.AppendLine("硬件概要");
+            sb.AppendLine("============================================================");
+            sb.AppendLine("采集时间：" + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"));
+            try
+            {
+                using (RegistryKey k = Registry.LocalMachine.OpenSubKey(@"HARDWARE\DESCRIPTION\System\CentralProcessor\0"))
+                {
+                    if (k != null)
+                        sb.AppendLine("CPU：" + Str(k.GetValue("ProcessorNameString")).Trim());
+                }
+            }
+            catch { }
             try
             {
                 using (System.Management.ManagementObjectSearcher s = new System.Management.ManagementObjectSearcher("SELECT TotalPhysicalMemory FROM Win32_ComputerSystem"))
@@ -1758,9 +2492,21 @@ namespace ReinstallPlan
                 }
             }
             catch { }
-            sb.AppendLine("域/工作组：" + Environment.UserDomainName);
             sb.AppendLine("");
-            sb.AppendLine("逻辑磁盘：");
+            sb.AppendLine("主板 / BIOS：");
+            sb.AppendLine(RunTool("wmic.exe", "bios get Manufacturer,Name,SerialNumber,ReleaseDate /format:list", 60000));
+            sb.AppendLine("主板型号：");
+            sb.AppendLine(RunTool("wmic.exe", "baseboard get Manufacturer,Product,SerialNumber /format:list", 60000));
+            return sb.ToString();
+        }
+
+        // 01_系统信息 · 磁盘分区.txt
+        private static string BuildDiskInfo()
+        {
+            StringBuilder sb = new StringBuilder();
+            sb.AppendLine("磁盘分区");
+            sb.AppendLine("============================================================");
+            sb.AppendLine("采集时间：" + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"));
             try
             {
                 DriveInfo[] ds = DriveInfo.GetDrives();
@@ -1773,13 +2519,17 @@ namespace ReinstallPlan
             }
             catch { }
             sb.AppendLine("");
-            sb.AppendLine("已安装更新（最近 30 个）：");
-            string hf = RunTool("wmic.exe", "qfe get HotFixID,InstalledOn /format:csv", 120000);
-            sb.AppendLine(hf);
-            sb.AppendLine("");
-            sb.AppendLine("主板/BIOS：");
-            sb.AppendLine(RunTool("wmic.exe", "bios get Manufacturer,Name,SerialNumber,ReleaseDate /format:list", 60000));
+            sb.AppendLine("物理磁盘（wmic）：");
+            sb.AppendLine(RunTool("wmic.exe", "diskdrive get Model,Size,InterfaceType /format:list", 60000));
             return sb.ToString();
+        }
+
+        // 01_系统信息 · 补丁列表.csv
+        private static string BuildHotfixCsv()
+        {
+            string hf = RunTool("wmic.exe", "qfe get HotFixID,InstalledOn /format:csv", 120000);
+            if (string.IsNullOrEmpty(hf)) hf = "Node,HotFixID,InstalledOn";
+            return hf;
         }
 
         private static string GB(long bytes)
@@ -1835,12 +2585,26 @@ namespace ReinstallPlan
             return o == null ? "" : o.ToString();
         }
 
-        private static string BuildUserProfileText()
+        // 06_用户资料清单：按子项（桌面/文档/图片/下载/收藏夹）分别统计
+        // 兼容 OneDrive 重定向：当前用户优先读注册表 User Shell Folders
+        private static string BuildUserFolderText(string sub, string displayName)
         {
-            StringBuilder sb = new StringBuilder();
-            sb.AppendLine("用户资料清单（只统计，不复制文件；请手工复制到移动硬盘）");
-            sb.AppendLine("======================================================================");
-            string[] folders = new string[] { "Desktop", "Documents", "Pictures", "Downloads", "Favorites", "Videos", "Music" };
+            string regName;
+            string fallbackName;
+            Environment.SpecialFolder sf;
+            switch (sub)
+            {
+                case "desktop": regName = "Desktop"; fallbackName = "Desktop"; sf = Environment.SpecialFolder.Desktop; break;
+                case "documents": regName = "Personal"; fallbackName = "Documents"; sf = Environment.SpecialFolder.MyDocuments; break;
+                case "pictures": regName = "My Pictures"; fallbackName = "Pictures"; sf = Environment.SpecialFolder.MyPictures; break;
+                case "downloads": regName = "{374DE290-123F-4565-9164-39C4925E467B}"; fallbackName = "Downloads"; sf = Environment.SpecialFolder.UserProfile; break;
+                default: regName = "Favorites"; fallbackName = "Favorites"; sf = Environment.SpecialFolder.Favorites; break;
+            }
+
+            string currentProfile = "";
+            try { currentProfile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile); } catch { }
+            string resolved = ResolveUserShellFolder(regName, sf, fallbackName);
+
             string[] roots = new string[0];
             try
             {
@@ -1848,43 +2612,103 @@ namespace ReinstallPlan
                 if (Directory.Exists(users)) roots = Directory.GetDirectories(users);
             }
             catch { }
-            if (roots.Length == 0) roots = new string[] { Environment.GetFolderPath(Environment.SpecialFolder.UserProfile) };
+            if (roots.Length == 0 && currentProfile.Length > 0) roots = new string[] { currentProfile };
+
+            StringBuilder sb = new StringBuilder();
+            sb.AppendLine(displayName + "（只统计，不复制文件；请手工复制到移动硬盘）");
+            sb.AppendLine("============================================================");
+            sb.AppendLine("采集时间：" + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"));
             for (int i = 0; i < roots.Length; i++)
             {
                 string name = Path.GetFileName(roots[i]);
                 if (name.Equals("Public", StringComparison.OrdinalIgnoreCase) || name.Equals("Default", StringComparison.OrdinalIgnoreCase) ||
                     name.Equals("Default User", StringComparison.OrdinalIgnoreCase) || name.StartsWith("All Users", StringComparison.OrdinalIgnoreCase)) continue;
+
+                bool isCurrent = string.Equals(roots[i].TrimEnd('\\'), currentProfile.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase);
+                string p = isCurrent ? resolved : Path.Combine(roots[i], fallbackName);
                 sb.AppendLine("");
-                sb.AppendLine("用户：" + name + "   （" + roots[i] + "）");
-                for (int f = 0; f < folders.Length; f++)
+                sb.AppendLine("用户：" + name + "   （" + p + "）");
+                if (!Directory.Exists(p))
                 {
-                    string p = Path.Combine(roots[i], folders[f]);
-                    if (!Directory.Exists(p)) continue;
-                    long size = 0;
-                    int count = 0;
-                    try
-                    {
-                        string[] fs = Directory.GetFiles(p, "*", SearchOption.AllDirectories);
-                        count = fs.Length;
-                        for (int x = 0; x < fs.Length; x++)
-                        {
-                            try { size += new FileInfo(fs[x]).Length; } catch { }
-                        }
-                    }
-                    catch { }
-                    sb.AppendLine("  " + Pad(folders[f], 12) + count.ToString().PadLeft(6) + " 个文件   " + SizeText(size));
+                    sb.AppendLine("  目录不存在或无法访问");
+                    continue;
                 }
-                string[] biz = new string[] {
-                    Path.Combine(Path.Combine(roots[i], "Documents"), "WeChat Files"),
-                    Path.Combine(Path.Combine(roots[i], "Documents"), "Tencent Files"),
-                    Path.Combine(Path.Combine(roots[i], "Documents"), "WXWork")
-                };
-                for (int b = 0; b < biz.Length; b++)
-                    if (Directory.Exists(biz[b])) sb.AppendLine("  业务数据：" + biz[b] + "   ← 记得单独备份");
+                long size = 0;
+                int count = 0;
+                CountFolder(p, out count, out size);
+                sb.AppendLine("  " + displayName + "：" + count.ToString().PadLeft(6) + " 个文件   " + SizeText(size));
+
+                if (sub == "documents")
+                {
+                    string[] biz = new string[] {
+                        Path.Combine(p, "WeChat Files"),
+                        Path.Combine(p, "Tencent Files"),
+                        Path.Combine(p, "WXWork")
+                    };
+                    for (int b = 0; b < biz.Length; b++)
+                        if (Directory.Exists(biz[b])) sb.AppendLine("  业务数据：" + biz[b] + "   ← 记得单独备份");
+                }
             }
             sb.AppendLine("");
-            sb.AppendLine("提醒：桌面 / 文档 / 图片 / 下载 / 收藏夹 建议整体复制；微信、QQ 接收文件默认在「文档」下。");
+            sb.AppendLine("提醒：" + displayName + " 建议整体复制；OneDrive 重定向目录会在上方显示真实路径。");
             return sb.ToString();
+        }
+
+        private static string ResolveUserShellFolder(string regName, Environment.SpecialFolder sf, string fallbackName)
+        {
+            try
+            {
+                using (RegistryKey k = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders"))
+                {
+                    if (k != null)
+                    {
+                        object v = k.GetValue(regName);
+                        if (v != null)
+                        {
+                            string p = Environment.ExpandEnvironmentVariables(v.ToString().Trim());
+                            if (p.Length > 0) return p;
+                        }
+                    }
+                }
+                using (RegistryKey k = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Explorer\Shell Folders"))
+                {
+                    if (k != null)
+                    {
+                        object v = k.GetValue(regName);
+                        if (v != null)
+                        {
+                            string p = Environment.ExpandEnvironmentVariables(v.ToString().Trim());
+                            if (p.Length > 0) return p;
+                        }
+                    }
+                }
+            }
+            catch { }
+            try
+            {
+                if (sf == Environment.SpecialFolder.UserProfile)
+                    return Path.Combine(Environment.GetFolderPath(sf), fallbackName);
+                string p = Environment.GetFolderPath(sf);
+                if (!string.IsNullOrEmpty(p)) return p;
+            }
+            catch { }
+            return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), fallbackName);
+        }
+
+        private static void CountFolder(string p, out int count, out long size)
+        {
+            count = 0;
+            size = 0;
+            try
+            {
+                string[] fs = Directory.GetFiles(p, "*", SearchOption.AllDirectories);
+                count = fs.Length;
+                for (int x = 0; x < fs.Length; x++)
+                {
+                    try { size += new FileInfo(fs[x]).Length; } catch { }
+                }
+            }
+            catch { }
         }
 
         private static string Pad(string s, int n)
@@ -1901,28 +2725,170 @@ namespace ReinstallPlan
             return b + " B";
         }
 
-        private static string BuildShares()
+        // 08_共享与打印 · 共享清单.txt
+        private static string BuildShareList()
         {
             StringBuilder sb = new StringBuilder();
             sb.AppendLine("共享列表");
             sb.AppendLine("============================================================");
-            string outp = RunTool("powershell.exe", "-NoProfile -Command \"Get-SmbShare | ForEach-Object { $_.Name + '  ->  ' + $_.Path + '  ' + $_.Description }\"", 60000);
-            sb.AppendLine(outp);
-            sb.AppendLine("");
-            sb.AppendLine("共享权限：");
+            sb.AppendLine("采集时间：" + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"));
+            sb.AppendLine(RunTool("powershell.exe", "-NoProfile -Command \"Get-SmbShare | ForEach-Object { $_.Name + '  ->  ' + $_.Path + '  ' + $_.Description }\"", 60000));
+            return sb.ToString();
+        }
+
+        // 08_共享与打印 · 共享权限.txt
+        private static string BuildSharePerm()
+        {
+            StringBuilder sb = new StringBuilder();
+            sb.AppendLine("共享权限");
+            sb.AppendLine("============================================================");
+            sb.AppendLine("采集时间：" + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"));
             sb.AppendLine(RunTool("powershell.exe", "-NoProfile -Command \"Get-SmbShare | ForEach-Object { $n=$_.Name; Get-SmbShareAccess -Name $n | ForEach-Object { $n + '  ' + $_.AccountName + ' = ' + $_.AccessRight } }\"", 90000));
             return sb.ToString();
         }
 
-        private static string BuildPrinters()
+        // 08_共享与打印 · 连接会话.txt
+        private static string BuildShareSessions()
+        {
+            StringBuilder sb = new StringBuilder();
+            sb.AppendLine("连接会话（SMB）");
+            sb.AppendLine("============================================================");
+            sb.AppendLine("采集时间：" + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"));
+            sb.AppendLine(RunTool("powershell.exe", "-NoProfile -Command \"Get-SmbSession | Select-Object ClientComputerName,ClientUserName,NumOpens,Dialect | Format-Table -AutoSize | Out-String -Width 200\"", 60000));
+            return sb.ToString();
+        }
+
+        // 08_共享与打印 · 打印机清单.txt
+        private static string BuildPrinterList()
         {
             StringBuilder sb = new StringBuilder();
             sb.AppendLine("打印机清单");
             sb.AppendLine("============================================================");
+            sb.AppendLine("采集时间：" + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"));
             sb.AppendLine(RunTool("powershell.exe", "-NoProfile -Command \"Get-Printer | Select-Object Name,DriverName,PortName,Shared,ShareName | Format-Table -AutoSize | Out-String -Width 200\"", 90000));
-            sb.AppendLine("");
-            sb.AppendLine("打印机端口：");
+            return sb.ToString();
+        }
+
+        // 08_共享与打印 · 打印机端口.txt
+        private static string BuildPrinterPorts()
+        {
+            StringBuilder sb = new StringBuilder();
+            sb.AppendLine("打印机端口");
+            sb.AppendLine("============================================================");
+            sb.AppendLine("采集时间：" + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"));
             sb.AppendLine(RunTool("powershell.exe", "-NoProfile -Command \"Get-PrinterPort | Select-Object Name,PrinterHostAddress,PortNumber | Format-Table -AutoSize | Out-String -Width 200\"", 60000));
+            return sb.ToString();
+        }
+
+        // 08_共享与打印 · 打印机驱动.txt
+        private static string BuildPrinterDrivers()
+        {
+            StringBuilder sb = new StringBuilder();
+            sb.AppendLine("打印机驱动");
+            sb.AppendLine("============================================================");
+            sb.AppendLine("采集时间：" + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"));
+            sb.AppendLine(RunTool("powershell.exe", "-NoProfile -Command \"Get-PrinterDriver | Select-Object Name,PrinterEnvironment,InfPath | Format-Table -AutoSize | Out-String -Width 200\"", 60000));
+            return sb.ToString();
+        }
+
+        // 04_网络配置 · 代理设置.txt（读注册表 ProxyEnable / ProxyServer）
+        private static string BuildProxyText()
+        {
+            StringBuilder sb = new StringBuilder();
+            sb.AppendLine("代理设置");
+            sb.AppendLine("============================================================");
+            sb.AppendLine("采集时间：" + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"));
+            using (RegistryKey k = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Internet Settings"))
+            {
+                if (k == null)
+                {
+                    sb.AppendLine("未找到 Internet Settings 注册表项");
+                }
+                else
+                {
+                    object enable = k.GetValue("ProxyEnable");
+                    sb.AppendLine("ProxyEnable：" + (enable == null ? "（未设置）" : enable.ToString()));
+                    sb.AppendLine("ProxyServer：" + Str(k.GetValue("ProxyServer")));
+                    sb.AppendLine("ProxyOverride：" + Str(k.GetValue("ProxyOverride")));
+                    sb.AppendLine("AutoConfigURL：" + Str(k.GetValue("AutoConfigURL")));
+                    sb.AppendLine("AutoDetect：" + Str(k.GetValue("MigrateProxy")));
+                }
+            }
+            return sb.ToString();
+        }
+
+        // 07_激活信息 · OEM密钥.txt
+        private static string BuildOemKeyText()
+        {
+            StringBuilder sb = new StringBuilder();
+            sb.AppendLine("OEM 密钥（OA3xOriginalProductKey）");
+            sb.AppendLine("============================================================");
+            sb.AppendLine("采集时间：" + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"));
+            string key = "";
+            try
+            {
+                using (RegistryKey k = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Windows NT\CurrentVersion"))
+                {
+                    if (k != null)
+                    {
+                        object v = k.GetValue("OA3xOriginalProductKey");
+                        if (v != null) key = v.ToString().Trim();
+                    }
+                }
+            }
+            catch (Exception ex) { sb.AppendLine("读取失败：" + ex.Message); }
+            if (key.Length > 0) sb.AppendLine(key);
+            else sb.AppendLine("未读取到 OEM 密钥（品牌机可能未写入 OA3 键，或为数字许可证绑定主板；需要管理员权限）");
+            return sb.ToString();
+        }
+
+        // 09_计划任务与服务 · 启动项.txt（注册表 Run + 启动文件夹）
+        private static string BuildStartupText()
+        {
+            StringBuilder sb = new StringBuilder();
+            sb.AppendLine("启动项清单");
+            sb.AppendLine("============================================================");
+            sb.AppendLine("采集时间：" + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"));
+            string[][] runKeys = new string[][] {
+                new string[] { "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Run", "HKLM 本机 Run" },
+                new string[] { "HKLM\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Run", "HKLM WOW64 Run" },
+                new string[] { "HKCU\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Run", "HKCU 当前用户 Run" }
+            };
+            for (int i = 0; i < runKeys.Length; i++)
+            {
+                sb.AppendLine("");
+                sb.AppendLine("【" + runKeys[i][1] + "】");
+                try
+                {
+                    RegistryKey root = runKeys[i][0].StartsWith("HKCU") ? Registry.CurrentUser : Registry.LocalMachine;
+                    string sub = runKeys[i][0].Substring(runKeys[i][0].IndexOf('\\') + 1);
+                    using (RegistryKey k = root.OpenSubKey(sub))
+                    {
+                        if (k == null) { sb.AppendLine("  （键不存在）"); continue; }
+                        string[] names = k.GetValueNames();
+                        for (int n = 0; n < names.Length; n++)
+                            sb.AppendLine("  " + names[n] + " = " + Str(k.GetValue(names[n])));
+                    }
+                }
+                catch (Exception ex) { sb.AppendLine("  读取失败：" + ex.Message); }
+            }
+            string[] startupDirs = new string[] {
+                Environment.GetFolderPath(Environment.SpecialFolder.CommonStartup),
+                Environment.GetFolderPath(Environment.SpecialFolder.Startup)
+            };
+            for (int i = 0; i < startupDirs.Length; i++)
+            {
+                sb.AppendLine("");
+                sb.AppendLine("【启动文件夹】" + startupDirs[i]);
+                try
+                {
+                    if (!Directory.Exists(startupDirs[i])) { sb.AppendLine("  （目录不存在）"); continue; }
+                    string[] files = Directory.GetFiles(startupDirs[i]);
+                    if (files.Length == 0) sb.AppendLine("  （空）");
+                    for (int f = 0; f < files.Length; f++) sb.AppendLine("  " + Path.GetFileName(files[f]));
+                }
+                catch (Exception ex) { sb.AppendLine("  读取失败：" + ex.Message); }
+            }
             return sb.ToString();
         }
 
@@ -2046,6 +3012,124 @@ namespace ReinstallPlan
                 if (it.Tip.Length > 0) sb.AppendLine("  - 提醒：" + it.Tip);
             }
             sb.AppendLine("");
+        }
+
+        // ==================== 备份二级明细弹窗 ====================
+        private class SubItemDialog : Form
+        {
+            public List<string> Selected = new List<string>();
+            private readonly BackupOption _opt;
+            private readonly CheckedListBox _list;
+
+            public SubItemDialog(BackupOption o, HashSet<string> selected)
+            {
+                _opt = o;
+                Text = "明细设置 · " + o.Name;
+                FormBorderStyle = FormBorderStyle.FixedDialog;
+                MaximizeBox = false;
+                MinimizeBox = false;
+                ShowInTaskbar = false;
+                StartPosition = FormStartPosition.CenterParent;
+                BackColor = Fusion.Pal.Bg;
+                Font = Fusion.Pal.FontUI(9F, FontStyle.Regular);
+                AutoScaleMode = AutoScaleMode.None;
+                ClientSize = new Size(480, 478);
+
+                Label title = new Label();
+                title.Text = "明细设置 · " + o.Name;
+                title.SetBounds(16, 14, 448, 22);
+                title.Font = Fusion.Pal.FontUI(12F, FontStyle.Bold);
+                title.ForeColor = Fusion.Pal.Text;
+                title.BackColor = Color.Transparent;
+                Controls.Add(title);
+
+                Label intro = new Label();
+                intro.Text = "勾选本大类需要备份的具体内容；未勾选的内容不会生成对应文件。至少保留 1 项，可随时回来修改。";
+                intro.SetBounds(16, 40, 448, 34);
+                intro.Font = FSmall;
+                intro.ForeColor = Fusion.Pal.Sub;
+                intro.BackColor = Color.Transparent;
+                Controls.Add(intro);
+
+                Panel host = new Panel();
+                host.SetBounds(16, 80, 448, 336);
+                host.BackColor = Fusion.Pal.Card;
+                host.Paint += delegate(object s, PaintEventArgs e)
+                {
+                    using (Pen pen = new Pen(Fusion.Pal.Line))
+                        e.Graphics.DrawRectangle(pen, 0, 0, host.Width - 1, host.Height - 1);
+                };
+                Controls.Add(host);
+
+                _list = new CheckedListBox();
+                _list.SetBounds(1, 1, 446, 334);
+                _list.BorderStyle = BorderStyle.None;
+                _list.BackColor = Fusion.Pal.Card;
+                _list.ForeColor = Fusion.Pal.Text;
+                _list.Font = FBody;
+                _list.CheckOnClick = true;
+                _list.IntegralHeight = false;
+                for (int i = 0; i < o.Subs.Count; i++)
+                {
+                    SubItem sub = o.Subs[i];
+                    _list.Items.Add(sub.Name + " — " + sub.Desc, selected != null && selected.Contains(sub.Key));
+                }
+                host.Controls.Add(_list);
+
+                int by = 428;
+                GButton all = new GButton("全选");
+                all.SetBounds(16, by, 64, 30);
+                all.Click += delegate { SetAll(true); };
+                Controls.Add(all);
+
+                GButton none = new GButton("全不选");
+                none.SetBounds(88, by, 76, 30);
+                none.Click += delegate { SetAll(false); };
+                Controls.Add(none);
+
+                GButton def = new GButton("恢复默认");
+                def.SetBounds(172, by, 88, 30);
+                def.Click += delegate { SetAll(true); };
+                Controls.Add(def);
+
+                GButton cancel = new GButton("取消");
+                cancel.SetBounds(296, by, 76, 30);
+                cancel.Click += delegate { DialogResult = DialogResult.Cancel; Close(); };
+                Controls.Add(cancel);
+
+                GButton ok = new GButton("确定");
+                ok.Kind = 1;
+                ok.SetBounds(384, by, 80, 30);
+                ok.Click += delegate
+                {
+                    int n = 0;
+                    for (int i = 0; i < _list.Items.Count; i++)
+                        if (_list.GetItemChecked(i)) n++;
+                    if (n == 0)
+                    {
+                        Fusion.Dlg.Show(this, "至少保留 1 个子项才能确定；如需关闭本大类，请在主列表取消该大类勾选。",
+                            "明细设置 · " + _opt.Name, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                        return;
+                    }
+                    Selected.Clear();
+                    for (int i = 0; i < _list.Items.Count && i < _opt.Subs.Count; i++)
+                        if (_list.GetItemChecked(i)) Selected.Add(_opt.Subs[i].Key);
+                    DialogResult = DialogResult.OK;
+                    Close();
+                };
+                Controls.Add(ok);
+
+                CancelButton = cancel;
+                AcceptButton = ok;
+
+                try { Fusion.Chrome.Attach(this, true); } catch { }
+            }
+
+            private void SetAll(bool on)
+            {
+                for (int i = 0; i < _list.Items.Count; i++)
+                    _list.SetItemChecked(i, on);
+            }
         }
 
         // ==================== 表格样式 ====================

@@ -81,7 +81,8 @@ $shotSrc = Join-Path $root '文档\界面预览'
 if (Test-Path -LiteralPath $shotSrc) {
     $shotDst = Join-Path $docDst '界面预览'
     New-Item -ItemType Directory -Path $shotDst -Force | Out-Null
-    Get-ChildItem -LiteralPath $shotSrc -File -Filter *.png |
+    Get-ChildItem -LiteralPath $shotSrc -File |
+        Where-Object { $_.Extension -match '^\.(png|jpg|jpeg|gif|webp)$' } |
         ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination (Join-Path $shotDst $_.Name) -Force }
 }
 

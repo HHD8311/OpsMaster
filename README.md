@@ -1,15 +1,15 @@
-﻿# 运维总管 OpsMaster v10.9
+﻿# 运维总管 OpsMaster v11.0
 
-[![GitHub](https://img.shields.io/badge/GitHub-HHD8311%2FOpsMaster-181A20?logo=github)](https://github.com/HHD8311/OpsMaster) [![Release](https://img.shields.io/badge/release-v10.9-E8A33D)](https://github.com/HHD8311/OpsMaster/releases/tag/v10.9)
+[![GitHub](https://img.shields.io/badge/GitHub-HHD8311%2FOpsMaster-181A20?logo=github)](https://github.com/HHD8311/OpsMaster) [![Release](https://img.shields.io/badge/release-v11.0-E8A33D)](https://github.com/HHD8311/OpsMaster/releases/tag/v11.0)
 
-仓库地址：https://github.com/HHD8311/OpsMaster ｜ 下载：[OpsMaster-v10.9.exe](https://github.com/HHD8311/OpsMaster/releases/download/v10.9/OpsMaster-v10.9.exe)
+仓库地址：https://github.com/HHD8311/OpsMaster ｜ 下载：[OpsMaster-v11.0.exe](https://github.com/HHD8311/OpsMaster/releases/download/v11.0/OpsMaster-v11.0.exe)
 
-十四合一 Windows 桌面运维工具箱：**单文件 exe、免安装、绿色、无第三方运行库**。
-面向电脑桌面运维工程师，把日常现场最常用的十四件事收进一个窗口，菜单按「一级分类 → 二级模块 → 三级页签」组织。
+十六合一 Windows 桌面运维工具箱：**单文件 exe、免安装、绿色、无第三方运行库**。
+面向电脑桌面运维工程师，把日常现场最常用的十六件事收进一个窗口，菜单按「一级分类 → 二级模块 → 三级页签」组织。
 
 ![首页](文档/界面预览/首页.png)
 
-## 十四个模块
+## 十六个模块
 
 | 分类 | 模块 | 英文名 | 主要能力 |
 | --- | --- | --- | --- |
@@ -25,10 +25,12 @@
 | 数据与备份 | 注册表管理 | RegMaster | 注册表浏览、搜索、编辑、导入导出（写前自动备份） |
 | 数据与备份 | 目录管家 | FolderSteward | 用户目录（桌面 / 文档 / 下载等）迁移到其它盘、Junction 兼容层、迁移记录与回滚、磁盘空间分析、大文件与缓存清理、微信 / QQ / 浏览器数据搬家、其他用户目录与整份 Profile 迁移 |
 | 系统维护 | 运行库医生 | RuntimeMedic | 运行库体检（.NET / VC++ / DirectX / MSXML / WebView2 / 常见 DLL / COM 组件）、一键修复（重新注册组件、ngen、PATH、.NET 3.5、DISM、SFC）、缺失依赖诊断（解析 PE 导入表，指出缺哪个运行库），诊断出问题自动生成修复方案并支持一键下载安装官方运行库（VC++ 2005-2022 / DirectX 9 / .NET 4.8 / WebView2）。 |
-| 数据与备份 | 重装方案 | ReinstallPlan | 重装前备份方案（逐项可勾选）+ 重装后还原方案（5 步 27 项）+ 一键备份（驱动 / 软件清单 / 网络 / 注册表 / 激活 / 共享打印 / 计划任务 / 用户资料统计）+ **一键还原**（扫描备份目录，自动装驱动 / 覆盖 hosts / 导入 WiFi 与注册表关键项，还原前自动导出回滚快照）+ 方案导出 |
+| 数据与备份 | 重装方案 | ReinstallPlan | 重装前备份方案（逐项可勾选）+ 重装后还原方案（5 步 27 项）+ 一键备份（**十大类 → 二级明细弹窗勾选，36 个子项，选择持久化**；驱动 / 软件清单 / 网络 / 注册表 / 激活 / 共享打印 / 计划任务 / 用户资料统计，未选子项不产生文件）+ **一键还原**（检测到每个具体文件：驱动目录 / 每个 WiFi XML / 每个 .reg / hosts / netsh 配置，分组勾选、文件级还原，还原前自动导出回滚快照）+ 方案导出 |
 | 系统维护 | 服务医生 | ServiceMedic | 服务起不来（1053 / 1067 / 1068 / 1069 / 1058 / 1075 / 5 / 2 等）逐项排查：启动类型、依赖链（含驱动）、可执行文件与 ServiceDll、登录身份、端口占用、Server / SMB 专项、最近 7 天 SCM 事件日志（7000 / 7001 / 7009 / 7023 …）；一键修复（改自动 / 启动服务 / 启动或启用依赖 / 补引号 / 改回 LocalSystem / 修复 SMB 依赖）；附错误码对照表与体检报告导出 |
+| 系统维护 | 磁盘清理 | DiskCleaner | 扫描系统盘 16 类可清理内容（临时文件 / 缩略图 / 着色器缓存 / 错误报告 / 传递优化 / 回收站 / 浏览器缓存 / 更新缓存 / Prefetch / 转储 / 旧日志 / Windows.old / 卷影副本 / 休眠文件 / DISM 组件清理），每项标注**安全 / 谨慎 / 高风险**三级影响并给出详细解释，支持按等级一键选择、逐项勾选、高风险二次确认；后台清理实时日志，按磁盘前后空间差统计释放量，DISM / cleanmgr 入口，不碰用户文档与下载 |
+| 系统维护 | 电源管理 | PowerKit | 平衡 / 节能 / 高性能 / 卓越性能计划一键切换（不存在自动创建）；睡眠 / 休眠 / 关机 / 重启（30 秒倒计时可取消）；显示器与睡眠超时（接通 / 电池）、合盖动作、休眠与快速启动开关、无线节能、PCIe ASPM；powercfg /a 睡眠能力、休眠文件、电池健康度（设计 / 满充容量）展示，无电池设备友好降级，设置立即生效 |
 
-## 界面（v10.9 三级菜单）
+## 界面（v11.0 三级菜单）
 
 左侧分组导航按运维场景分 5 类（网络与共享 / 设备与外设 / 系统维护 / 数据与备份 / 智能服务）：
 一级分类可折叠，二级模块直接切换，进入模块后再按模块内页签（三级）操作。顶部白色工具栏 + 卡片式首页，强调色琥珀金 `#E8A33D`。
@@ -40,7 +42,10 @@
 | ![日志哨兵](文档/界面预览/日志哨兵.png) | ![智能问答·教它](文档/界面预览/智能问答_教它.png) |
 | ![网络管家](文档/界面预览/网络管家.png) | ![注册表管理](文档/界面预览/注册表管理.png) |
 | ![目录管家](文档/界面预览/目录管家.png) | ![系统修复](文档/界面预览/系统修复.png) |
-| ![重装方案·一键备份](文档/界面预览/重装方案_一键备份.png) | ![重装方案·一键还原](文档/界面预览/重装方案_一键还原.png) |
+| ![重装方案·一键备份](文档/界面预览/重装方案_一键备份.png) | ![重装方案·备份明细弹窗](文档/界面预览/重装方案_备份明细弹窗.jpg) |
+| ![重装方案·还原明细](文档/界面预览/重装方案_还原明细.jpg) | ![系统体检](文档/界面预览/系统体检.png) |
+| ![磁盘清理](文档/界面预览/磁盘清理.png) | ![电源管理](文档/界面预览/电源管理.png) |
+| ![磁盘清理·网页版](文档/界面预览/磁盘清理_网页版.jpg) | ![系统体检·网页版](文档/界面预览/系统体检_网页版.jpg) |
 | ![打印雷达](文档/界面预览/打印雷达.png) | ![运行库医生](文档/界面预览/运行库医生.png) |
 | ![运行库修复方案](文档/界面预览/运行库修复方案.png) | ![重装方案](文档/界面预览/重装方案.png) |
 | ![服务医生](文档/界面预览/服务医生.png) | ![服务医生·诊断](文档/界面预览/服务医生_诊断.png) |
@@ -60,7 +65,7 @@
 powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1
 ```
 
-产物：`运维总管 OpsMaster v10.9.exe`。也可以双击 `编译.bat`；
+产物：`运维总管 OpsMaster v11.0.exe`。也可以双击 `编译.bat`；
 `启动自动更新.vbs` 会在后台守护 `src` 下的源码，改完保存自动重编。
 编译成功后会**自动同步分发目录**：新 exe 复制进 `EXE版\`（同时清掉旧版本 exe、同步 `usb.ids`），
 `web\` 全量镜像到 `网页版\web\`，保证源码、EXE版、网页版三处版本一致。
@@ -73,11 +78,11 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1
   src\Fusion.cs             外壳底座：调色板 / 弹窗 / 模块嵌入 / 自检
   src\PsEngine.cs           进程内 PowerShell 引擎（不启动 powershell.exe，避开杀软拦截）
   src\LogView.cs            日志哨兵页
-  src\modules\<模块>\*.cs   十四个模块的源码（assistant 为智能问答，runtime 为运行库医生，reinstall 为重装方案，service 为服务医生）
+  src\modules\<模块>\*.cs   十六个模块的源码（assistant 为智能问答，runtime 为运行库医生，reinstall 为重装方案，service 为服务医生，diskclean 为磁盘清理，power 为电源管理）
   src\app.ico, app.manifest 图标与清单（含 DPI 设置）
   web\                      网页版（HTML + 本地 PowerShell 服务，与 exe 并行）
-    server\                 本地服务、十四个模块接口与后台任务（Launcher.cs 为启动器源码）
-    assets\                 前端外壳、样式、十四个模块页面与图标（icons\start.ico、stop.ico、app.ico）
+    server\                 本地服务、十六个模块接口与后台任务（Launcher.cs 为启动器源码；Api.DiskClean/Api.Power 与 Worker.DiskClean/Worker.Power/Worker.Checkup 为 v11.0 新增）
+    assets\                 前端外壳、样式、十六个模块页面与图标（icons\start.ico、stop.ico、app.ico）
   启动网页版.exe            网页版入口：启动服务并打开 Edge 应用窗口（琥珀播放图标）
   停止网页版.exe            网页版入口：停止本地服务（珊瑚停止图标）
   启动网页版.bat            同上的命令行入口（已设为隐藏，备用）
@@ -97,6 +102,14 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1
   网页版 `assets\app.js` 的 `VERSION` 与 `server\Server.ps1` 的 `$script:Version`
 
 ## 版本历史
+
+- **v11.0**（2026-12-27）十六合一：备份明细化 + 文件级还原 + 磁盘清理 + 电源管理 + 系统资源体检（exe 与网页版同步）：
+  ① **一键备份二级明细**：十大备份大类均可点「明细设置」弹窗勾选子项（共 36 项：系统信息 5 / 驱动 2 / 软件 2 / 网络 5 / 注册表 5 / 用户资料 5 / 激活 3 / 共享 3 / 打印 3 / 计划任务服务 3），支持全选 / 全不选 / 恢复默认，主卡片显示「已选 x/n 项」，选择持久化（`data\重装方案\备份子项.json` / `data\web\reinstall\backup_subs.json`），未选子项不产生对应文件；旧版只传大类的请求兼容为全选；
+  ② **一键还原文件级选择**：检测结果按驱动目录 / hosts / 每个 WiFi XML / 每个 .reg / 网络接口配置分为 5 组叶子项，组三态复选、不可用项置灰说明原因、网络接口默认不勾；只还原勾选项，回滚快照仍在最前生成；
+  ③ **新增「磁盘清理」模块**（系统维护组，第十五个模块）：16 类扫描项，每项标注安全 / 谨慎 / 高风险三级影响、占用大小、文件数与详细解释（是什么 / 删除影响 / 可否恢复 / 建议）；等级工具条一键选择，高风险（Windows.old / 卷影副本 / 休眠文件）默认不勾且二次确认；后台任务实时日志，按各盘前后空间差统计释放量；更新缓存自动停启 wuauserv，回收站 / 卷影副本 / DISM 组件清理 / cleanmgr 入口齐备；不触碰文档、桌面与下载；
+  ④ **新增「电源管理」模块**（第十六个模块）：平衡 / 节能 / 高性能 / 卓越性能（不存在自动 duplicatescheme 创建）一键切换；睡眠 / 休眠 / 关机 / 重启（30 秒倒计时 + shutdown /a 取消）；显示器 / 睡眠 / 硬盘关闭超时（接通 / 电池）、合盖动作、休眠开关、快速启动、**唤醒后需要密码（CONSOLELOCK）**、无线节能、PCIe ASPM 全部 powercfg 即时生效；powercfg /a 睡眠能力、休眠文件、电池设计 / 满充容量与健康度展示，无电池设备友好降级；
+  ⑤ **一键体检重构为系统资源体检**：替换原共享 / 打印 / USB 业务检查（业务功能仍在各模块），采集 CPU（GetSystemTimes 采样）、内存（GlobalMemoryStatusEx）、磁盘、显卡与驱动、网卡速率与网关延迟、实时上下行、CPU / 内存 TOP5 进程、启动项、物理磁盘类型、电源计划等 21+ 指标，输出 0-100 评分与 HTML 报告（仪表条 / TOP 进程 / 建议清单）；可勾选执行 8 类自动优化（安全清理 / 回收站 / 刷 DNS / 高性能 / 快速启动 / 关休眠 / TRIM / SFC+DISM），不能自动执行的项目给出分步解释与入口（任务管理器启动项页 / 设备管理器 / 跳转磁盘清理等）；体检后台执行不锁界面，实测约 3-5 秒（慢指标 Runspace 并行）；
+  ⑥ 版本号全链路同步到 v11.0（exe 文件名 / 窗口标题 / 程序集版本 / 编译与守护脚本 / 网页版 VERSION 与 Server.ps1 / 备忘录 / README / 界面预览）。
 
 - **v10.9**（2026-12-25）目录管家增强（exe 与网页版同步）：
   ① **应用数据全量化**：内置清单从 9 项扩到 90+ 项（微信 3.x/4.x、QQ、TIM、企业微信、钉钉、飞书、豆包、

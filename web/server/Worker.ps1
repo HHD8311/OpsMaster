@@ -134,6 +134,9 @@ function Run-Command([string]$command, [string]$label, [int]$timeoutMs = 1800000
 . (Join-Path $PSScriptRoot 'Worker.Folder.ps1')
 . (Join-Path $PSScriptRoot 'Worker.Runtime.ps1')
 . (Join-Path $PSScriptRoot 'Worker.Reinstall.ps1')
+. (Join-Path $PSScriptRoot 'Worker.DiskClean.ps1')
+. (Join-Path $PSScriptRoot 'Worker.Power.ps1')
+. (Join-Path $PSScriptRoot 'Worker.Checkup.ps1')
 
 # ── 驱动导出 / 导入 ──────────────────────────────────
 function Invoke-DriverExport {
@@ -261,6 +264,8 @@ try {
         'runtimeplan' { Invoke-RuntimePlan }
         'reinstallbackup' { Invoke-ReinstallBackup }
         'reinstallrestore' { Invoke-ReinstallRestore }
+        'diskclean' { Invoke-DiskCleanTask }
+        'checkupopt' { Invoke-CheckupOpt }
         default { throw "未知任务类型：$Kind" }
     }
     if ($script:State.state -eq 'running') { Complete-Task $script:State.result }

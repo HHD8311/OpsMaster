@@ -6,6 +6,7 @@
 $script:ReDir = Join-Path $script:DataDir 'reinstall'
 if (-not (Test-Path $script:ReDir)) { New-Item -ItemType Directory -Force -Path $script:ReDir | Out-Null }
 $script:ReChecks = Join-Path $script:ReDir 'checks.json'
+$script:ReSubsPath = Join-Path $script:ReDir 'backup_subs.json'
 
 function New-ReItem([string]$id, [string]$title, [string]$how, [bool]$must, [string]$tip) {
     return [pscustomobject]@{ id = $id; title = $title; how = $how; must = $must; tip = $tip }
@@ -146,6 +147,195 @@ function Get-ReBackupOptions {
     )
 }
 
+# ═══════════════════════════════════════════════════════════
+#  FR-1 备份二级明细：10 大类 / 36 个子项（id 两端一致，稳定不可改）
+# ═══════════════════════════════════════════════════════════
+function Get-ReBackupSubs {
+    return @(
+        [pscustomobject]@{ id = 'system'; name = '系统信息'; desc = '系统版本 / 主机名 / 硬件概要 / 磁盘 / 补丁'
+            subs = @(
+                [pscustomobject]@{ id = 'os'; name = '系统版本/补丁'; desc = '操作系统版本、Build、安装时间与补丁概况' },
+                [pscustomobject]@{ id = 'host'; name = '主机名/域/工作组'; desc = '计算机名、当前用户、域或工作组信息' },
+                [pscustomobject]@{ id = 'hardware'; name = 'CPU/内存/主板/BIOS'; desc = '处理器、内存容量、主板型号、序列号与 BIOS' },
+                [pscustomobject]@{ id = 'disk'; name = '磁盘与分区'; desc = '逻辑磁盘容量、分区、物理磁盘型号与序列号' },
+                [pscustomobject]@{ id = 'hotfix'; name = '补丁列表'; desc = '已安装 HotFix 清单（CSV）' }
+            )
+        },
+        [pscustomobject]@{ id = 'drivers'; name = '驱动包'; desc = 'pnputil 导出全部第三方驱动（最慢，建议勾选）'
+            subs = @(
+                [pscustomobject]@{ id = 'thirdparty'; name = '第三方驱动包'; desc = 'pnputil 导出全部第三方驱动，DISM 兜底' },
+                [pscustomobject]@{ id = 'log'; name = '导出日志'; desc = 'pnputil / DISM 的完整导出输出日志' }
+            )
+        },
+        [pscustomobject]@{ id = 'software'; name = '软件清单'; desc = '已安装软件 CSV + winget 清单'
+            subs = @(
+                [pscustomobject]@{ id = 'csv'; name = '已安装软件 CSV'; desc = '名称 / 版本 / 发布者 / 安装日期 / 安装位置' },
+                [pscustomobject]@{ id = 'winget'; name = 'winget 清单'; desc = 'winget list 软件清单（失败时降级记录原因）' }
+            )
+        },
+        [pscustomobject]@{ id = 'network'; name = '网络配置'; desc = 'IP / DNS / 路由 / WiFi 配置 / hosts / 代理'
+            subs = @(
+                [pscustomobject]@{ id = 'ipconfig'; name = 'IP/DNS/路由/ARP/netsh 接口'; desc = 'ipconfig /all、路由表、ARP 表与 netsh 接口 dump' },
+                [pscustomobject]@{ id = 'wifi'; name = 'WiFi 配置 XML'; desc = '导出全部 WiFi 配置文件（含连接信息）' },
+                [pscustomobject]@{ id = 'hosts'; name = 'hosts 文件'; desc = '复制当前系统 hosts 到备份目录' },
+                [pscustomobject]@{ id = 'drives'; name = '映射驱动器'; desc = 'net use 映射驱动器与连接状态清单' },
+                [pscustomobject]@{ id = 'proxy'; name = '代理设置'; desc = 'HKCU 代理开关 / ProxyServer / 自动配置脚本' }
+            )
+        },
+        [pscustomobject]@{ id = 'registry'; name = '注册表关键项'; desc = 'HKLM/HKCU 关键分支与自启动项导出'
+            subs = @(
+                [pscustomobject]@{ id = 'run-hklm'; name = 'HKLM 运行项'; desc = 'HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Run' },
+                [pscustomobject]@{ id = 'run-wow64'; name = 'HKLM 32 位运行项'; desc = 'HKLM\SOFTWARE\WOW6432Node\...\Run' },
+                [pscustomobject]@{ id = 'run-hkcu'; name = 'HKCU 运行项'; desc = 'HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Run' },
+                [pscustomobject]@{ id = 'env-hklm'; name = '系统环境变量'; desc = 'HKLM\SYSTEM\...\Session Manager\Environment' },
+                [pscustomobject]@{ id = 'env-hkcu'; name = '用户环境变量'; desc = 'HKCU\Environment' }
+            )
+        },
+        [pscustomobject]@{ id = 'users'; name = '用户资料清单'; desc = '桌面/文档/图片/下载/收藏夹 文件清单与占用'
+            subs = @(
+                [pscustomobject]@{ id = 'desktop'; name = '桌面'; desc = '各用户桌面目录的文件数与占用统计' },
+                [pscustomobject]@{ id = 'documents'; name = '文档'; desc = '文档目录统计，并提示微信 / QQ 等业务数据目录' },
+                [pscustomobject]@{ id = 'pictures'; name = '图片'; desc = '图片目录的文件数与占用统计' },
+                [pscustomobject]@{ id = 'downloads'; name = '下载'; desc = '下载目录的文件数与占用统计' },
+                [pscustomobject]@{ id = 'favorites'; name = '收藏夹'; desc = '浏览器收藏夹目录统计' }
+            )
+        },
+        [pscustomobject]@{ id = 'activation'; name = '激活信息'; desc = 'slmgr 激活状态与 OEM 密钥信息'
+            subs = @(
+                [pscustomobject]@{ id = 'dli'; name = '激活状态（dli）'; desc = 'slmgr /dli 授权状态与剩余宽限期' },
+                [pscustomobject]@{ id = 'dlv'; name = '激活详情（dlv）'; desc = 'slmgr /dlv 详细许可信息' },
+                [pscustomobject]@{ id = 'oem'; name = 'OEM 密钥'; desc = '主板内嵌 OA3 原始密钥（如可读取，没有则提示）' }
+            )
+        },
+        [pscustomobject]@{ id = 'shares'; name = '共享与权限'; desc = '共享列表、权限、连接会话'
+            subs = @(
+                [pscustomobject]@{ id = 'list'; name = '共享列表'; desc = 'net share 全部共享名与路径' },
+                [pscustomobject]@{ id = 'perm'; name = '共享权限'; desc = '每个共享的共享权限（Get-SmbShareAccess，失败走注册表兜底）' },
+                [pscustomobject]@{ id = 'sessions'; name = '连接会话'; desc = '当前 SMB 连接会话（Get-SmbSession，无权限时给说明）' }
+            )
+        },
+        [pscustomobject]@{ id = 'printers'; name = '打印机清单'; desc = '打印机、端口、驱动型号'
+            subs = @(
+                [pscustomobject]@{ id = 'printers'; name = '打印机清单'; desc = '打印机名称 / 驱动 / 端口 / 共享信息' },
+                [pscustomobject]@{ id = 'ports'; name = '打印机端口'; desc = 'TCP/IP 打印端口（Get-PrinterPort / 注册表兜底）' },
+                [pscustomobject]@{ id = 'drivers'; name = '驱动型号'; desc = '已安装打印机驱动型号（Get-PrinterDriver 兜底）' }
+            )
+        },
+        [pscustomobject]@{ id = 'tasks'; name = '计划任务与服务'; desc = '自建计划任务、自启服务、启动项'
+            subs = @(
+                [pscustomobject]@{ id = 'tasks'; name = '计划任务'; desc = 'schtasks /query /v 完整 CSV' },
+                [pscustomobject]@{ id = 'services'; name = '自启服务'; desc = '启动类型为自动的服务清单' },
+                [pscustomobject]@{ id = 'startup'; name = '启动项'; desc = '注册表 Run 键 + 启动文件夹清单' }
+            )
+        }
+    )
+}
+
+# 子项白名单：@{ cat = @(subId...) }
+function Get-ReSubAllowMap {
+    $allow = @{}
+    foreach ($c in (Get-ReBackupSubs)) {
+        $allow[$c.id] = @($c.subs | ForEach-Object { $_.id })
+    }
+    return $allow
+}
+
+# 读取持久化选择；文件缺失 / 损坏 / 新大类默认全选
+function Get-ReSubSelection {
+    $defs = Get-ReBackupSubs
+    $allow = Get-ReSubAllowMap
+    $map = @{}
+    $obj = $null
+    $exists = Test-Path -LiteralPath $script:ReSubsPath
+    if ($exists) {
+        try { $obj = [IO.File]::ReadAllText($script:ReSubsPath, $script:Utf8) | ConvertFrom-Json } catch { $obj = $null }
+    }
+    foreach ($c in $defs) {
+        $ids = @()
+        $p = $null
+        if ($null -ne $obj) { $p = $obj.PSObject.Properties[$c.id] }
+        if ($null -ne $p) {
+            # 文件中显式保存过该大类：以保存值为准（允许为空，前端会拦截 0 项）
+            foreach ($v in @($p.Value)) {
+                $s = [string]$v
+                if ($allow[$c.id] -contains $s -and ($ids -notcontains $s)) { $ids += $s }
+            }
+        } else {
+            # 文件缺失 / 损坏 / 新增大类：默认全选
+            $ids = @($allow[$c.id])
+        }
+        $map[$c.id] = @($ids)
+    }
+    return $map
+}
+
+# 以白名单清洗入参；未提供的大类沿用当前选择（无文件则全选）
+function Merge-ReSubSelection($incoming) {
+    $defs = Get-ReBackupSubs
+    $allow = Get-ReSubAllowMap
+    $cur = Get-ReSubSelection
+    $norm = @{}
+    foreach ($c in $defs) { $norm[$c.id] = @($cur[$c.id]) }
+    if ($null -eq $incoming) { return $norm }
+
+    $entries = @()
+    if ($incoming -is [System.Collections.IDictionary]) {
+        foreach ($k in $incoming.Keys) { $entries += [pscustomobject]@{ Name = [string]$k; Value = $incoming[$k] } }
+    } else {
+        foreach ($p in $incoming.PSObject.Properties) { $entries += [pscustomobject]@{ Name = $p.Name; Value = $p.Value } }
+    }
+    foreach ($e in $entries) {
+        if (-not $allow.ContainsKey($e.Name)) { throw ('未知备份大类：' + $e.Name) }
+        $vals = @()
+        foreach ($v in @($e.Value)) {
+            $s = [string]$v
+            if ([string]::IsNullOrWhiteSpace($s)) { continue }
+            if ($allow[$e.Name] -notcontains $s) { throw ('非法子项 id：' + $e.Name + '/' + $s) }
+            if ($vals -notcontains $s) { $vals += $s }
+        }
+        $norm[$e.Name] = @($vals)
+    }
+    return $norm
+}
+
+function Save-ReSubSelection($map) {
+    $defs = Get-ReBackupSubs
+    $allow = Get-ReSubAllowMap
+    $norm = [ordered]@{}
+    foreach ($c in $defs) {
+        $ids = @()
+        if ($map -and $map.ContainsKey($c.id)) {
+            foreach ($v in @($map[$c.id])) {
+                $s = [string]$v
+                if ($allow[$c.id] -contains $s -and $ids -notcontains $s) { $ids += $s }
+            }
+        } else {
+            $ids = @($allow[$c.id])
+        }
+        $norm[$c.id] = @($ids)
+    }
+    $json = ConvertTo-Json -InputObject $norm -Depth 5 -Compress
+    [IO.File]::WriteAllText($script:ReSubsPath, $json, $script:Utf8)
+}
+
+# init 的 options：大类定义 + 子项 + 持久化选择
+function Get-ReBackupOptionsFull {
+    $defs = Get-ReBackupSubs
+    $sel = Get-ReSubSelection
+    $list = @()
+    foreach ($o in (Get-ReBackupOptions)) {
+        $d = $defs | Where-Object { $_.id -eq $o.id } | Select-Object -First 1
+        $subs = @(); $selected = @()
+        if ($d) { $subs = @($d.subs) }
+        if ($sel.ContainsKey($o.id)) { $selected = @($sel[$o.id]) }
+        $list += [pscustomobject]@{
+            id = $o.id; name = $o.name; desc = $o.desc; must = $o.must
+            subs = $subs; selected = $selected
+        }
+    }
+    return @($list)
+}
+
 function Get-ReBackupHistory {
     $items = @()
     try {
@@ -184,7 +374,7 @@ Register-Route 'GET' '/api/reinstall/init' {
     }
     return OkJson ([pscustomobject]@{
         pre = @($pre); post = @($post)
-        options = @(Get-ReBackupOptions)
+        options = @(Get-ReBackupOptionsFull)
         history = @(Get-ReBackupHistory)
         defaultDir = $script:ReDir
         admin = (Test-Admin)
@@ -212,6 +402,20 @@ Register-Route 'POST' '/api/reinstall/check/reset' {
     return OkJson ([pscustomobject]@{ cleared = $true })
 }
 
+# 保存备份二级明细选择：{ map: { cat: [subId, ...] } }，白名单校验后落盘
+Register-Route 'POST' '/api/reinstall/subs' {
+    param($ctx)
+    $mapIn = B $ctx 'map' $null
+    if ($null -eq $mapIn) { return ErrJson '缺少 map 参数' }
+    try {
+        $norm = Merge-ReSubSelection $mapIn
+        Save-ReSubSelection $norm
+        return OkJson ([pscustomobject]@{ saved = $true; map = $norm; path = $script:ReSubsPath })
+    } catch {
+        return ErrJson $_.Exception.Message
+    }
+}
+
 Register-Route 'POST' '/api/reinstall/backup' {
     param($ctx)
     $dir = [string](B $ctx 'dir' '')
@@ -219,6 +423,18 @@ Register-Route 'POST' '/api/reinstall/backup' {
     $list = @()
     foreach ($x in $items) { $s = [string]$x; if ($s) { $list += $s } }
     if ($list.Count -eq 0) { $list = @('system', 'software', 'network', 'users', 'activation') }
+    # 二级明细：旧调用（只有 items）视为各大类全部子项；新调用经白名单清洗
+    $subsIn = B $ctx 'subs' $null
+    try {
+        if ($null -eq $subsIn) {
+            $subs = Get-ReSubAllowMap
+            foreach ($c in (Get-ReBackupSubs)) { $subs[$c.id] = @($subs[$c.id]) }
+        } else {
+            $subs = Merge-ReSubSelection $subsIn
+        }
+    } catch {
+        return ErrJson $_.Exception.Message
+    }
     if ([string]::IsNullOrWhiteSpace($dir)) {
         $dir = Join-Path $script:ReDir ("重装备份_{0}_{1}" -f $env:COMPUTERNAME, (Get-Date -Format 'yyyyMMdd_HHmmss'))
     }
@@ -227,7 +443,7 @@ Register-Route 'POST' '/api/reinstall/backup' {
         $flag = Join-Path ([IO.Path]::GetTempPath()) 'opsmaster_reinstall_cancel.flag'
         if (Test-Path -LiteralPath $flag) { Remove-Item -LiteralPath $flag -Force -ErrorAction SilentlyContinue }
     } catch { }
-    $task = Start-BackgroundTask 'reinstallbackup' '重装前备份' ([pscustomobject]@{ dir = $dir; items = @($list) })
+    $task = Start-BackgroundTask 'reinstallbackup' '重装前备份' ([pscustomobject]@{ dir = $dir; items = @($list); subs = $subs })
     return OkJson $task
 }
 
@@ -315,37 +531,145 @@ function Get-ReFileCount([string]$dir, [string]$pattern) {
     } catch { return 0 }
 }
 
-function Get-ReRestoreItems([string]$dir) {
-    $items = @()
-    $d2 = Join-Path $dir '02_驱动包'
-    $inf = Get-ReFileCount $d2 '*.inf'
-    $items += [pscustomobject]@{
-        id = 'drivers'; name = '驱动包'; available = ($inf -gt 0); on = ($inf -gt 0)
-        desc = $(if ($inf -gt 0) { "$inf 个 INF 驱动，用 pnputil 批量安装" } else { '未找到 02_驱动包 下的 INF 文件' })
+# .reg 文件名 → 分支中文名（检测页 desc 展示）
+function Get-ReRegBranchName([string]$fileName) {
+    switch -Wildcard ($fileName) {
+        'HKLM_Run_WOW64.reg' { return 'HKLM 本机 32 位（WOW64）启动项' }
+        'HKLM_Run.reg' { return 'HKLM 本机启动项' }
+        'HKCU_Run.reg' { return 'HKCU 当前用户启动项' }
+        'HKLM_环境变量.reg' { return 'HKLM 系统环境变量' }
+        'HKCU_环境变量.reg' { return 'HKCU 用户环境变量' }
+        default { return ($fileName -replace '\.reg$', '') }
     }
+}
+
+# FR-2 文件级检测：分类分组 + 叶子文件
+function Get-ReRestoreGroups([string]$dir) {
+    $groups = @()
+
+    # ① 驱动包：02_驱动包 下每个驱动目录一个叶子
+    $d2 = Join-Path $dir '02_驱动包'
+    $drvLeaves = @()
+    if (Test-Path -LiteralPath $d2) {
+        foreach ($d in @(Get-ChildItem -LiteralPath $d2 -Directory -ErrorAction SilentlyContinue | Sort-Object Name)) {
+            $inf = @(Get-ChildItem -LiteralPath $d.FullName -Filter '*.inf' -File -Recurse -ErrorAction SilentlyContinue).Count
+            $ok = ($inf -gt 0)
+            $drvLeaves += [pscustomobject]@{
+                id = ('drivers:' + $d.Name); name = $d.Name
+                available = $ok; on = $ok
+                desc = $(if ($ok) { "该驱动目录含 $inf 个 INF 文件" } else { '该目录内未找到 INF 文件，无法自动安装' })
+            }
+        }
+    }
+    $groups += [pscustomobject]@{
+        id = 'drivers'; name = '驱动包'; available = (@($drvLeaves | Where-Object { $_.available }).Count -gt 0)
+        desc = '每个驱动目录可单独安装（pnputil /add-driver <目录>\*.inf /subdirs）'
+        items = @($drvLeaves)
+    }
+
+    # ② hosts：单文件叶子
     $hosts = Join-Path $dir '04_网络配置\hosts.txt'
     $hasHosts = Test-Path -LiteralPath $hosts
-    $items += [pscustomobject]@{
-        id = 'hosts'; name = 'hosts 文件'; available = $hasHosts; on = $hasHosts
-        desc = $(if ($hasHosts) { '覆盖回系统 hosts（原文件先导出到回滚目录）' } else { '未找到 04_网络配置\hosts.txt' })
+    $groups += [pscustomobject]@{
+        id = 'hosts'; name = 'hosts 文件'; available = $hasHosts
+        desc = '覆盖回系统 hosts（原文件先导出到回滚目录）'
+        items = @([pscustomobject]@{
+            id = 'hosts'; name = 'hosts.txt'; available = $hasHosts; on = $hasHosts
+            desc = $(if ($hasHosts) { '备份的系统 hosts 文件' } else { '未找到 04_网络配置\hosts.txt' })
+        })
     }
-    $wifi = Get-ReFileCount (Join-Path $dir '04_网络配置\WiFi配置') '*.xml'
-    $items += [pscustomobject]@{
-        id = 'wifi'; name = 'WiFi 配置'; available = ($wifi -gt 0); on = ($wifi -gt 0)
-        desc = $(if ($wifi -gt 0) { "$wifi 个 WiFi 配置 XML，自动导入全部用户" } else { '未找到 WiFi 配置 XML' })
+
+    # ③ WiFi：每个 XML 一个叶子
+    $wdir = Join-Path $dir '04_网络配置\WiFi配置'
+    $wifiLeaves = @()
+    if (Test-Path -LiteralPath $wdir) {
+        foreach ($x in @(Get-ChildItem -LiteralPath $wdir -Filter '*.xml' -File -Recurse -ErrorAction SilentlyContinue | Sort-Object Name)) {
+            $wifiLeaves += [pscustomobject]@{
+                id = ('wifi:' + $x.Name); name = $x.Name
+                available = $true; on = $true; desc = 'WiFi 配置文件（netsh wlan add profile）'
+            }
+        }
     }
-    $reg = Get-ReFileCount (Join-Path $dir '05_注册表') '*.reg'
-    $items += [pscustomobject]@{
-        id = 'registry'; name = '注册表关键项'; available = ($reg -gt 0); on = ($reg -gt 0)
-        desc = $(if ($reg -gt 0) { "$reg 个 .reg（启动项 / 环境变量）" } else { '未找到 05_注册表 下的 .reg 文件' })
+    $groups += [pscustomobject]@{
+        id = 'wifi'; name = 'WiFi 配置'; available = ($wifiLeaves.Count -gt 0)
+        desc = '每个 WiFi 配置 XML 可单独导入'
+        items = @($wifiLeaves)
     }
+
+    # ④ 注册表：每个 .reg 一个叶子，desc 带分支中文名
+    $rd = Join-Path $dir '05_注册表'
+    $regLeaves = @()
+    if (Test-Path -LiteralPath $rd) {
+        foreach ($x in @(Get-ChildItem -LiteralPath $rd -Filter '*.reg' -File -Recurse -ErrorAction SilentlyContinue | Sort-Object Name)) {
+            $branch = Get-ReRegBranchName $x.Name
+            $regLeaves += [pscustomobject]@{
+                id = ('registry:' + $x.Name); name = $x.Name
+                available = $true; on = $true; desc = ('注册表分支：' + $branch)
+            }
+        }
+    }
+    $groups += [pscustomobject]@{
+        id = 'registry'; name = '注册表关键项'; available = ($regLeaves.Count -gt 0)
+        desc = '每个 .reg 可单独导入（启动项 / 环境变量）'
+        items = @($regLeaves)
+    }
+
+    # ⑤ 网络接口配置：默认不勾
     $dump = Join-Path $dir '04_网络配置\netsh接口配置.txt'
     $hasDump = Test-Path -LiteralPath $dump
-    $items += [pscustomobject]@{
-        id = 'network'; name = '网络接口配置'; available = $hasDump; on = $false
-        desc = $(if ($hasDump) { '导入 netsh 接口配置（会覆盖当前 IP / DNS）' } else { '未找到 netsh接口配置.txt' })
+    $groups += [pscustomobject]@{
+        id = 'network'; name = '网络接口配置'; available = $hasDump
+        desc = '导入 netsh 接口配置（会覆盖当前 IP / DNS），默认不选'
+        items = @([pscustomobject]@{
+            id = 'network'; name = 'netsh接口配置.txt'; available = $hasDump; on = $false
+            desc = $(if ($hasDump) { 'netsh interface dump 配置文件' } else { '未找到 netsh接口配置.txt' })
+        })
+    }
+
+    return @($groups)
+}
+
+# 顶层 items 兼容旧前端：按大类汇总
+function Get-ReRestoreItems([string]$dir) {
+    $groups = @(Get-ReRestoreGroups $dir)
+    $items = @()
+    foreach ($g in $groups) {
+        $avail = @($g.items | Where-Object { $_.available })
+        $items += [pscustomobject]@{
+            id = $g.id; name = $g.name; available = ($avail.Count -gt 0)
+            on = $(if ($g.id -eq 'network') { $false } else { $avail.Count -gt 0 })
+            desc = $(if ($avail.Count -gt 0) {
+                switch ($g.id) {
+                    'drivers' { "$($avail.Count) 个驱动目录（含 INF），用 pnputil 批量安装" }
+                    'hosts' { '覆盖回系统 hosts（原文件先导出到回滚目录）' }
+                    'wifi' { "$($avail.Count) 个 WiFi 配置 XML，自动导入全部用户" }
+                    'registry' { "$($avail.Count) 个 .reg（启动项 / 环境变量）" }
+                    'network' { '导入 netsh 接口配置（会覆盖当前 IP / DNS）' }
+                }
+            } else {
+                switch ($g.id) {
+                    'drivers' { '未找到 02_驱动包 下的驱动目录' }
+                    'hosts' { '未找到 04_网络配置\hosts.txt' }
+                    'wifi' { '未找到 WiFi 配置 XML' }
+                    'registry' { '未找到 05_注册表 下的 .reg 文件' }
+                    'network' { '未找到 netsh接口配置.txt' }
+                }
+            })
+        }
     }
     return @($items)
+}
+
+# 校验还原叶子 id：大类 id 或 prefix:文件名（禁止路径分隔符与 ..）
+function Test-ReRestoreId([string]$id) {
+    if ($id -in @('drivers', 'hosts', 'wifi', 'registry', 'network')) { return $true }
+    if ($id -match '^(drivers|wifi|registry):(.+)$') {
+        $leaf = $Matches[2]
+        if ([string]::IsNullOrWhiteSpace($leaf)) { return $false }
+        if ($leaf -match '[\\/]|\.\.|[\r\n]') { return $false }
+        return $true
+    }
+    return $false
 }
 
 Register-Route 'POST' '/api/reinstall/restore/scan' {
@@ -355,9 +679,13 @@ Register-Route 'POST' '/api/reinstall/restore/scan' {
         return ErrJson '请选择有效的备份目录'
     }
     $dir = [IO.Path]::GetFullPath($dir)
+    $groups = @(Get-ReRestoreGroups $dir)
     $items = @(Get-ReRestoreItems $dir)
-    $avail = @($items | Where-Object { $_.available }).Count
-    return OkJson ([pscustomobject]@{ dir = $dir; items = $items; available = $avail })
+    $availLeaves = 0
+    foreach ($g in $groups) { $availLeaves += @($g.items | Where-Object { $_.available }).Count }
+    return OkJson ([pscustomobject]@{
+        dir = $dir; groups = $groups; items = $items; available = $availLeaves
+    })
 }
 
 Register-Route 'POST' '/api/reinstall/restore' {
@@ -366,7 +694,12 @@ Register-Route 'POST' '/api/reinstall/restore' {
     if ([string]::IsNullOrWhiteSpace($dir) -or -not (Test-Path -LiteralPath $dir)) { return ErrJson '请选择有效的备份目录' }
     $items = @(B $ctx 'items' @())
     $list = @()
-    foreach ($x in $items) { $s = [string]$x; if ($s) { $list += $s } }
+    foreach ($x in $items) {
+        $s = [string]$x
+        if ([string]::IsNullOrWhiteSpace($s)) { continue }
+        if (-not (Test-ReRestoreId $s)) { return ErrJson ('还原项不合法：' + $s) }
+        if ($list -notcontains $s) { $list += $s }
+    }
     if ($list.Count -eq 0) { return ErrJson '至少勾选一项可还原内容' }
     try {
         $flag = Join-Path ([IO.Path]::GetTempPath()) 'opsmaster_reinstall_restore_cancel.flag'

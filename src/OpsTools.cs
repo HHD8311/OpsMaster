@@ -12,10 +12,12 @@ using System.Drawing.Drawing2D;
 using System.IO;
 using System.IO.Compression;
 using System.Net.NetworkInformation;
+using System.Runtime.InteropServices;
 using System.ServiceProcess;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Windows.Forms;
+using Microsoft.Win32;
 
 namespace Fusion
 {
@@ -25,7 +27,7 @@ namespace Fusion
         public static string ExeDir { get { return Path.GetDirectoryName(Application.ExecutablePath); } }
         public static string DataDir { get { return Path.Combine(ExeDir, "data"); } }
         public static string LogDir { get { return Path.Combine(ExeDir, "logs"); } }
-        public const string Ver = "v10.9";
+        public const string Ver = "v11.0";
 
         public static void Ensure(string dir)
         {
@@ -809,54 +811,127 @@ namespace Fusion
         }
     }
 
-    // ════════════ ③ 一键体检 ════════════
+    // ════════════ ③ 系统体检（v11.0 重构：资源体检 + 优化闭环）════════════
     internal static class Checkup
     {
-        class Item
+        internal class Item
         {
             public string Group = "";
             public string Name = "";
             public string Value = "";
-            public int Level;          // 0 正常 / 1 注意 / 2 异常
+            public int Level;       // 0 正常 / 1 注意 / 2 异常
             public string Tip = "";
         }
 
-        static string Svc(string name)
+        internal class ActItem
         {
-            try
-            {
-                using (ServiceController sc = new ServiceController(name))
-                    return sc.Status.ToString();
-            }
-            catch { return "未知"; }
+            public string Id, Title, Desc;
+            public bool Available, NeedAdmin;
         }
 
-        static bool IsRunning(string name)
+        internal class Advice
         {
-            return Svc(name).IndexOf("Running", StringComparison.OrdinalIgnoreCase) >= 0;
+            public string Id, Title, Why, EntryType, EntryKey;
+            public List<string> Steps = new List<string>();
         }
 
-        // v6.8：体检改为后台执行，检查期间界面不假死（B22）
-        // v10.9：等待窗改为非模态——体检/修复进行中可以直接切到其他模块继续操作，不再锁住主界面
+        internal class DiskInfo { public string Name; public long Total, Free; public int FreePct; public bool IsSystem; }
+        internal class GpuInfo { public string Name, Driver; public int MemMB; public double? Util; }
+        internal class NetInfo
+        {
+            public string Name, Ip, Gw, Dns;
+            public int SpeedMbps; public long UpBps, DownBps; public int? Ping;
+        }
+        internal class ProcInfo { public string Name; public int Pid; public double MemMB, CpuPct; }
+        internal class PhysDisk { public string Name, MediaType; public long SizeGB; }
+
+        internal class Metrics
+        {
+            public bool Admin;
+            public string Os = "", Uptime = "", BootTime = "";
+            public string CpuName = ""; public int Cores; public double CpuUsage = -1;
+            public long MemTotal, MemAvail; public int MemLoad; public long CommitTotal, CommitAvail;
+            public List<DiskInfo> Disks = new List<DiskInfo>();
+            public List<GpuInfo> Gpus = new List<GpuInfo>();
+            public List<NetInfo> Nets = new List<NetInfo>();
+            public List<ProcInfo> TopMem = new List<ProcInfo>(), TopCpu = new List<ProcInfo>();
+            public int Startup;
+            public List<PhysDisk> Physical = new List<PhysDisk>();
+            public string PowerGuid = "", PowerName = "";
+            public bool HibernateOn, FastOn;
+            public bool ProxyOn; public string ProxyServer = "";
+        }
+
+        internal class Snapshot
+        {
+            public int Score, Bad, Warn, Good;
+            public List<Item> Items = new List<Item>();
+            public List<ActItem> Actions = new List<ActItem>();
+            public List<Advice> Advice = new List<Advice>();
+            public Metrics M = new Metrics();
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        struct MEMORYSTATUSEX
+        {
+            public uint dwLength, dwMemoryLoad;
+            public ulong ullTotalPhys, ullAvailPhys, ullTotalPageFile, ullAvailPageFile, ullTotalVirtual, ullAvailVirtual, ullAvailExtendedVirtual;
+        }
+        [StructLayout(LayoutKind.Sequential)]
+        struct FILETIME { public uint dwLow, dwHigh; }
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        static extern bool GlobalMemoryStatusEx(ref MEMORYSTATUSEX lpBuffer);
+        [DllImport("kernel32.dll", SetLastError = true)]
+        static extern bool GetSystemTimes(out FILETIME idle, out FILETIME kernel, out FILETIME user);
+
+        static long Ft(FILETIME f) { return ((long)f.dwHigh << 32) | (long)f.dwLow; }
+
+        static double CpuUsage(int sleepMs)
+        {
+            FILETIME i1, k1, u1, i2, k2, u2;
+            if (!GetSystemTimes(out i1, out k1, out u1)) return -1;
+            System.Threading.Thread.Sleep(sleepMs);
+            if (!GetSystemTimes(out i2, out k2, out u2)) return -1;
+            long idle = Ft(i2) - Ft(i1);
+            long kern = Ft(k2) - Ft(k1);
+            long user = Ft(u2) - Ft(u1);
+            long total = kern + user;
+            if (total <= 0) return 0;
+            double busy = 100.0 * (total - idle) / total;
+            if (busy < 0) busy = 0;
+            if (busy > 100) busy = 100;
+            return Math.Round(busy, 1);
+        }
+
+        static long[] MemStatus()
+        {
+            MEMORYSTATUSEX m = new MEMORYSTATUSEX();
+            m.dwLength = (uint)Marshal.SizeOf(typeof(MEMORYSTATUSEX));
+            if (!GlobalMemoryStatusEx(ref m)) return new long[] { 0, 0, 0, 0, 0 };
+            return new long[] { (long)m.ullTotalPhys, (long)m.ullAvailPhys, (long)m.dwMemoryLoad, (long)m.ullTotalPageFile, (long)m.ullAvailPageFile };
+        }
+
         static volatile bool _running;
 
-        public static void Run(IWin32Window owner)
+        public static void Run(IWin32Window owner) { Run(owner, null); }
+
+        public static void Run(IWin32Window owner, Action<string> openModule)
         {
             if (_running)
             {
-                Dlg.Show(owner, "已有一次一键体检正在进行，请等它结束后再试。\r\n\r\n" +
-                    "体检不会锁界面，期间可以正常切换到其他模块操作。", "一键体检",
-                    MessageBoxButtons.OK, MessageBoxIcon.Information);
+                Dlg.Show(owner, "已有一次体检正在进行，请等它结束后再试。\r\n\r\n体检不会锁界面，期间可以正常切换到其他模块操作。", "系统体检", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
             }
             Form f = owner as Form;
             _running = true;
-            List<Item> items = null;
+            Snapshot snap = null;
             string err = null;
-            BusyForm busy = new BusyForm("一键体检", "正在后台检查共享、打印、网络、日志、驱动与磁盘…\r\n此窗口不再锁定界面，可以切到其他模块继续操作。");
+            BusyForm busy = new BusyForm("系统体检", "正在采集 CPU、内存、磁盘、显卡与网络指标…\r\n此窗口不锁定界面，可以切到其他模块继续操作。");
             Async2.Run(busy, delegate
             {
-                try { items = Collect(); } catch (Exception ex) { err = ex.Message; }
+                try { snap = Collect(); }
+                catch (Exception ex) { err = ex.Message; }
             }, delegate
             {
                 _running = false;
@@ -864,10 +939,10 @@ namespace Fusion
                 if (f != null && f.IsDisposed) return;
                 if (err != null)
                 {
-                    Dlg.Show(owner, "体检过程中出错：\r\n" + err, "一键体检", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    Dlg.Show(owner, "体检过程中出错：\r\n" + err, "系统体检", MessageBoxButtons.OK, MessageBoxIcon.Error);
                     return;
                 }
-                Finish(owner, items);
+                Finish(f, snap, openModule);
             });
             try
             {
@@ -877,304 +952,427 @@ namespace Fusion
             catch { }
         }
 
-        static List<Item> Collect()
+        static void Add(List<Item> list, string group, string name, string value, int level, string tip)
         {
-            List<Item> items = new List<Item>();
+            list.Add(new Item { Group = group, Name = name, Value = value, Level = level, Tip = tip });
+        }
+
+        static Snapshot Collect()
+        {
+            Snapshot s = new Snapshot();
+            List<Item> items = s.Items;
+            Metrics m = s.M;
+            int cores = Environment.ProcessorCount;
+            m.Cores = cores;
+            m.Admin = Fusion.Sys.IsAdmin;
+
+            // 物理磁盘类型（CIM 初始化慢）：体检一开始就后台启动，末尾最多等 2.5 秒
+            Process physProc = null;
             try
             {
-                // 1 权限
-                Item a = new Item();
-                a.Group = "运行环境";
-                a.Name = "管理员权限";
-                a.Value = Sys.IsAdmin ? "已提权" : "普通权限";
-                a.Level = Sys.IsAdmin ? 0 : 1;
-                a.Tip = Sys.IsAdmin ? "删除共享、用户组、驱动等操作可正常执行。" : "部分删除 / 修复操作会弹 UAC 或被拒绝，建议以管理员身份运行。";
-                items.Add(a);
+                ProcessStartInfo ppsi = new ProcessStartInfo("powershell.exe", "-NoProfile -Command \"Get-PhysicalDisk | Select-Object FriendlyName,MediaType,Size | ConvertTo-Json -Compress\"");
+                ppsi.UseShellExecute = false;
+                ppsi.RedirectStandardOutput = true;
+                ppsi.CreateNoWindow = true;
+                physProc = Process.Start(ppsi);
+            }
+            catch { }
 
-                // 2 共享服务
-                Item s = new Item();
-                s.Group = "共享";
-                s.Name = "Server 共享服务（LanmanServer）";
-                string srvState = Svc("LanmanServer");      // v10.6：只查一次，避免同一服务重复查询拖慢体检
-                bool srvUp = srvState.IndexOf("Running", StringComparison.OrdinalIgnoreCase) >= 0;
-                s.Value = srvState;
-                s.Level = srvUp ? 0 : 2;
-                s.Tip = srvUp ? "共享功能可用。" : "共享服务未运行，局域网无法访问本机共享。";
-                items.Add(s);
-
-                // 3 共享数量
-                int total = 0, inUse = 0;
-                string shareErr = null;
-                try
+            // ── 系统 ──
+            string osName = "Windows", displayVer = "", build = "", ubr = "";
+            try
+            {
+                using (Microsoft.Win32.RegistryKey k = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Windows NT\CurrentVersion"))
                 {
-                    List<ShareManager.ShareInfo> shares = ShareManager.ShareService.EnumShares();
-                    foreach (ShareManager.ShareInfo sh in shares)
+                    if (k != null)
                     {
-                        if (sh.Name.Length == 0) continue;
-                        if (sh.Name.EndsWith("$")) continue;
-                        total++;
-                        if (sh.CurrentUses > 0) inUse++;
+                        object v = k.GetValue("ProductName");
+                        if (v != null) osName = v.ToString();
+                        displayVer = Convert.ToString(k.GetValue("DisplayVersion"));
+                        build = Convert.ToString(k.GetValue("CurrentBuild"));
+                        ubr = Convert.ToString(k.GetValue("UBR"));
                     }
                 }
-                catch (Exception ex) { shareErr = ex.Message; }
-                Item s2 = new Item();
-                s2.Group = "共享";
-                s2.Name = "共享文件夹";
-                s2.Value = shareErr == null ? (total + " 个（正在使用 " + inUse + " 个）") : "读取失败";
-                s2.Level = shareErr != null ? 2 : 0;
-                s2.Tip = shareErr != null ? shareErr : (total == 0 ? "本机还没有共享，可在「共享管家」里新建。" : "共享列表可正常枚举。");
-                items.Add(s2);
+            }
+            catch { }
+            m.Os = osName + (string.IsNullOrEmpty(displayVer) ? "" : " " + displayVer) +
+                   (string.IsNullOrEmpty(build) ? "" : "（内部版本 " + build + (string.IsNullOrEmpty(ubr) ? "" : "." + ubr) + "）");
+            uint tick = 0;
+            try { tick = (uint)Environment.TickCount; } catch { }
+            long upSec = tick / 1000;
+            TimeSpan ts = TimeSpan.FromSeconds(upSec);
+            m.Uptime = ts.TotalDays >= 1 ? ((int)ts.TotalDays + " 天 " + ts.Hours + " 小时")
+                : ts.TotalHours >= 1 ? (ts.Hours + " 小时 " + ts.Minutes + " 分钟")
+                : (Math.Max(1, ts.Minutes) + " 分钟");
+            m.BootTime = DateTime.Now.AddSeconds(-upSec).ToString("MM-dd HH:mm");
+            Add(items, "系统", "操作系统", m.Os, 0, "建议保持 Windows Update 为最新，及时安装安全补丁。");
+            Add(items, "系统", "开机运行时长", m.Uptime + "（上次开机 " + m.BootTime + "）", 0, "长时间不关机可在方便时重启一次。");
+            Add(items, "系统", "管理员权限", m.Admin ? "已提权" : "普通权限", m.Admin ? 0 : 1,
+                m.Admin ? "清理系统目录、电源高级设置等可正常执行。" : "部分清理/修复操作需要管理员权限，建议以管理员身份运行本程序。");
 
-                // 4 打印后台
-                Item p = new Item();
-                p.Group = "打印";
-                p.Name = "打印后台服务（Spooler）";
-                string spoolState = Svc("Spooler");
-                bool spoolUp = spoolState.IndexOf("Running", StringComparison.OrdinalIgnoreCase) >= 0;
-                p.Value = spoolState;
-                p.Level = spoolUp ? 0 : 2;
-                p.Tip = spoolUp ? "打印功能可用。" : "打印服务未运行，打印与共享打印机都会失败。";
-                items.Add(p);
-
-                // 5 打印机数量
-                int printers = 0;
-                try { printers = System.Drawing.Printing.PrinterSettings.InstalledPrinters.Count; } catch { }
-                Item p2 = new Item();
-                p2.Group = "打印";
-                p2.Name = "已安装打印机";
-                p2.Value = printers + " 台";
-                p2.Level = printers > 0 ? 0 : 1;
-                p2.Tip = printers > 0 ? "驱动与队列正常。" : "没有检测到打印机，可在「打印雷达」里添加。";
-                items.Add(p2);
-
-                // 6 USB 白名单
-                int wl = 0, hist = 0;
-                try
+            // ── CPU ──
+            try
+            {
+                using (Microsoft.Win32.RegistryKey k = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(@"HARDWARE\DESCRIPTION\System\CentralProcessor\0"))
                 {
-                    string f = Path.Combine(OpsEnv.DataDir, "whitelist.txt");
-                    if (File.Exists(f))
-                        foreach (string line in File.ReadAllLines(f))
-                            if (line.Trim().Length > 0 && !line.TrimStart().StartsWith("#")) wl++;
-                    string hf = Path.Combine(OpsEnv.DataDir, "history.csv");
-                    if (File.Exists(hf))
+                    if (k != null) m.CpuName = Convert.ToString(k.GetValue("ProcessorNameString"));
+                }
+            }
+            catch { }
+            m.CpuUsage = CpuUsage(450);
+            if (m.CpuUsage >= 0)
+            {
+                int lv = m.CpuUsage >= 85 ? 2 : (m.CpuUsage >= 70 ? 1 : 0);
+                Add(items, "CPU", "处理器占用率", m.CpuUsage.ToString("0.0") + "%（" + cores + " 逻辑核心）", lv,
+                    lv == 2 ? "CPU 持续高占用，可能有程序异常，请看下方 TOP 进程。"
+                    : lv == 1 ? "CPU 占用偏高，可关闭暂时不用的程序后再观察。" : "CPU 负载正常。");
+            }
+            else
+            {
+                Add(items, "CPU", "处理器", m.CpuName + "（" + cores + " 逻辑核心）", 0, "占用率采集不可用。");
+            }
+
+            // ── 内存 ──
+            long[] mem = MemStatus();
+            m.MemTotal = mem[0]; m.MemAvail = mem[1]; m.MemLoad = (int)mem[2];
+            m.CommitTotal = mem[3]; m.CommitAvail = mem[4];
+            if (m.MemTotal > 0)
+            {
+                int lv = m.MemLoad >= 90 ? 2 : (m.MemLoad >= 75 ? 1 : 0);
+                Add(items, "内存", "物理内存占用", m.MemLoad + "%（" + OpsEnv.SizeText(m.MemTotal - m.MemAvail) + " / " + OpsEnv.SizeText(m.MemTotal) + "）", lv,
+                    lv == 2 ? "内存几乎占满，系统会频繁使用虚拟内存导致卡顿，建议关闭大内存程序或加装内存条。"
+                    : lv == 1 ? "内存占用偏高，关闭部分不用的程序可改善流畅度。" : "内存充足。");
+            }
+
+            // ── 磁盘 ──
+            string sysDrive = Environment.GetEnvironmentVariable("SystemDrive");
+            if (string.IsNullOrEmpty(sysDrive)) sysDrive = "C:";
+            sysDrive = sysDrive.TrimEnd('\\');
+            foreach (DriveInfo d in DriveInfo.GetDrives())
+            {
+                if (!d.IsReady || d.DriveType != DriveType.Fixed) continue;
+                long total = d.TotalSize, free = d.AvailableFreeSpace;
+                if (total <= 0) continue;
+                int freePct = (int)Math.Round(free * 100.0 / total);
+                bool isSys = d.Name.TrimEnd('\\').Equals(sysDrive, StringComparison.OrdinalIgnoreCase);
+                m.Disks.Add(new DiskInfo { Name = d.Name.TrimEnd('\\'), Total = total, Free = free, FreePct = freePct, IsSystem = isSys });
+                int lv = freePct < 8 ? 2 : (freePct < 15 ? 1 : 0);
+                Add(items, "磁盘", d.Name.TrimEnd('\\') + " 剩余空间", OpsEnv.SizeText(free) + " / " + OpsEnv.SizeText(total) + "（剩 " + freePct + "%）", lv,
+                    lv == 2 ? "剩余空间严重不足，更新、休眠文件与虚拟内存都可能失败，请立即清理。"
+                    : lv == 1 ? "空间偏紧，建议用「磁盘清理」与「目录管家」清理缓存和大文件。" : "空间充足。");
+            }
+
+            // ── 显卡 ──
+            try
+            {
+                using (Microsoft.Win32.RegistryKey baseK = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}"))
+                {
+                    if (baseK != null)
                     {
-                        string[] hl = File.ReadAllLines(hf);
-                        hist = Math.Max(0, hl.Length - 1);
-                    }
-                }
-                catch { }
-                Item u = new Item();
-                u.Group = "USB";
-                u.Name = "USB 白名单";
-                u.Value = wl + " 条（历史记录 " + hist + " 条）";
-                u.Level = wl > 0 ? 0 : 1;
-                u.Tip = wl > 0 ? "插入未登记设备会产生告警。" : "白名单为空时不产生告警，建议把常用 U 盘加入白名单。";
-                items.Add(u);
-
-                // 7 网络连通
-                Item n = new Item();
-                n.Group = "网络";
-                n.Name = "默认网关连通性";
-                string gw = Gateway();
-                if (gw == null)
-                {
-                    n.Value = "未找到默认网关";
-                    n.Level = 2;
-                    n.Tip = "本机没有默认网关，检查网线 / 无线连接。";
-                }
-                else
-                {
-                    bool ok = Ping(gw);
-                    n.Value = gw + (ok ? " 可达" : " 不通");
-                    n.Level = ok ? 0 : 2;
-                    n.Tip = ok ? "内网出口正常。" : "网关不通，可能是网线、IP 配置或交换机问题。";
-                }
-                items.Add(n);
-
-                // 8 DNS 解析
-                Item d = new Item();
-                d.Group = "网络";
-                d.Name = "DNS 解析（localhost）";
-                bool dnsOk = false;
-                try { System.Net.IPHostEntry he = System.Net.Dns.GetHostEntry("localhost"); dnsOk = he != null; } catch { }
-                d.Value = dnsOk ? "正常" : "失败";
-                d.Level = dnsOk ? 0 : 1;
-                d.Tip = dnsOk ? "域名解析服务可用。" : "DNS 解析异常，访问网页可能失败。";
-                items.Add(d);
-
-                // 9 日志健康
-                Item l = new Item();
-                l.Group = "日志";
-                l.Name = "日志哨兵采集数据";
-                string latest = Path.Combine(OpsEnv.DataDir, "latest.js");
-                int errCnt = 0;
-                bool hasLog = File.Exists(latest);
-                if (hasLog)
-                {
-                    try
-                    {
-                        string txt2 = File.ReadAllText(latest);
-                        errCnt = Regex.Matches(txt2, "\"(严重|错误)\"").Count;
-                    }
-                    catch { }
-                }
-                l.Value = hasLog ? ("已采集 · 严重/错误 " + errCnt + " 条") : "尚未采集";
-                l.Level = !hasLog ? 1 : (errCnt > 30 ? 2 : (errCnt > 5 ? 1 : 0));
-                l.Tip = !hasLog ? "还没有采集系统日志，可到「日志哨兵」点「采集并分析」。"
-                    : (errCnt > 30 ? "错误事件偏多，建议打开完整报告按问题分组排查。" : "日志量正常。");
-                items.Add(l);
-
-                // 10 驱动备份
-                int pkgs = 0;
-                long pkSize = 0;
-                foreach (string dir in DriverRoots())
-                {
-                    try
-                    {
-                        foreach (string sub in Directory.GetDirectories(dir, "驱动备份_*"))
+                        foreach (string sn in baseK.GetSubKeyNames())
                         {
-                            pkgs++;
-                            pkSize += OpsEnv.DirSize(sub);
+                            using (Microsoft.Win32.RegistryKey k = baseK.OpenSubKey(sn))
+                            {
+                                if (k == null) continue;
+                                string desc = Convert.ToString(k.GetValue("DriverDesc"));
+                                if (string.IsNullOrEmpty(desc)) continue;
+                                long memMB = 0;
+                                object qm = k.GetValue("HardwareInformation.qwMemorySize");
+                                if (qm is long) memMB = (long)qm / 1048576;
+                                else if (qm is int) memMB = (int)qm / 1048576;
+                                GpuInfo g = new GpuInfo { Name = desc, Driver = Convert.ToString(k.GetValue("DriverVersion")), MemMB = (int)memMB };
+                                m.Gpus.Add(g);
+                                bool basic = desc.IndexOf("Basic Render", StringComparison.OrdinalIgnoreCase) >= 0 || desc.IndexOf("基本显示", StringComparison.Ordinal) >= 0;
+                                Add(items, "显卡", desc,
+                                    (string.IsNullOrEmpty(g.Driver) ? "驱动版本未知" : "驱动 " + g.Driver) + (g.MemMB > 0 ? " · 显存约 " + g.MemMB + " MB" : ""),
+                                    basic ? 1 : 0,
+                                    basic ? "当前使用系统基本显示驱动，硬件加速受限，建议安装显卡厂商正式驱动。" : "显卡驱动信息正常；若有花屏/卡顿可检查驱动更新。");
+                            }
                         }
                     }
-                    catch { }
-                    try
-                    {
-                        foreach (string z in Directory.GetFiles(dir, "驱动备份_*.zip"))
-                        {
-                            pkgs++;
-                            try { pkSize += new FileInfo(z).Length; } catch { }
-                        }
-                    }
-                    catch { }
                 }
-                Item dv = new Item();
-                dv.Group = "驱动";
-                dv.Name = "驱动备份包";
-                dv.Value = pkgs + " 个（" + OpsEnv.SizeText(pkSize) + "）";
-                dv.Level = pkgs > 0 ? 0 : 1;
-                dv.Tip = pkgs > 0 ? "已留有驱动备份，可用于重装后恢复。" : "还没有驱动备份，建议在「驱动备份」里导出一次。";
-                items.Add(dv);
-
-                // 11 磁盘空间
-                foreach (DriveInfo di in DriveInfo.GetDrives())
-                {
-                    if (!di.IsReady) continue;
-                    if (di.DriveType != DriveType.Fixed) continue;
-                    Item di2 = new Item();
-                    di2.Group = "磁盘";
-                    di2.Name = di.Name.TrimEnd('\\') + " 剩余空间";
-                    double freePct = di.TotalSize == 0 ? 0 : di.AvailableFreeSpace * 100.0 / di.TotalSize;
-                    di2.Value = OpsEnv.SizeText(di.AvailableFreeSpace) + " / " + OpsEnv.SizeText(di.TotalSize) +
-                                "（" + freePct.ToString("0") + "%）";
-                    di2.Level = freePct < 8 ? 2 : (freePct < 18 ? 1 : 0);
-                    di2.Tip = freePct < 8 ? "剩余空间过小，系统更新与驱动安装可能失败。"
-                        : (freePct < 18 ? "空间偏紧，建议清理临时文件与旧备份。" : "空间充足。");
-                    items.Add(di2);
-                }
-
-                // 12 注册表备份
-                int regCnt = 0;
-                try
-                {
-                    string rb = Path.Combine(OpsEnv.DataDir, "regbackup");
-                    if (Directory.Exists(rb)) regCnt = Directory.GetFiles(rb, "*.reg").Length;
-                }
-                catch { }
-                Item rg = new Item();
-                rg.Group = "注册表";
-                rg.Name = "注册表自动备份";
-                rg.Value = regCnt + " 个 .reg";
-                rg.Level = 0;
-                rg.Tip = regCnt == 0 ? "还没有备份；首次修改注册表时会自动备份。" : "修改前会自动备份，可随时回滚。";
-                items.Add(rg);
             }
-            catch (Exception ex)
-            {
-                throw new Exception(ex.Message, ex);
-            }
-            return items;
-        }
+            catch { }
 
-        static void Finish(IWin32Window owner, List<Item> items)
-        {
-            string id = OpsTask.Begin("一键体检");
-            int score = 100;
-            foreach (Item it in items)
-            {
-                if (it.Level == 2) score -= 12;
-                else if (it.Level == 1) score -= 5;
-            }
-            if (score < 0) score = 0;
-
-            string file = null;
-            try { file = WriteHtml(items, score); } catch (Exception ex) { Debug.WriteLine(ex.Message); }
-
-            OpsTask.End(id, true, "得分 " + score + " 分" + (file == null ? "" : "，报告已生成"));
-            OpsAudit.Write("体检", "一键体检", Environment.MachineName, true, "得分 " + score + " 分" + (file == null ? "" : "，报告 " + Path.GetFileName(file)));
-
-            // v10.6：报告不再在弹窗之前同步拉起浏览器（冷启动浏览器要好几秒，体检看起来“很慢”），
-            //        先给结论，再后台打开报告。
-            string toOpen = file;
-            if (toOpen != null)
-            {
-                System.Threading.ThreadPool.QueueUserWorkItem(delegate
-                {
-                    try { System.Threading.Thread.Sleep(120); OpsEnv.OpenInShell(toOpen); }
-                    catch { }
-                });
-            }
-
-            int bad = 0, warn = 0;
-            foreach (Item it in items)
-            {
-                if (it.Level == 2) bad++;
-                else if (it.Level == 1) warn++;
-            }
-            Dlg.Show(owner, "体检完成，健康评分 " + score + " 分。\r\n\r\n异常 " + bad + " 项 · 注意 " + warn + " 项 · 共检查 " + items.Count + " 项"
-                + (file == null ? "" : "\r\n\r\n报告已生成，随后会自动在浏览器中打开：\r\n" + file),
-                "一键体检", MessageBoxButtons.OK,
-                bad > 0 ? MessageBoxIcon.Warning : MessageBoxIcon.Information);
-        }
-
-        static IEnumerable<string> DriverRoots()
-        {
-            yield return Path.Combine(OpsEnv.DataDir, "driverbackup");
-            yield return OpsEnv.ExeDir;
-        }
-
-        static string Gateway()
-        {
+            // ── 网络 ──
             try
             {
                 foreach (NetworkInterface ni in NetworkInterface.GetAllNetworkInterfaces())
                 {
                     if (ni.OperationalStatus != OperationalStatus.Up) continue;
                     if (ni.NetworkInterfaceType == NetworkInterfaceType.Loopback) continue;
-                    foreach (GatewayIPAddressInformation g in ni.GetIPProperties().GatewayAddresses)
+                    IPInterfaceProperties props = ni.GetIPProperties();
+                    List<string> ips = new List<string>();
+                    foreach (UnicastIPAddressInformation ua in props.UnicastAddresses)
                     {
-                        if (g.Address == null) continue;
-                        string s = g.Address.ToString();
-                        if (s == "0.0.0.0") continue;
-                        return s;
+                        if (ua.Address.AddressFamily != System.Net.Sockets.AddressFamily.InterNetwork) continue;
+                        string ip = ua.Address.ToString();
+                        if (ip.StartsWith("169.254.")) continue;
+                        ips.Add(ip);
+                    }
+                    if (ips.Count == 0) continue;
+                    string gw = "";
+                    foreach (GatewayIPAddressInformation g in props.GatewayAddresses)
+                    {
+                        if (g.Address != null && g.Address.ToString() != "0.0.0.0") { gw = g.Address.ToString(); break; }
+                    }
+                    List<string> dns = new List<string>();
+                    foreach (System.Net.IPAddress d in props.DnsAddresses)
+                        if (d.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork) dns.Add(d.ToString());
+                    IPv4InterfaceStatistics b1 = ni.GetIPv4Statistics();
+                    System.Threading.Thread.Sleep(650);
+                    IPv4InterfaceStatistics b2 = ni.GetIPv4Statistics();
+                    long up = (long)((b2.BytesSent - b1.BytesSent) / 0.65);
+                    long down = (long)((b2.BytesReceived - b1.BytesReceived) / 0.65);
+                    int? ping = null;
+                    if (!string.IsNullOrEmpty(gw))
+                    {
+                        try
+                        {
+                            using (System.Net.NetworkInformation.Ping p = new System.Net.NetworkInformation.Ping())
+                            {
+                                PingReply reply = p.Send(gw, 800);
+                                if (reply != null && reply.Status == IPStatus.Success) ping = (int)reply.RoundtripTime;
+                            }
+                        }
+                        catch { }
+                    }
+                    NetInfo n = new NetInfo
+                    {
+                        Name = ni.Name, Ip = string.Join(", ", ips.ToArray()), Gw = gw, Dns = string.Join(", ", dns.ToArray()),
+                        SpeedMbps = (int)Math.Round(ni.Speed / 1000000.0), UpBps = up, DownBps = down, Ping = ping
+                    };
+                    m.Nets.Add(n);
+                    int plv = 0; string tip = "网络连通正常。";
+                    if (string.IsNullOrEmpty(gw)) { plv = 2; tip = "未获取默认网关，检查网线 / 无线连接与 IP 配置。"; }
+                    else if (!ping.HasValue) { plv = 2; tip = "网关不通，可能是网线、路由器或 IP 配置问题。"; }
+                    else if (ping.Value >= 100) { plv = 1; tip = "网关延迟偏高，可能存在网线质量、路由器负载或无线信号问题。"; }
+                    Add(items, "网络", ni.Name + " 网关延迟", ping.HasValue ? ping.Value + " ms" : "不可达", plv, tip);
+                    Add(items, "网络", ni.Name + " 链路速率", n.SpeedMbps + " Mbps · 下行 " + OpsEnv.SizeText(down) + "/s · 上行 " + OpsEnv.SizeText(up) + "/s", 0, "速率为网卡协商速率与实时流量；高峰拥塞时可改用有线。");
+                }
+            }
+            catch { }
+            try
+            {
+                using (Microsoft.Win32.RegistryKey k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Internet Settings"))
+                {
+                    if (k != null)
+                    {
+                        object en = k.GetValue("ProxyEnable");
+                        if (en is int && (int)en == 1) { m.ProxyOn = true; m.ProxyServer = Convert.ToString(k.GetValue("ProxyServer")); }
                     }
                 }
             }
             catch { }
-            return null;
-        }
 
-        static bool Ping(string host)
-        {
+            // ── 进程 TOP ──
             try
             {
-                using (System.Net.NetworkInformation.Ping p = new System.Net.NetworkInformation.Ping())
+                Dictionary<int, double> before = new Dictionary<int, double>();
+                foreach (Process pr in Process.GetProcesses())
                 {
-                    PingReply r = p.Send(host, 700);
-                    return r != null && r.Status == IPStatus.Success;
+                    try { before[pr.Id] = pr.TotalProcessorTime.TotalMilliseconds; } catch { }
+                }
+                System.Threading.Thread.Sleep(450);
+                List<ProcInfo> all = new List<ProcInfo>();
+                foreach (Process pr in Process.GetProcesses())
+                {
+                    try
+                    {
+                        ProcInfo p = new ProcInfo { Name = pr.ProcessName, Pid = pr.Id, MemMB = Math.Round(pr.WorkingSet64 / 1048576.0, 1) };
+                        double dt = 0;
+                        if (before.ContainsKey(pr.Id))
+                        {
+                            dt = pr.TotalProcessorTime.TotalMilliseconds - before[pr.Id];
+                            if (dt > 0) p.CpuPct = Math.Round(dt / (450.0 * Math.Max(1, cores)) * 100, 1);
+                        }
+                        all.Add(p);
+                    }
+                    catch { }
+                }
+                List<ProcInfo> memTop = new List<ProcInfo>(all);
+                memTop.Sort(delegate(ProcInfo a, ProcInfo b) { return b.MemMB.CompareTo(a.MemMB); });
+                m.TopMem = memTop.GetRange(0, Math.Min(5, memTop.Count));
+                List<ProcInfo> cpuTop = new List<ProcInfo>(all);
+                cpuTop.Sort(delegate(ProcInfo a, ProcInfo b) { return b.CpuPct.CompareTo(a.CpuPct); });
+                m.TopCpu = cpuTop.GetRange(0, Math.Min(5, cpuTop.Count));
+                if (m.TopMem.Count > 0)
+                    Add(items, "进程", "内存占用 TOP1", m.TopMem[0].Name + "（PID " + m.TopMem[0].Pid + "）· " + m.TopMem[0].MemMB + " MB", 0, "可在任务管理器中查看该程序是否必要。");
+            }
+            catch { }
+
+            // ── 启动项 ──
+            int startup = 0;
+            string[] runKeys =
+            {
+                @"HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows\CurrentVersion\Run",
+                @"HKEY_LOCAL_MACHINE\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Run",
+                @"HKEY_CURRENT_USER\SOFTWARE\Microsoft\Windows\CurrentVersion\Run"
+            };
+            foreach (string rk in runKeys)
+            {
+                try
+                {
+                    string hive = rk.StartsWith("HKEY_LOCAL_MACHINE") ? "HKEY_LOCAL_MACHINE" : "HKEY_CURRENT_USER";
+                    string sub = rk.Substring(hive.Length + 1);
+                    RegistryKey root = hive == "HKEY_LOCAL_MACHINE" ? Registry.LocalMachine : Registry.CurrentUser;
+                    using (RegistryKey k = root.OpenSubKey(sub))
+                    {
+                        if (k != null) foreach (string vn in k.GetValueNames()) if (!vn.StartsWith("PS")) startup++;
+                    }
+                }
+                catch { }
+            }
+            try
+            {
+                foreach (string sf in new string[] { Environment.GetFolderPath(Environment.SpecialFolder.Startup), Environment.GetFolderPath(Environment.SpecialFolder.CommonStartup) })
+                {
+                    if (!string.IsNullOrEmpty(sf) && Directory.Exists(sf)) startup += Directory.GetFiles(sf, "*.lnk").Length;
                 }
             }
-            catch { return false; }
+            catch { }
+            m.Startup = startup;
+            int slv = startup >= 25 ? 2 : (startup >= 15 ? 1 : 0);
+            Add(items, "启动项", "开机自启条目", startup + " 项（注册表 Run + 启动文件夹）", slv,
+                slv > 0 ? "自启项越多开机越慢；可在任务管理器「启动应用」中禁用不常用项，禁用而非删除，可随时恢复。" : "自启项数量正常。");
+
+            // ── 物理磁盘类型（与其他采集并行，最多等 2.5 秒，失败不影响体检）──
+            try
+            {
+                string po = "";
+                if (physProc != null)
+                {
+                    try
+                    {
+                        if (!physProc.WaitForExit(2500)) { try { physProc.Kill(); } catch { } }
+                        po = physProc.StandardOutput.ReadToEnd();
+                    }
+                    catch { }
+                    finally { try { physProc.Close(); } catch { } }
+                }
+                if (!string.IsNullOrEmpty(po) && po.Trim().StartsWith("["))
+                {
+                    System.Web.Script.Serialization.JavaScriptSerializer js = new System.Web.Script.Serialization.JavaScriptSerializer();
+                    List<Dictionary<string, object>> arr = js.Deserialize<List<Dictionary<string, object>>>(po);
+                    if (arr != null) foreach (Dictionary<string, object> d in arr)
+                    {
+                        PhysDisk pd = new PhysDisk();
+                        pd.Name = d.ContainsKey("FriendlyName") ? Convert.ToString(d["FriendlyName"]) : "";
+                        pd.MediaType = d.ContainsKey("MediaType") ? Convert.ToString(d["MediaType"]) : "";
+                        object sz = d.ContainsKey("Size") ? d["Size"] : 0;
+                        try { pd.SizeGB = (long)Convert.ToInt64(sz) / 1073741824; } catch { }
+                        m.Physical.Add(pd);
+                    }
+                }
+            }
+            catch { }
+            bool hasHdd = false;
+            foreach (PhysDisk p in m.Physical) if (p.MediaType.IndexOf("HDD", StringComparison.OrdinalIgnoreCase) >= 0) hasHdd = true;
+            if (m.Physical.Count > 0)
+                Add(items, "存储介质", "物理磁盘", string.Join("；", Array.ConvertAll(m.Physical.ToArray(), delegate(PhysDisk p) { return p.Name + "（" + p.MediaType + " " + p.SizeGB + "GB）"; })),
+                    hasHdd ? 1 : 0, hasHdd ? "检测到机械硬盘（HDD），系统盘换成 SSD 是提升流畅度最明显的升级。" : "存储介质为 SSD/未知，无明显机械盘瓶颈。");
+
+            // ── 电源 ──
+            try
+            {
+                PowerKit.PowerStatus ps = PowerKit.PowerCore.GetStatus();
+                m.PowerGuid = ps.ActiveGuid; m.PowerName = ps.ActiveName;
+                m.HibernateOn = ps.HibernateEnabled; m.FastOn = ps.FastStartup;
+            }
+            catch { }
+            Add(items, "电源", "当前电源计划", string.IsNullOrEmpty(m.PowerName) ? "未知" : m.PowerName, 0, "台式机可切换高性能；笔记本用平衡更省电，可在「电源管理」模块调整。");
+
+            // ── 评分 ──
+            int score = 100, bad = 0, warn = 0, good = 0;
+            foreach (Item it in items)
+            {
+                if (it.Level == 2) { score -= 12; bad++; }
+                else if (it.Level == 1) { score -= 5; warn++; }
+                else good++;
+            }
+            if (score < 0) score = 0;
+            s.Score = score; s.Bad = bad; s.Warn = warn; s.Good = good;
+
+            // ── 可执行动作 ──
+            const string highGuid = "8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c";
+            bool isHigh = (m.PowerGuid ?? "").ToLower() == highGuid || (m.PowerName ?? "").IndexOf("高性能", StringComparison.Ordinal) >= 0 || (m.PowerName ?? "").ToLower().Contains("high performance");
+            s.Actions.Add(new ActItem { Id = "clean-safe", Title = "清理安全项垃圾", Desc = "临时文件、缩略图缓存、错误报告、浏览器缓存、回收站等（只清缓存，不碰文档）", Available = true, NeedAdmin = false });
+            s.Actions.Add(new ActItem { Id = "recycle", Title = "清空回收站", Desc = "删除各盘回收站中的全部内容，执行前请确认没有待还原文件", Available = true, NeedAdmin = false });
+            s.Actions.Add(new ActItem { Id = "flushdns", Title = "刷新 DNS 缓存", Desc = "解决网站解析异常、旧 IP 缓存导致的网络访问问题", Available = true, NeedAdmin = false });
+            s.Actions.Add(new ActItem { Id = "power-high", Title = "切换到高性能电源计划", Desc = "提升 CPU 性能释放（笔记本会增加耗电与发热，可随时切回平衡）", Available = !isHigh, NeedAdmin = false });
+            s.Actions.Add(new ActItem { Id = "faststartup-on", Title = "开启快速启动", Desc = "加快开机速度（保持休眠文件开启，双系统/需要完整关机时不建议）", Available = !m.FastOn, NeedAdmin = true });
+            s.Actions.Add(new ActItem { Id = "hibernate-off", Title = "关闭休眠并释放休眠文件", Desc = "删除 hiberfil.sys（可达数 GB）；关闭后无法休眠、快速启动失效", Available = m.HibernateOn, NeedAdmin = true });
+            s.Actions.Add(new ActItem { Id = "trim", Title = "SSD 执行 TRIM 优化", Desc = "对所有固定盘重新 TRIM，维持 SSD 写入性能（可能耗时数分钟）", Available = true, NeedAdmin = true });
+            s.Actions.Add(new ActItem { Id = "sfc-dism", Title = "SFC + DISM 修复系统文件", Desc = "扫描并修复受损系统组件，耗时较长（10-30 分钟），完成后可能需要重启", Available = true, NeedAdmin = true });
+
+            // ── 建议 ──
+            if (m.MemLoad >= 75)
+            {
+                Advice a = new Advice { Id = "mem-high", Title = "内存占用偏高", Why = "当前占用 " + m.MemLoad + "%", EntryType = "action", EntryKey = "taskmgr" };
+                if (m.TopMem.Count > 0) a.Why += "，占用最多：" + string.Join("、", Array.ConvertAll(m.TopMem.GetRange(0, Math.Min(3, m.TopMem.Count)).ToArray(), delegate(ProcInfo p) { return p.Name + "(" + p.MemMB + "MB)"; }));
+                a.Steps.Add("在任务管理器「进程」页按内存排序，确认是否为必要程序。");
+                a.Steps.Add("关闭暂时不用的浏览器标签、文档与后台程序后重新体检。");
+                a.Steps.Add("若长期 >85% 且有多余内存插槽，加装内存条是最有效的升级。");
+                s.Advice.Add(a);
+            }
+            if (m.CpuUsage >= 70)
+            {
+                Advice a = new Advice { Id = "cpu-high", Title = "CPU 占用偏高", Why = "采样占用 " + m.CpuUsage.ToString("0.0") + "%", EntryType = "action", EntryKey = "taskmgr" };
+                if (m.TopCpu.Count > 0) a.Why += "，最高：" + string.Join("、", Array.ConvertAll(m.TopCpu.GetRange(0, Math.Min(3, m.TopCpu.Count)).ToArray(), delegate(ProcInfo p) { return p.Name + " " + p.CpuPct + "%"; }));
+                a.Steps.Add("打开任务管理器「进程」页按 CPU 排序，定位异常高占用程序。");
+                a.Steps.Add("若非必要程序，右键结束任务；系统进程持续高占用时建议重启后再观察。");
+                a.Steps.Add("全盘杀毒、检查 Windows Update 后台更新；持续高占用可到「系统修复」执行 SFC/DISM。");
+                s.Advice.Add(a);
+            }
+            DiskInfo sysDisk = null;
+            foreach (DiskInfo d in m.Disks) if (d.IsSystem && d.FreePct < 15) { sysDisk = d; break; }
+            if (sysDisk != null)
+            {
+                Advice a = new Advice { Id = "disk-low", Title = "系统盘空间不足", Why = "系统盘仅剩 " + sysDisk.FreePct + "%（" + OpsEnv.SizeText(sysDisk.Free) + "）", EntryType = "goto", EntryKey = "diskclean" };
+                a.Steps.Add("先在「磁盘清理」勾选安全项与谨慎项，可清理更新缓存与转储文件。");
+                a.Steps.Add("到「目录管家」做空间分析，清理大文件与微信/QQ 缓存（只清缓存，聊天记录不受影响）。");
+                a.Steps.Add("把桌面、文档、下载中的大文件移到其他盘；系统盘建议至少保留 15% 空闲。");
+                a.Steps.Add("如存在 Windows.old，确认不需要回退旧系统后可在磁盘清理中删除。");
+                s.Advice.Add(a);
+            }
+            if (hasHdd)
+            {
+                Advice a = new Advice { Id = "hdd", Title = "检测到机械硬盘（HDD）", Why = "机械硬盘随机读写慢，是开机与程序启动卡顿的常见原因。", EntryType = "goto", EntryKey = "diskclean" };
+                a.Steps.Add("关机后将系统迁移或重装到 SATA/NVMe SSD（容量建议 ≥256GB）。");
+                a.Steps.Add("迁移可用磁盘克隆工具，或在 SSD 上重装系统后用「重装方案」还原数据与配置。");
+                a.Steps.Add("机械盘可继续作为数据盘使用。");
+                s.Advice.Add(a);
+            }
+            if (m.Startup >= 20)
+            {
+                Advice a = new Advice { Id = "startup-many", Title = "开机自启项过多", Why = "当前 " + m.Startup + " 个自启条目，会拉长开机时间并占用后台资源。", EntryType = "action", EntryKey = "taskmgrstartup" };
+                a.Steps.Add("打开任务管理器「启动应用」页，按启动影响排序。");
+                a.Steps.Add("对不需要开机运行的软件右键「禁用」（只是禁用，随时可重新启用，不会删除程序）。");
+                a.Steps.Add("安全软件、显卡/声卡驱动相关项建议保留。");
+                s.Advice.Add(a);
+            }
+            if (m.Nets.Count > 0 && m.Nets[0].Ping.HasValue && m.Nets[0].Ping.Value >= 80)
+            {
+                Advice a = new Advice { Id = "net-slow", Title = "网关延迟偏高", Why = "到默认网关延迟 " + m.Nets[0].Ping.Value + " ms。", EntryType = "action", EntryKey = "ncpa" };
+                a.Steps.Add("有线网络：更换网线/路由器 LAN 口，检查网卡协商速率。");
+                a.Steps.Add("无线网络：靠近路由器、切换 5GHz 频段或更换信道。");
+                a.Steps.Add("重启路由器；若多台设备同时卡顿，检查是否有人在占用带宽下载。");
+                a.Steps.Add("可在「网络管家」检查 DNS 与代理设置。");
+                s.Advice.Add(a);
+            }
+            foreach (GpuInfo g in m.Gpus)
+            {
+                if (g.Name.IndexOf("Basic Render", StringComparison.OrdinalIgnoreCase) >= 0 || g.Name.IndexOf("基本显示", StringComparison.Ordinal) >= 0)
+                {
+                    Advice a = new Advice { Id = "gpu-basic", Title = "显卡使用基本显示驱动", Why = "未安装厂商正式驱动，硬件加速、多屏与游戏性能受限。", EntryType = "action", EntryKey = "devmgmt" };
+                    a.Steps.Add("笔记本优先到品牌官网按机型下载显卡驱动。");
+                    a.Steps.Add("台式机到 NVIDIA/AMD/Intel 官网按显卡型号下载最新 WHQL 驱动。");
+                    a.Steps.Add("也可打开设备管理器确认显示适配器状态，安装后重启。");
+                    s.Advice.Add(a);
+                    break;
+                }
+            }
+            return s;
         }
 
         static string H(string s)
@@ -1183,82 +1381,389 @@ namespace Fusion
             return s.Replace("&", "&amp;").Replace("<", "&lt;").Replace(">", "&gt;").Replace("\"", "&quot;");
         }
 
-        static string WriteHtml(List<Item> items, int score)
+        static string WriteHtml(Snapshot s)
         {
             OpsEnv.Ensure(OpsEnv.DataDir);
             string file = Path.Combine(OpsEnv.DataDir, "体检报告_" + DateTime.Now.ToString("yyyyMMdd_HHmmss") + ".html");
-
-            int bad = 0, warn = 0, ok = 0;
-            foreach (Item it in items)
-            {
-                if (it.Level == 2) bad++;
-                else if (it.Level == 1) warn++;
-                else ok++;
-            }
-            string tone = score >= 85 ? "#169670" : (score >= 65 ? "#C68320" : "#D34B4B");
-
+            Metrics m = s.M;
+            string tone = s.Score >= 85 ? "#169670" : (s.Score >= 65 ? "#C68320" : "#D34B4B");
             StringBuilder sb = new StringBuilder();
-            sb.Append("<!doctype html><html lang=\"zh-CN\"><head><meta charset=\"utf-8\">");
-            sb.Append("<title>运维总管 · 一键体检报告</title><style>");
-            sb.Append("body{margin:0;background:#F5F6F8;color:#181A20;font:14px/1.7 'Microsoft YaHei',sans-serif}");
-            sb.Append(".wrap{max-width:980px;margin:0 auto;padding:28px 22px 50px}");
-            sb.Append(".hero{background:#fff;border:1px solid #E5E7EC;border-radius:14px;padding:22px 24px;display:flex;align-items:center;gap:24px}");
-            sb.Append(".score{font-size:46px;font-weight:700;color:").Append(tone).Append(";line-height:1}");
-            sb.Append(".score small{font-size:14px;color:#80848E;font-weight:400}");
-            sb.Append(".meta{color:#80848E;font-size:12.5px}");
-            sb.Append(".kpis{display:flex;gap:12px;margin:16px 0 4px}");
-            sb.Append(".kpi{flex:1;background:#fff;border:1px solid #E5E7EC;border-radius:12px;padding:14px 16px}");
-            sb.Append(".kpi b{display:block;font-size:22px;margin-top:2px}");
-            sb.Append("h2{font-size:15px;margin:26px 0 10px}");
-            sb.Append(".card{background:#fff;border:1px solid #E5E7EC;border-radius:12px;overflow:hidden}");
-            sb.Append("table{width:100%;border-collapse:collapse}");
-            sb.Append("th,td{text-align:left;padding:10px 14px;border-bottom:1px solid #F0F1F4;font-size:13px;vertical-align:top}");
-            sb.Append("th{background:#F7F8FA;color:#80848E;font-weight:600}");
-            sb.Append("tr:last-child td{border-bottom:none}");
-            sb.Append(".dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:7px}");
-            sb.Append(".g{background:#169670}.y{background:#C68320}.r{background:#D34B4B}");
-            sb.Append(".tip{color:#80848E}");
-            sb.Append(".foot{margin-top:22px;color:#9AA0AA;font-size:12px;text-align:center}");
-            sb.Append("@media print{body{background:#fff}.card,.hero,.kpi{break-inside:avoid}}");
+            sb.Append("<!doctype html><html lang=\"zh-CN\"><head><meta charset=\"utf-8\"><title>运维总管 · 系统体检报告</title><style>");
+            sb.Append("body{margin:0;background:#F5F6F8;color:#181A20;font:14px/1.7 'Microsoft YaHei',sans-serif}.wrap{max-width:1020px;margin:0 auto;padding:28px 22px 50px}");
+            sb.Append(".hero{background:#fff;border:1px solid #E5E7EC;border-radius:14px;padding:22px 24px;display:flex;align-items:center;gap:24px}.score{font-size:46px;font-weight:700;color:").Append(tone).Append(";line-height:1}");
+            sb.Append(".meta{color:#80848E;font-size:12.5px}.kpis{display:flex;gap:12px;margin:16px 0 4px}.kpi{flex:1;background:#fff;border:1px solid #E5E7EC;border-radius:12px;padding:14px 16px}.kpi b{display:block;font-size:22px;margin-top:2px}");
+            sb.Append("h2{font-size:15px;margin:26px 0 10px}.card{background:#fff;border:1px solid #E5E7EC;border-radius:12px;overflow:hidden}");
+            sb.Append("table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:10px 14px;border-bottom:1px solid #F0F1F4;font-size:13px;vertical-align:top}th{background:#F7F8FA;color:#80848E;font-weight:600}");
+            sb.Append(".dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:7px}.g{background:#169670}.y{background:#C68320}.r{background:#D34B4B}.tip{color:#80848E}");
+            sb.Append(".bar{height:8px;border-radius:5px;background:#EEF0F4;overflow:hidden;margin-top:6px}.bar i{display:block;height:100%}");
+            sb.Append(".act{padding:12px 14px;border-bottom:1px solid #F0F1F4}.act em{font-style:normal;color:#80848E;font-size:12px;display:block;margin-top:2px}.foot{margin-top:22px;color:#9AA0AA;font-size:12px;text-align:center}");
             sb.Append("</style></head><body><div class=\"wrap\">");
-
-            sb.Append("<div class=\"hero\"><div><div class=\"score\">").Append(score).Append("<small> / 100</small></div>");
-            sb.Append("<div class=\"meta\">健康评分</div></div><div style=\"flex:1\">");
-            sb.Append("<div style=\"font-size:19px;font-weight:700\">运维总管 · 一键体检报告</div>");
-            sb.Append("<div class=\"meta\">").Append(H(Environment.MachineName)).Append(" · ")
-              .Append(H(Environment.UserName)).Append(" · ").Append(DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"))
-              .Append(" · OpsMaster ").Append(OpsEnv.Ver).Append("</div></div></div>");
-
+            sb.Append("<div class=\"hero\"><div><div class=\"score\">").Append(s.Score).Append("<span style=\"font-size:14px;color:#80848E;font-weight:400\"> / 100</span></div><div class=\"meta\">健康评分</div></div><div style=\"flex:1\">");
+            sb.Append("<div style=\"font-size:19px;font-weight:700\">运维总管 · 系统体检报告</div><div class=\"meta\">").Append(H(m.Os)).Append(" · ").Append(H(Environment.MachineName)).Append(" · ").Append(H(Environment.UserName)).Append(" · ").Append(DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss")).Append(" · OpsMaster v11.0</div>");
+            sb.Append("<div class=\"meta\" style=\"margin-top:4px\">开机 ").Append(H(m.Uptime)).Append("（上次开机 ").Append(H(m.BootTime)).Append("）</div></div></div>");
             sb.Append("<div class=\"kpis\">");
-            sb.Append("<div class=\"kpi\"><span class=\"meta\">正常</span><b style=\"color:#169670\">").Append(ok).Append("</b></div>");
-            sb.Append("<div class=\"kpi\"><span class=\"meta\">注意</span><b style=\"color:#C68320\">").Append(warn).Append("</b></div>");
-            sb.Append("<div class=\"kpi\"><span class=\"meta\">异常</span><b style=\"color:#D34B4B\">").Append(bad).Append("</b></div>");
-            sb.Append("<div class=\"kpi\"><span class=\"meta\">检查项</span><b>").Append(items.Count).Append("</b></div>");
-            sb.Append("</div>");
+            Action<string, int, string> kpiBar = delegate(string label, int pct, string color)
+            {
+                sb.Append("<div class=\"kpi\"><span class=\"meta\">").Append(label).Append("</span><b>").Append(pct).Append("%</b><div class=\"bar\"><i style=\"width:").Append(Math.Max(0, Math.Min(100, pct))).Append("%;background:").Append(color).Append("\"></i></div></div>");
+            };
+            string cpuColor = m.CpuUsage >= 85 ? "#D34B4B" : (m.CpuUsage >= 70 ? "#C68320" : "#169670");
+            string memColor = m.MemLoad >= 90 ? "#D34B4B" : (m.MemLoad >= 75 ? "#C68320" : "#169670");
+            DiskInfo sd = null; foreach (DiskInfo d in m.Disks) if (d.IsSystem) { sd = d; break; }
+            string diskColor = sd != null && sd.FreePct < 8 ? "#D34B4B" : (sd != null && sd.FreePct < 15 ? "#C68320" : "#169670");
+            NetInfo n0 = m.Nets.Count > 0 ? m.Nets[0] : null;
+            string pingColor = n0 != null && n0.Ping.HasValue && n0.Ping.Value >= 100 ? "#D34B4B" : (n0 != null && n0.Ping.HasValue && n0.Ping.Value >= 80 ? "#C68320" : "#169670");
+            kpiBar("CPU 占用", (int)Math.Max(0, m.CpuUsage), cpuColor);
+            kpiBar("内存占用", m.MemLoad, memColor);
+            kpiBar("系统盘剩余", sd != null ? sd.FreePct : 0, diskColor);
+            kpiBar("网关延迟（归一）", n0 != null && n0.Ping.HasValue ? Math.Min(100, n0.Ping.Value) : 0, pingColor);
+            sb.Append("</div><div class=\"kpis\"><div class=\"kpi\"><span class=\"meta\">正常</span><b style=\"color:#169670\">").Append(s.Good).Append("</b></div><div class=\"kpi\"><span class=\"meta\">注意</span><b style=\"color:#C68320\">").Append(s.Warn).Append("</b></div><div class=\"kpi\"><span class=\"meta\">异常</span><b style=\"color:#D34B4B\">").Append(s.Bad).Append("</b></div><div class=\"kpi\"><span class=\"meta\">检查项</span><b>").Append(s.Items.Count).Append("</b></div></div>");
 
             string lastGroup = null;
-            for (int i = 0; i < items.Count; i++)
+            foreach (Item it in s.Items)
             {
-                Item it = items[i];
                 if (it.Group != lastGroup)
                 {
-                    if (lastGroup != null) sb.Append("</table></div>");
-                    sb.Append("<h2>").Append(H(it.Group)).Append("</h2><div class=\"card\"><table>");
-                    sb.Append("<thead><tr><th style=\"width:34%\">检查项</th><th style=\"width:24%\">结果</th><th>说明与建议</th></tr></thead><tbody>");
+                    if (lastGroup != null) sb.Append("</tbody></table></div>");
+                    sb.Append("<h2>").Append(H(it.Group)).Append("</h2><div class=\"card\"><table><thead><tr><th style=\"width:30%\">检查项</th><th style=\"width:26%\">结果</th><th>说明与建议</th></tr></thead><tbody>");
                     lastGroup = it.Group;
                 }
                 string cls = it.Level == 2 ? "r" : (it.Level == 1 ? "y" : "g");
-                sb.Append("<tr><td><span class=\"dot ").Append(cls).Append("\"></span>").Append(H(it.Name)).Append("</td>");
-                sb.Append("<td>").Append(H(it.Value)).Append("</td>");
-                sb.Append("<td class=\"tip\">").Append(H(it.Tip)).Append("</td></tr>");
+                sb.Append("<tr><td><span class=\"dot ").Append(cls).Append("\"></span>").Append(H(it.Name)).Append("</td><td>").Append(H(it.Value)).Append("</td><td class=\"tip\">").Append(H(it.Tip)).Append("</td></tr>");
             }
             if (lastGroup != null) sb.Append("</tbody></table></div>");
 
-            sb.Append("<div class=\"foot\">本报告由 运维总管 OpsMaster 生成 · 仅用于本机自检参考</div>");
-            sb.Append("</div></body></html>");
-
+            if (m.TopMem.Count > 0)
+            {
+                sb.Append("<h2>内存占用 TOP5 进程</h2><div class=\"card\"><table><thead><tr><th>进程</th><th>PID</th><th>内存 MB</th></tr></thead><tbody>");
+                foreach (ProcInfo p in m.TopMem) sb.Append("<tr><td>").Append(H(p.Name)).Append("</td><td>").Append(p.Pid).Append("</td><td>").Append(p.MemMB).Append("</td></tr>");
+                sb.Append("</tbody></table></div>");
+            }
+            if (m.TopCpu.Count > 0)
+            {
+                sb.Append("<h2>CPU 占用 TOP5 进程</h2><div class=\"card\"><table><thead><tr><th>进程</th><th>PID</th><th>CPU %</th></tr></thead><tbody>");
+                foreach (ProcInfo p in m.TopCpu) sb.Append("<tr><td>").Append(H(p.Name)).Append("</td><td>").Append(p.Pid).Append("</td><td>").Append(p.CpuPct).Append("</td></tr>");
+                sb.Append("</tbody></table></div>");
+            }
+            sb.Append("<h2>可一键执行的优化</h2><div class=\"card\">");
+            foreach (ActItem a in s.Actions) sb.Append("<div class=\"act\"><b>☐ ").Append(H(a.Title)).Append("</b><em>").Append(H(a.Desc)).Append("</em></div>");
+            sb.Append("</div>");
+            if (s.Advice.Count > 0)
+            {
+                sb.Append("<h2>详细优化建议（需人工操作）</h2><div class=\"card\">");
+                foreach (Advice a in s.Advice)
+                {
+                    sb.Append("<div class=\"act\"><b>").Append(H(a.Title)).Append("</b><em>").Append(H(a.Why)).Append("</em><ol style=\"margin:6px 0 0 18px;padding:0;color:#606672;font-size:12.5px\">");
+                    foreach (string stp in a.Steps) sb.Append("<li>").Append(H(stp)).Append("</li>");
+                    sb.Append("</ol></div>");
+                }
+                sb.Append("</div>");
+            }
+            sb.Append("<div class=\"foot\">本报告由 运维总管 OpsMaster v11.0 生成 · 资源数据为采样时刻快照</div></div></body></html>");
             File.WriteAllText(file, sb.ToString(), new UTF8Encoding(true));
             return file;
+        }
+
+        static void Finish(IWin32Window owner, Snapshot s, Action<string> openModule)
+        {
+            string id = OpsTask.Begin("系统体检");
+            string file = null;
+            try { file = WriteHtml(s); } catch (Exception ex) { Debug.WriteLine(ex.Message); }
+            OpsTask.End(id, true, "得分 " + s.Score + " 分" + (file == null ? "" : "，报告已生成"));
+            OpsAudit.Write("体检", "系统资源体检", Environment.MachineName, true, "得分 " + s.Score + "，异常 " + s.Bad + " / 注意 " + s.Warn);
+            CheckupForm form = new CheckupForm(s, file, openModule);
+            form.ShowDialog(owner as Form);
+        }
+
+        internal static int RunExe(string file, string args, int timeoutMs, Action<string> log)
+        {
+            string output;
+            int code = PowerKit.PowerCore.RunCapture(file, args, timeoutMs, out output);
+            if (!string.IsNullOrEmpty(output))
+            {
+                string[] lines = output.Replace("\r\n", "\n").Split('\n');
+                foreach (string ln in lines)
+                {
+                    string t = ln.Trim();
+                    if (t.Length > 0 && log != null) log(t.Length > 300 ? t.Substring(0, 300) + "…" : t);
+                }
+            }
+            return code;
+        }
+    }
+
+    // ── 体检结果与优化窗口 ──
+    internal class CheckupForm : Form
+    {
+        readonly Checkup.Snapshot _s;
+        readonly string _report;
+        readonly Action<string> _openModule;
+        ListView _lv;
+        CheckedListBox _acts;
+        TextBox _log;
+        FlowLayoutPanel _adv;
+        TabControl _tabs;
+        Button _btnExec, _btnRerun, _btnReport;
+        bool _busy;
+        public static int StartTab = 0;   // 截图自检：--checktab 1 优化操作 / 2 详细建议
+
+        public CheckupForm(Checkup.Snapshot s, string report, Action<string> openModule)
+        {
+            _s = s; _report = report; _openModule = openModule;
+            Text = "系统体检 · OpsMaster v11.0";
+            StartPosition = FormStartPosition.CenterParent;
+            FormBorderStyle = FormBorderStyle.Sizable;
+            MinimumSize = new Size(880, 600);
+            ClientSize = new Size(1020, 720);
+            BackColor = Fusion.Pal.Bg;
+            Font = Fusion.Pal.FontUI(9F, FontStyle.Regular);
+            BuildUi();
+            FillFindings();
+            FillActions();
+            FillAdvice();
+            if (StartTab >= 0 && StartTab < _tabs.TabCount) _tabs.SelectedIndex = StartTab;
+        }
+
+        void BuildUi()
+        {
+            // 顶部评分卡
+            Panel top = new Panel { Dock = DockStyle.Top, Height = 118, BackColor = Fusion.Pal.Card };
+            Color tone = _s.Score >= 85 ? Fusion.Pal.Ok : (_s.Score >= 65 ? Fusion.Pal.Warn : Fusion.Pal.Danger);
+            Label score = new Label { Text = _s.Score.ToString(), Font = Fusion.Pal.FontUI(30F, FontStyle.Bold), ForeColor = tone, AutoSize = true, Location = new Point(18, 14), BackColor = Fusion.Pal.Card };
+            Label title = new Label { Text = "系统体检报告", Font = Fusion.Pal.FontUI(13F, FontStyle.Bold), ForeColor = Fusion.Pal.Text, AutoSize = true, Location = new Point(108, 20), BackColor = Fusion.Pal.Card };
+            Label sub = new Label { Text = "正常 " + _s.Good + " · 注意 " + _s.Warn + " · 异常 " + _s.Bad + " · 共 " + _s.Items.Count + " 项 · " + DateTime.Now.ToString("yyyy-MM-dd HH:mm"), ForeColor = Fusion.Pal.Sub, AutoSize = true, Location = new Point(108, 44), BackColor = Fusion.Pal.Card };
+            top.Controls.Add(score); top.Controls.Add(title); top.Controls.Add(sub);
+            Checkup.Metrics mm = _s.M;
+            Checkup.DiskInfo sd = null; foreach (Checkup.DiskInfo d in mm.Disks) if (d.IsSystem) { sd = d; break; }
+            Checkup.NetInfo n0 = mm.Nets.Count > 0 ? mm.Nets[0] : null;
+            string[] kpiNames = { "CPU 占用", "内存占用", "系统盘剩余", "网关延迟" };
+            string[] kpiVals =
+            {
+                mm.CpuUsage >= 0 ? mm.CpuUsage.ToString("0.0") + "%" : "—",
+                mm.MemLoad + "%",
+                sd != null ? sd.FreePct + "%" : "—",
+                n0 != null && n0.Ping.HasValue ? n0.Ping.Value + " ms" : "—"
+            };
+            for (int i = 0; i < 4; i++)
+            {
+                int x = 18 + i * 245;
+                Label l = new Label { Text = kpiNames[i] + "\n" + kpiVals[i], ForeColor = Fusion.Pal.Text, Location = new Point(x, 74), Size = new Size(230, 36), BackColor = Fusion.Pal.Card };
+                top.Controls.Add(l);
+            }
+
+            // 底部按钮
+            Panel bottom = new Panel { Dock = DockStyle.Bottom, Height = 50, BackColor = Fusion.Pal.Card };
+            _btnRerun = MkBtn("重新体检", 130);
+            _btnReport = MkBtn("打开 HTML 报告", 150);
+            Button btnClose = MkBtn("关闭", 90);
+            _btnRerun.Click += delegate { Close(); Checkup.Run(Owner, _openModule); };
+            _btnReport.Click += delegate { try { if (!string.IsNullOrEmpty(_report)) OpsEnv.OpenInShell(_report); } catch { } };
+            btnClose.Click += delegate { Close(); };
+            bottom.Controls.Add(_btnRerun); bottom.Controls.Add(_btnReport); bottom.Controls.Add(btnClose);
+            bottom.Resize += delegate
+            {
+                int x = bottom.ClientSize.Width - 16;
+                btnClose.Location = new Point(x - btnClose.Width, 10); x -= btnClose.Width + 8;
+                _btnReport.Location = new Point(x - _btnReport.Width, 10); x -= _btnReport.Width + 8;
+                _btnRerun.Location = new Point(x - _btnRerun.Width, 10);
+            };
+
+            TabControl tabs = new TabControl { Dock = DockStyle.Fill };
+            _tabs = tabs;
+            TabPage tp1 = new TabPage("检查明细");
+            TabPage tp2 = new TabPage("优化操作");
+            TabPage tp3 = new TabPage("详细建议");
+            tabs.TabPages.Add(tp1); tabs.TabPages.Add(tp2); tabs.TabPages.Add(tp3);
+
+            _lv = new ListView { Dock = DockStyle.Fill, View = View.Details, FullRowSelect = true, GridLines = false, BackColor = Fusion.Pal.Card, ForeColor = Fusion.Pal.Text, BorderStyle = BorderStyle.None };
+            _lv.Columns.Add("分类", 90); _lv.Columns.Add("检查项", 190); _lv.Columns.Add("结果", 230); _lv.Columns.Add("说明与建议", 420);
+            tp1.Controls.Add(_lv);
+
+            TableLayoutPanel tl = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3, BackColor = Fusion.Pal.Bg };
+            tl.RowStyles.Add(new RowStyle(SizeType.Absolute, 215F));
+            tl.RowStyles.Add(new RowStyle(SizeType.Absolute, 46F));
+            tl.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
+            tp2.Controls.Add(tl);
+            _acts = new CheckedListBox { Dock = DockStyle.Fill, CheckOnClick = true, BackColor = Fusion.Pal.Card, ForeColor = Fusion.Pal.Text, BorderStyle = BorderStyle.FixedSingle };
+            tl.Controls.Add(_acts, 0, 0);
+            Panel bar = new Panel { Dock = DockStyle.Fill, BackColor = Fusion.Pal.Bg };
+            Button all = MkBtn("全选", 80); Button none = MkBtn("全不选", 80);
+            _btnExec = MkBtn("执行所选优化", 150);
+            all.Location = new Point(10, 8); none.Location = new Point(98, 8); _btnExec.Location = new Point(186, 8);
+            all.Click += delegate { for (int i = 0; i < _acts.Items.Count; i++) _acts.SetItemChecked(i, true); };
+            none.Click += delegate { for (int i = 0; i < _acts.Items.Count; i++) _acts.SetItemChecked(i, false); };
+            _btnExec.Click += delegate { ExecSelected(); };
+            bar.Controls.Add(all); bar.Controls.Add(none); bar.Controls.Add(_btnExec);
+            tl.Controls.Add(bar, 0, 1);
+            _log = new TextBox { Dock = DockStyle.Fill, Multiline = true, ScrollBars = ScrollBars.Vertical, ReadOnly = true, BackColor = Fusion.Pal.Card2, ForeColor = Fusion.Pal.Text, BorderStyle = BorderStyle.None };
+            tl.Controls.Add(_log, 0, 2);
+
+            _adv = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoScroll = true, BackColor = Fusion.Pal.Bg, Padding = new Padding(12) };
+            tp3.Controls.Add(_adv);
+
+            Controls.Add(tabs);
+            Controls.Add(bottom);
+            Controls.Add(top);
+        }
+
+        Button MkBtn(string text, int w)
+        {
+            Button b = new Button { Text = text, Size = new Size(w, 30), FlatStyle = FlatStyle.Flat, BackColor = Fusion.Pal.Primary, ForeColor = Color.White, Cursor = Cursors.Hand };
+            b.FlatAppearance.BorderSize = 0;
+            return b;
+        }
+
+        void FillFindings()
+        {
+            foreach (Checkup.Item it in _s.Items)
+            {
+                ListViewItem row = new ListViewItem(new[] { it.Group, it.Name, it.Value, it.Tip });
+                if (it.Level == 2) row.ForeColor = Fusion.Pal.Danger;
+                else if (it.Level == 1) row.ForeColor = Fusion.Pal.Warn;
+                _lv.Items.Add(row);
+            }
+        }
+
+        void FillActions()
+        {
+            foreach (Checkup.ActItem a in _s.Actions)
+            {
+                if (!a.Available) continue;
+                _acts.Items.Add(a.Title + "  —  " + a.Desc + (a.NeedAdmin ? "（需管理员）" : ""), false);
+            }
+        }
+
+        void FillAdvice()
+        {
+            _adv.Controls.Clear();
+            if (_s.Advice.Count == 0)
+            {
+                Label empty = new Label { Text = "没有需要人工处理的建议项，系统状态良好。", ForeColor = Fusion.Pal.Sub, AutoSize = true, Padding = new Padding(4, 6, 4, 0) };
+                _adv.Controls.Add(empty);
+                return;
+            }
+            foreach (Checkup.Advice a in _s.Advice)
+            {
+                Panel card = new Panel { BackColor = Fusion.Pal.Card, Width = Math.Max(420, _adv.ClientSize.Width - 40), Margin = new Padding(0, 0, 0, 10), AutoSize = false };
+                Label title = new Label { Text = a.Title, Font = Fusion.Pal.FontUI(10F, FontStyle.Bold), ForeColor = Fusion.Pal.Text, AutoSize = true, Location = new Point(12, 10), BackColor = Fusion.Pal.Card };
+                Label why = new Label { Text = a.Why, ForeColor = Fusion.Pal.Sub, AutoSize = false, MaximumSize = new Size(card.Width - 24, 0), Location = new Point(12, 32), BackColor = Fusion.Pal.Card };
+                why.AutoSize = true;
+                int y = 32 + why.Height + 6;
+                StringBuilder steps = new StringBuilder();
+                foreach (string stp in a.Steps) steps.AppendLine("· " + stp);
+                Label body = new Label { Text = steps.ToString(), ForeColor = Fusion.Pal.Text, AutoSize = false, MaximumSize = new Size(card.Width - 24, 0), Location = new Point(12, y), BackColor = Fusion.Pal.Card };
+                body.AutoSize = true;
+                y += body.Height + 8;
+                Button go = new Button { Text = a.EntryType == "goto" ? "前往对应模块" : "打开系统工具", Size = new Size(130, 28), FlatStyle = FlatStyle.Flat, BackColor = Fusion.Pal.Primary, ForeColor = Color.White, Cursor = Cursors.Hand, Location = new Point(12, y) };
+                go.FlatAppearance.BorderSize = 0;
+                string et = a.EntryType, ek = a.EntryKey;
+                go.Click += delegate
+                {
+                    try
+                    {
+                        if (et == "goto")
+                        {
+                            if (_openModule != null) { Close(); _openModule(ek); }
+                            else Dlg.Show(this, "请在左侧「系统维护」分组中打开对应模块。", "详细建议", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                        }
+                        else
+                        {
+                            if (ek == "taskmgrstartup") Process.Start("taskmgr.exe", "/0 /startup");
+                            else if (ek == "taskmgr") Process.Start("taskmgr.exe");
+                            else if (ek == "devmgmt") Process.Start("devmgmt.msc");
+                            else if (ek == "ncpa") Process.Start("ncpa.cpl");
+                            else Process.Start(ek);
+                        }
+                    }
+                    catch (Exception ex) { Dlg.Show(this, "打开失败：" + ex.Message, "详细建议", MessageBoxButtons.OK, MessageBoxIcon.Warning); }
+                };
+                card.Controls.Add(title); card.Controls.Add(why); card.Controls.Add(body); card.Controls.Add(go);
+                card.Height = y + 40;
+                _adv.Controls.Add(card);
+            }
+        }
+
+        void LogUi(string text)
+        {
+            if (IsDisposed) return;
+            try { BeginInvoke((MethodInvoker)delegate { _log.AppendText(DateTime.Now.ToString("HH:mm:ss") + "  " + text + "\r\n"); _log.SelectionStart = _log.TextLength; _log.ScrollToCaret(); }); }
+            catch { }
+        }
+
+        void ExecSelected()
+        {
+            if (_busy) return;
+            List<string> ids = new List<string>();
+            int idx = 0;
+            foreach (Checkup.ActItem a in _s.Actions)
+            {
+                if (!a.Available) continue;
+                if (idx < _acts.Items.Count && _acts.GetItemChecked(idx)) ids.Add(a.Id);
+                idx++;
+            }
+            if (ids.Count == 0) { Dlg.Show(this, "请勾选至少一个优化项。", "系统体检", MessageBoxButtons.OK, MessageBoxIcon.Warning); return; }
+            if (ids.Exists(delegate(string x) { return x == "sfc-dism" || x == "trim" || x == "hibernate-off"; }))
+            {
+                if (Dlg.Show(this, "所选项目包含耗时较长（TRIM / SFC / DISM）或影响较大（关闭休眠）的操作，确定继续吗？", "执行确认", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
+            }
+            _busy = true; _btnExec.Enabled = false; _log.Clear();
+            LogUi("开始执行 " + ids.Count + " 项优化…");
+            Fusion.Async2.Run(this, delegate
+            {
+                foreach (string id in ids)
+                {
+                    Checkup.ActItem a = _s.Actions.Find(delegate(Checkup.ActItem x) { return x.Id == id; });
+                    LogUi("▶ " + (a != null ? a.Title : id));
+                    try
+                    {
+                        switch (id)
+                        {
+                            case "clean-safe":
+                                {
+                                    List<DiskCleaner.CleanItem> scan = DiskCleaner.DiskCleanScanner.Scan();
+                                    List<string> safe = new List<string>();
+                                    foreach (DiskCleaner.CleanItem ci in scan)
+                                        if (ci.Level == DiskCleaner.CleanLevel.Safe && ci.Kind != "dism") safe.Add(ci.Id);
+                                    DiskCleaner.CleanResult r = DiskCleaner.DiskCleanRunner.Run(safe, false, delegate(string msg, string lv) { LogUi(msg); }, delegate() { return false; });
+                                    LogUi("完成：释放 " + OpsEnv.SizeText(r.FreedBytes) + "，删除 " + r.DeletedFiles + " 个文件，失败 " + r.Failed);
+                                    break;
+                                }
+                            case "recycle":
+                                {
+                                    DiskCleaner.CleanResult r = DiskCleaner.DiskCleanRunner.Run(new List<string> { "recycle" }, false, delegate(string msg, string lv) { LogUi(msg); }, delegate() { return false; });
+                                    LogUi("回收站处理完成，释放 " + OpsEnv.SizeText(r.FreedBytes));
+                                    break;
+                                }
+                            case "flushdns":
+                                Checkup.RunExe("ipconfig.exe", "/flushdns", 30000, LogUi);
+                                break;
+                            case "power-high":
+                                PowerKit.PowerCore.SetPlan("high", LogUi);
+                                break;
+                            case "hibernate-off":
+                                PowerKit.PowerCore.SetHibernate(false, LogUi);
+                                break;
+                            case "faststartup-on":
+                                PowerKit.PowerCore.SetFastStartup(true, LogUi);
+                                break;
+                            case "trim":
+                                foreach (DriveInfo di in DriveInfo.GetDrives())
+                                    if (di.IsReady && di.DriveType == DriveType.Fixed)
+                                        Checkup.RunExe("defrag.exe", di.Name.TrimEnd('\\') + " /L", 1800000, LogUi);
+                                break;
+                            case "sfc-dism":
+                                Checkup.RunExe("sfc.exe", "/scannow", 1800000, LogUi);
+                                Checkup.RunExe("dism.exe", "/Online /Cleanup-Image /RestoreHealth", 1800000, LogUi);
+                                break;
+                        }
+                    }
+                    catch (Exception ex) { LogUi("失败：" + ex.Message); }
+                }
+            }, delegate
+            {
+                _busy = false; _btnExec.Enabled = true;
+                LogUi("全部优化项执行完毕，可重新体检查看变化。");
+                OpsAudit.Write("体检", "执行优化", Environment.MachineName, true, string.Join(",", ids.ToArray()));
+            });
         }
     }
 

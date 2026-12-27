@@ -4,60 +4,238 @@
     const A = App;
     const esc = A.esc;
 
-    /* ── 一键体检 ─────────────────────────────── */
+    /* ── 系统体检（v11.0 重构：资源体检 + 优化闭环）── */
+    let __cuStyle = false;
+    function cuInjectStyle() {
+        if (__cuStyle) return;
+        __cuStyle = true;
+        const st = document.createElement('style');
+        st.textContent = `
+        .cu-root{font-size:12.8px;color:var(--text)}
+        .cu-hero{display:flex;align-items:center;gap:18px;padding:14px 16px;border:1px solid var(--line);border-radius:12px;background:var(--card-2)}
+        .cu-score{font-size:42px;font-weight:700;line-height:1}
+        .cu-kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin:12px 0}
+        .cu-kpi{border:1px solid var(--line);border-radius:10px;padding:10px 12px;background:var(--card)}
+        .cu-kpi b{display:block;font-size:19px;margin:2px 0}
+        .cu-bar{height:7px;border-radius:5px;background:var(--line);overflow:hidden;margin-top:6px}
+        .cu-bar i{display:block;height:100%;border-radius:5px}
+        .cu-sec{font-size:13.5px;font-weight:700;margin:16px 0 8px;display:flex;align-items:center;gap:8px}
+        .cu-sec::before{content:'';width:3px;height:13px;border-radius:2px;background:var(--primary,#d99a2b)}
+        .cu-find{border:1px solid var(--line);border-radius:10px;overflow:hidden;margin-bottom:8px}
+        .cu-find table{width:100%;border-collapse:collapse}
+        .cu-find td{padding:8px 12px;border-bottom:1px solid var(--line);vertical-align:top;font-size:12.5px}
+        .cu-find tr:last-child td{border-bottom:0}
+        .cu-dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:7px}
+        .cu-dot.g{background:var(--ok)}.cu-dot.y{background:var(--warn)}.cu-dot.r{background:var(--err)}
+        .cu-tip{color:var(--sub);font-size:12px}
+        .cu-act{display:flex;gap:10px;align-items:flex-start;padding:10px 12px;border:1px solid var(--line);border-radius:10px;margin-bottom:8px;background:var(--card)}
+        .cu-act input{margin-top:3px}
+        .cu-act b{font-size:12.8px}.cu-act em{font-style:normal;display:block;color:var(--sub);font-size:12px;margin-top:2px;line-height:1.6}
+        .cu-tag{flex:none;font-size:11px;padding:1px 8px;border-radius:99px;border:1px solid var(--line);color:var(--sub)}
+        .cu-tag.admin{color:var(--warn);border-color:var(--warn)}
+        .cu-adv{border:1px solid var(--line);border-radius:10px;padding:11px 13px;margin-bottom:8px;background:var(--card)}
+        .cu-adv b{font-size:12.8px}.cu-adv .why{color:var(--sub);font-size:12px;margin:3px 0 6px}
+        .cu-adv ol{margin:4px 0 8px;padding-left:18px;color:var(--text);font-size:12.3px;line-height:1.75}
+        .cu-tops{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+        .cu-log{margin-top:10px;height:150px;overflow:auto;border:1px solid var(--line);border-radius:10px;background:var(--card-2);padding:8px 10px;font-size:12px}
+        .cu-log .ln{display:block;line-height:1.7}.cu-log .ln .t{color:var(--sub);margin-right:8px}
+        .cu-log .ok{color:var(--ok)}.cu-log .warn{color:var(--warn)}.cu-log .error{color:var(--err)}
+        .cu-result{margin-top:10px;padding:9px 12px;border-radius:10px;background:var(--card-2);border:1px solid var(--line);font-size:12.5px;display:none}
+        @media(max-width:760px){.cu-kpis{grid-template-columns:repeat(2,1fr)}.cu-tops{grid-template-columns:1fr}}
+        `;
+        document.head.appendChild(st);
+    }
+
+    function cuTone(level) { return level === 2 ? 'var(--err)' : (level === 1 ? 'var(--warn)' : 'var(--ok)'); }
+    function cuBarPct(v, level) {
+        const pct = Math.max(0, Math.min(100, Number(v) || 0));
+        return `<div class="cu-bar"><i style="width:${pct}%;background:${cuTone(level)}"></i></div>`;
+    }
+
     async function checkup() {
-        const btn = { text: '开始体检', kind: 'primary' };
-        const m = A.modal({
-            title: '一键体检', sub: '共享 / 打印 / USB / 网络 / 日志 / 驱动 / 磁盘 串行自检',
-            icon: 'shield', width: 560,
-            body: `<div style="line-height:1.9;font-size:12.5px">
-                体检会依次检查：管理员权限、共享服务、共享数量、打印服务、打印机数量、USB 白名单、
-                默认网关连通性、日志采集情况、驱动备份、磁盘剩余空间。<br><br>
-                <span class="hint">完成后会给出评分，可一键打开 HTML 报告，同时记入操作审计。</span>
-                <div class="hint" id="checkupTip" style="margin-top:10px"></div></div>`,
+        cuInjectStyle();
+        A.modal({
+            title: '系统体检', sub: 'CPU · 内存 · 磁盘 · 显卡 · 网络 资源检查与优化', icon: 'shield', width: 560,
+            body: `<div class="cu-root">
+                <div style="line-height:1.9">体检将采集：操作系统与运行时长、CPU 占用、内存、各磁盘剩余空间、显卡、网络速率与网关延迟、占用最高的进程、自启项与电源计划。</div>
+                <div style="line-height:1.9;margin-top:6px">完成后给出评分与 HTML 报告，并列出可一键执行的优化项；不适合自动执行的项目会给出详细步骤与操作入口。</div>
+                <div class="hint" style="margin-top:10px">全程在本机完成，约需 3 秒；SFC / DISM 等长任务会单独确认并后台执行。</div>
+            </div>`,
             buttons: [
                 { text: '关闭', onClick: c => c() },
                 {
-                    text: btn.text, kind: 'primary', onClick: async (close, b, dlg) => {
-                        const tip = A.$('#checkupTip', dlg);
-                        tip.textContent = '正在检查，请稍候…';
-                        b.disabled = true;
+                    text: '开始体检', kind: 'primary',
+                    onClick: async (close, btn) => {
+                        btn.disabled = true; btn.textContent = '正在体检…';
                         try {
                             const r = await A.api('/api/checkup/run', {});
-                            tip.textContent = '';
                             close();
-                            A.toast('体检完成：' + r.score + ' 分（异常 ' + r.bad + ' 项 / 注意 ' + r.warn + ' 项）',
-                                r.bad > 0 ? 'err' : 'ok');
-                            // v10.6：报告不再用 window.open 异步弹窗（会被浏览器拦截，看起来像“体检失效”），
-                            //        改为在结果窗口里点按钮打开（用户点击不会被拦）
-                            const url = A.withKey('/api/checkup/report?name=' + encodeURIComponent(r.file));
-                            const tone = r.score >= 85 ? 'var(--ok)' : (r.score >= 65 ? 'var(--warn)' : 'var(--err)');
-                            A.modal({
-                                title: '体检完成', sub: '共检查 ' + r.total + ' 项', icon: 'shield', width: 460,
-                                body: `<div style="text-align:center;padding:6px 0 2px">
-                                    <div style="font-size:40px;font-weight:700;line-height:1.1;color:${tone}">${r.score}<span style="font-size:14px;color:var(--sub);font-weight:400"> / 100</span></div>
-                                    <div class="hint" style="margin-top:2px">健康评分</div>
-                                    <div style="display:flex;gap:10px;margin-top:14px">
-                                        <div style="flex:1;background:var(--card-2);border:1px solid var(--line);border-radius:10px;padding:10px 12px"><span class="hint">正常</span><b style="display:block;font-size:20px;color:var(--ok)">${r.good}</b></div>
-                                        <div style="flex:1;background:var(--card-2);border:1px solid var(--line);border-radius:10px;padding:10px 12px"><span class="hint">注意</span><b style="display:block;font-size:20px;color:var(--warn)">${r.warn}</b></div>
-                                        <div style="flex:1;background:var(--card-2);border:1px solid var(--line);border-radius:10px;padding:10px 12px"><span class="hint">异常</span><b style="display:block;font-size:20px;color:var(--err)">${r.bad}</b></div>
-                                    </div>
-                                    <div class="hint" style="margin-top:12px">报告已生成，点「打开体检报告」查看明细。</div></div>`,
-                                buttons: [
-                                    { text: '关闭', onClick: c => c() },
-                                    { text: '打开体检报告', kind: 'primary', onClick: () => window.open(url, '_blank') }
-                                ]
-                            });
+                            showCheckupResult(r);
                         } catch (e) {
-                            tip.textContent = '';
                             A.toast(e.message, 'err');
-                        } finally { b.disabled = false; }
+                            btn.disabled = false; btn.textContent = '开始体检';
+                        }
                     }
                 }
             ]
         });
-        return m;
     }
+
+    function showCheckupResult(r) {
+        cuInjectStyle();
+        const m = A.modal({
+            title: '系统体检报告', sub: '共检查 ' + r.total + ' 项 · ' + r.at, icon: 'shield', width: 1000,
+            body: '<div class="cu-root" data-cu-host></div>',
+            buttons: [
+                { text: '关闭', onClick: c => c() },
+                { text: '重新体检', onClick: (close) => { close(); setTimeout(checkup, 80); } },
+                { text: '打开 HTML 报告', kind: 'primary', onClick: () => window.open(A.withKey('/api/checkup/report?name=' + encodeURIComponent(r.file)), '_blank') }
+            ]
+        });
+        const root = A.$('[data-cu-host]', m.el);
+        const mm = r.metrics || {};
+        const tone = r.score >= 85 ? 'var(--ok)' : (r.score >= 65 ? 'var(--warn)' : 'var(--err)');
+        const sysDisk = (mm.disks || []).filter(d => d.isSystem)[0];
+        const net0 = (mm.net || [])[0];
+        const cpu = mm.cpu || {}, mem = mm.mem || {};
+        const memLevel = mem.load >= 90 ? 2 : (mem.load >= 75 ? 1 : 0);
+        const cpuLevel = cpu.usage >= 85 ? 2 : (cpu.usage >= 70 ? 1 : 0);
+        const diskLevel = sysDisk ? (sysDisk.freePct < 8 ? 2 : (sysDisk.freePct < 15 ? 1 : 0)) : 0;
+        const pingLevel = net0 && net0.pingMs !== null && net0.pingMs !== undefined ? (net0.pingMs >= 100 ? 2 : (net0.pingMs >= 80 ? 1 : 0)) : 0;
+
+        let html = `<div class="cu-hero">
+                <div class="cu-score" style="color:${tone}">${r.score}</div>
+                <div><b style="font-size:14px">健康评分（满分 100）</b>
+                <div class="cu-tip" style="margin-top:3px">正常 ${r.good} · 注意 ${r.warn} · 异常 ${r.bad} · 报告文件 ${A.esc(r.file)}</div></div>
+            </div>
+            <div class="cu-kpis">
+                <div class="cu-kpi"><span class="cu-tip">CPU 占用</span><b>${cpu.usage >= 0 ? cpu.usage + '%' : '—'}</b>${cuBarPct(cpu.usage >= 0 ? cpu.usage : 0, cpuLevel)}</div>
+                <div class="cu-kpi"><span class="cu-tip">内存占用</span><b>${mem.load || 0}%</b>${cuBarPct(mem.load || 0, memLevel)}</div>
+                <div class="cu-kpi"><span class="cu-tip">系统盘剩余</span><b>${sysDisk ? sysDisk.freePct + '%' : '—'}</b>${cuBarPct(sysDisk ? sysDisk.freePct : 0, diskLevel)}</div>
+                <div class="cu-kpi"><span class="cu-tip">网关延迟</span><b>${net0 && net0.pingMs !== null && net0.pingMs !== undefined ? net0.pingMs + ' ms' : '—'}</b>${cuBarPct(net0 && net0.pingMs != null ? Math.min(100, net0.pingMs) : 0, pingLevel)}</div>
+            </div>`;
+
+        // 指标明细按分组
+        const groups = {};
+        (r.findings || []).forEach(f => { (groups[f.group] = groups[f.group] || []).push(f); });
+        Object.keys(groups).forEach(g => {
+            html += `<div class="cu-sec">${A.esc(g)}</div><div class="cu-find"><table>`;
+            groups[g].forEach(f => {
+                const cls = f.level === 2 ? 'r' : (f.level === 1 ? 'y' : 'g');
+                html += `<tr><td style="width:26%"><span class="cu-dot ${cls}"></span>${A.esc(f.name)}</td>
+                        <td style="width:30%">${A.esc(f.value)}</td>
+                        <td class="cu-tip">${A.esc(f.tip)}</td></tr>`;
+            });
+            html += `</table></div>`;
+        });
+
+        // TOP 进程
+        const tm = mm.topMem || [], tc = mm.topCpu || [];
+        if (tm.length || tc.length) {
+            html += `<div class="cu-sec">高占用进程 TOP5</div><div class="cu-tops">`;
+            const table = (rows, key, unit) => `<div class="cu-find"><table><thead><tr><th>进程</th><th>PID</th><th>${unit}</th></tr></thead><tbody>` +
+                rows.map(p => `<tr><td>${A.esc(p.name)}</td><td>${p.pid}</td><td>${p[key]}</td></tr>`).join('') + `</tbody></table></div>`;
+            html += table(tm, 'memMB', '内存 MB') + table(tc, 'cpuPct', 'CPU %');
+            html += `</div>`;
+        }
+
+        // 可执行优化
+        const acts = (r.actions || []).filter(a => a.available);
+        html += `<div class="cu-sec">可一键执行的优化（勾选后点下方按钮）</div>`;
+        if (!acts.length) html += `<div class="cu-tip">当前没有需要自动执行的优化项。</div>`;
+        acts.forEach(a => {
+            html += `<label class="cu-act"><input type="checkbox" value="${A.esc(a.id)}">
+                <div style="flex:1"><b>${A.esc(a.title)}</b><em>${A.esc(a.desc)}</em></div>
+                ${a.needAdmin ? '<span class="cu-tag admin">需管理员</span>' : '<span class="cu-tag">本机执行</span>'}</label>`;
+        });
+        html += `<div style="display:flex;gap:8px;align-items:center;margin:4px 0 0">
+                <button class="btn sm" data-cu-all>全选</button>
+                <button class="btn sm" data-cu-none>全不选</button>
+                <div style="flex:1"></div>
+                <button class="btn primary" data-cu-exec>执行所选优化</button></div>
+            <div class="cu-log" data-cu-log><span class="cu-tip">勾选优化项后点「执行所选优化」，进度与结果显示在这里。</span></div>
+            <div class="cu-result" data-cu-result></div>`;
+
+        // 建议
+        const adv = r.advice || [];
+        if (adv.length) {
+            html += `<div class="cu-sec">详细优化建议（需人工操作）</div>`;
+            adv.forEach(a => {
+                html += `<div class="cu-adv"><b>${A.esc(a.title)}</b><div class="why">${A.esc(a.why)}</div><ol>` +
+                    (a.steps || []).map(s => `<li>${A.esc(s)}</li>`).join('') + `</ol>`;
+                if (a.entry) {
+                    html += `<button class="btn sm" data-entry="1" data-type="${A.esc(a.entry.type)}" data-key="${A.esc(a.entry.key || '')}" data-module="${A.esc(a.entry.module || '')}">`;
+                    html += a.entry.type === 'goto' ? '前往对应模块' : '打开对应系统工具';
+                    html += `</button>`;
+                }
+                html += `</div>`;
+            });
+        }
+        root.innerHTML = html;
+
+        const boxes = () => A.$$('.cu-act input', root);
+        A.$('[data-cu-all]', root).addEventListener('click', () => boxes().forEach(x => x.checked = true));
+        A.$('[data-cu-none]', root).addEventListener('click', () => boxes().forEach(x => x.checked = false));
+
+        A.$$('[data-entry]', root).forEach(btn => {
+            btn.addEventListener('click', async () => {
+                const type = btn.dataset.type, key = btn.dataset.key, mod = btn.dataset.module;
+                try {
+                    if (type === 'goto') { m.close(); A.goto(mod); }
+                    else { await A.api('/api/action/run', { action: key }); A.toast('已打开系统工具', 'ok'); }
+                } catch (e) { A.toast(e.message, 'err'); }
+            });
+        });
+
+        const execBtn = A.$('[data-cu-exec]', root);
+        const logBox = A.$('[data-cu-log]', root);
+        const resultBox = A.$('[data-cu-result]', root);
+        execBtn.addEventListener('click', async () => {
+            const ids = boxes().filter(x => x.checked).map(x => x.value);
+            if (!ids.length) { A.toast('请勾选至少一个优化项', 'err'); return; }
+            if (ids.some(x => x === 'sfc-dism' || x === 'trim' || x === 'hibernate-off')) {
+                const ok = await A.confirm('执行确认', '所选项目包含耗时较长（TRIM / SFC / DISM）或影响较大（关闭休眠）的操作，确定继续吗？\r\n\r\n' + ids.map(id => (acts.find(a => a.id === id) || {}).title || id).join('、'));
+                if (!ok) return;
+            }
+            execBtn.disabled = true;
+            resultBox.style.display = 'none';
+            logBox.innerHTML = '';
+            try {
+                const t = await A.api('/api/checkup/optimize', { actions: ids });
+                A.watchTask(t.id, {
+                    onState(st) {
+                        execBtn.textContent = (st.stage || st.state) + ' · ' + (st.progress || 0) + '%';
+                    },
+                    onLogs(logs) {
+                        logBox.innerHTML = logs.map(l => `<span class="ln ${A.esc(l.level || 'info')}"><span class="t">${A.esc(l.t || '')}</span>${A.esc(l.text || '')}</span>`).join('');
+                        logBox.scrollTop = logBox.scrollHeight;
+                    },
+                    onDone(st) {
+                        execBtn.disabled = false;
+                        execBtn.textContent = '再次执行所选优化';
+                        if (st.state === 'error') {
+                            resultBox.style.display = 'block';
+                            resultBox.style.color = 'var(--err)';
+                            resultBox.textContent = '优化任务失败：' + (st.stage || '未知错误');
+                            A.toast('优化失败：' + (st.stage || ''), 'err');
+                            return;
+                        }
+                        const res = (st.result && st.result.results) || [];
+                        const failed = res.filter(x => !x.ok);
+                        resultBox.style.display = 'block';
+                        resultBox.style.color = failed.length ? 'var(--warn)' : 'var(--ok)';
+                        resultBox.innerHTML = res.map(x => `· <b>${A.esc(x.id)}</b>：${A.esc(x.detail || (x.ok ? '已完成' : '未成功'))}`).join('<br>');
+                        A.toast(failed.length ? ('优化完成，' + failed.length + ' 项未成功，请看日志') : '所选优化已完成', failed.length ? 'err' : 'ok');
+                    }
+                });
+            } catch (e) {
+                execBtn.disabled = false;
+                execBtn.textContent = '执行所选优化';
+                A.toast(e.message, 'err');
+            }
+        });
+    }
+
 
     /* ── 任务中心 ─────────────────────────────── */
     function taskCenter() {

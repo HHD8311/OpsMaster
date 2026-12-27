@@ -1,12 +1,64 @@
 ﻿========================================================
-  运维总管 OpsMaster v10.9 · 核心信息备忘录（十四模块整合版）
-  整理：2026-12-25 10:10
-  工程：D:\豆包项目\Windows\运维总管   exe：运维总管 OpsMaster v10.9.exe
+  运维总管 OpsMaster v11.0 · 核心信息备忘录（十六模块整合版）
+  整理：2026-12-27（v11.0 更新）
+  工程：D:\豆包项目\Windows\运维总管   exe：运维总管 OpsMaster v11.0.exe
   英文名：OpsMaster（程序内统一显示；exe 文件名、窗口标题、程序集版本一并同步）
   说明：本文件把 文档\ 下各模块备忘录合并为一份主档；
         各模块细节仍保留在 核心信息备忘录_<模块名>.txt，便于单模块改版时对照。
         各模块标题后的「来源」是历史出处，对应上游目录已删除，代码现在就在本工程 src\modules 下。
 ========================================================
+
+┌───────────────────────────────────────────────────────────────────┐
+│ 零之零二十、v11.0 变更清单（2026-12-27，备份明细/磁盘清理/电源/体检）│
+└───────────────────────────────────────────────────────────────────┘
+
+一、备份二级明细（exe：src\modules\reinstall\ReinstallPlan.cs；
+    网页：Api.Reinstall.ps1 / Worker.Reinstall.ps1 / reinstall.js）
+  1. 十大类共 36 个子项，id 固定（system: os/host/hardware/disk/hotfix；drivers: thirdparty/log；
+     software: csv/winget；network: ipconfig/wifi/hosts/drives/proxy；registry: run-hklm/run-wow64/run-hkcu/env-hklm/env-hkcu；
+     users: desktop/documents/pictures/downloads/favorites；activation: dli/dlv/oem；
+     shares: list/perm/sessions；printers: printers/ports/drivers；tasks: tasks/services/startup）。
+  2. 选择持久化：exe data\重装方案\备份子项.json；网页 data\web\reinstall\backup_subs.json
+     （POST /api/reinstall/subs 白名单校验）；旧 items-only 请求按全选兼容。
+  3. 备份按子项独立出文件（01_系统信息 五个 txt/csv、05_注册表 五个 .reg、06_用户资料清单 五个 txt 等），
+     未选不生成；清单.md 按子项汇总。
+二、还原文件级（同三个文件）
+  1. POST /api/reinstall/restore/scan 返回 groups 叶子：drivers:<目录名>、hosts、wifi:<xml>、registry:<reg>、network；
+     兼容旧 items 顶层字段；POST /api/reinstall/restore 接收叶子 id，Worker 逐个 reg import / netsh add profile / pnputil 目录。
+  2. exe 还原页改 TreeView 复选三态联动；回滚快照 ExportReRollback 始终先执行。
+三、磁盘清理（新模块，系统维护组索引 14）
+  exe：src\modules\diskclean\DiskCleanCore.cs（DiskCleanScanner/DiskCleanRunner/CleanItem）+ DiskCleanUi.cs（DiskCleaner.MainForm）。
+  网页：Api.DiskClean.ps1（GET /api/diskclean/scan、POST /api/diskclean/clean|dism|cleanmgr）、
+     Worker.DiskClean.ps1（Invoke-DiskCleanScan/Invoke-DiskCleanByIds/Invoke-DiskCleanTask）、diskclean.js。
+  16 项 id：temp-user/temp-windows/thumbnails/dxcache/wer/delivery/browser-cache（safe）；
+     update-cache/prefetch/dumps/logs-old/dism（warn，dism 为动作项）；windows-old/shadow/hiberfil（danger）。
+  回收站 SHEmptyRecycleBin；更新缓存停启 wuauserv；shadow 用 vssadmin；hiberfil 走 powercfg /hibernate off；
+  释放量以各固定盘清理前后 AvailableFreeSpace 差值为准；任务 kind=diskclean（Worker.ps1 分发）。
+四、电源管理（新模块，系统维护组索引 15）
+  exe：src\modules\power\PowerCore.cs + PowerUi.cs（PowerKit.MainForm；PowerCore.GetStatus/SetPlan/Action/SetSettings/SetHibernate/SetFastStartup/RunCapture）。
+  网页：Api.Power.ps1（GET /api/power/status、POST plan/action/settings）、Worker.Power.ps1、power.js。
+  powercfg /list、/getactivescheme、/a（解析器先判“没有以下”再判“有以下”，跳过固件原因行）；
+  卓越性能 GUID e9a42b02-d5df-448d-aa00-03f14749eb61 duplicatescheme；合盖 LIDACTION 5ca83367-...；
+  无线 19cbb8fa-...；PCIe ASPM 子组 ee12f906 / 设置 501a4d13（C# 端曾颠倒，v11.0 已修正）；
+  唤醒密码 CONSOLELOCK 设置 0e796bdb / SUB_NONE fea3413e，该项默认隐藏，查询前先 powercfg -attributes SUB_NONE CONSOLELOCK -ATTRIB_HIDE；
+  写入 setac/setdcvalueindex 即使隐藏也成功；硬盘超时 disk-timeout-ac/dc 双端 UI 齐备；电池 root\wmi 3 秒超时降级。shutdown/restart 需 confirm。
+五、一键体检重构（exe：src\OpsTools.cs Checkup + CheckupForm；网页：Api.Tools.ps1 + Worker.Checkup.ps1 + tools.js）
+  1. 旧共享/打印/USB 业务检查从体检移除（模块本身保留）；新采集：CPU GetSystemTimes、内存 GlobalMemoryStatusEx、
+     DriveInfo、注册表 GPU、NetworkInterface 字节差分+Ping、Process 快照 TOP、Run 键+启动文件夹计数、
+     物理磁盘类型与 GPU 计数器放 Runspace 并行（WaitOne 2.8s），热启动实测约 3.3s。
+  2. 评分 0-100（异常 -12/注意 -5）；HTML 报告 体检报告_*.html 含仪表条/TOP 进程/建议。
+  3. POST /api/checkup/optimize → 任务 kind=checkupopt（Worker.Checkup.ps1）：
+     clean-safe/recycle/flushdns/power-high/faststartup-on/hibernate-off/trim/sfc-dism；
+     建议项带 steps 与入口（taskmgr/taskmgrstartup/devmgmt/ncpa/跳转 diskclean|power）。
+  4. exe 自检参数：--page 15/16 新模块、--retab 1~5 重装页签、--checkup [--checktab 1|2] 体检窗。
+六、版本：11.0.0.0 / v11.0；Fusion.cs/Shell.cs 标题徽章、build.ps1、auto_build.ps1、
+  web app.js VERSION + index.html ?v=11.0、Server.ps1 Version、README、本备忘录；
+  界面预览新增 磁盘清理/电源管理/系统体检/重装方案明细 等（文档\界面预览）。
+七、注册改动：Fusion.cs Names/Descs/Tags 加索引 14/15、GroupMods 系统维护 {7,6,11,13,14,15}、mods[16]、
+  CreateModule 14=DiskCleaner.MainForm/15=PowerKit.MainForm、--page 上限 16；
+  build.ps1 模块清单加 diskclean/power；Server.ps1 Api 清单加 Api.DiskClean/Api.Power；
+  Worker.ps1 dot-source 三个 Worker 并加 diskclean/checkupopt 分支；app.js GROUPS.sys 加 diskclean/power 与 MOD_INFO/ICONS；
+  index.html 加两个 script；Api.Common.ps1 ActionMap 加 taskmgrstartup。
 
 ┌───────────────────────────────────────────────────────────────────┐
 │ 零之零之前十九、v10.9 变更清单（2026-12-25，目录管家增强）         │

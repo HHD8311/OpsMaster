@@ -6,13 +6,13 @@ const App = (function () {
     const modules = [];
     const state = { env: null, current: null, home: true, query: '', favOnly: false, fav: [], timers: [], clockTimer: null, theme: 'light', keyWarned: false, group: null, groupOpen: {}, tabs: null, sideCompact: false };
 
-    const VERSION = 'v10.9';
+    const VERSION = 'v11.0';
 
     // 一级分类（三级菜单：分类 → 模块 → 模块内页签）
     const GROUPS = [
         { id: 'net', name: '网络与共享', icon: 'wifi', color: '#3b82f6', mods: ['share', 'net'] },
         { id: 'dev', name: '设备与外设', icon: 'printer', color: '#8b5cf6', mods: ['scan', 'printer', 'usb'] },
-        { id: 'sys', name: '系统维护', icon: 'repair', color: '#6366f1', mods: ['repair', 'log', 'runtime', 'service'] },
+        { id: 'sys', name: '系统维护', icon: 'repair', color: '#6366f1', mods: ['repair', 'log', 'runtime', 'service', 'diskclean', 'power'] },
         { id: 'data', name: '数据与备份', icon: 'drive', color: '#14a5a0', mods: ['driver', 'folder', 'registry', 'reinstall'] },
         { id: 'ai', name: '智能服务', icon: 'chat', color: '#7ca82d', mods: ['assistant'] }
     ];
@@ -32,7 +32,9 @@ const App = (function () {
         folder: { color: '#d98942', desc: '用户目录迁移 · 空间分析 · 大文件与缓存清理', tags: 'folder steward 目录 迁移 桌面 文档 下载 junction 磁盘 缓存 微信 qq' },
         runtime: { color: '#7871d2', desc: '运行库体检 · DLL 缺失诊断 · 一键修复', tags: 'runtime medic dll 运行库 net framework vc++ directx 0xc000007b 依赖' },
         reinstall: { color: '#4f7cff', desc: '重装前备份方案 · 重装后还原方案 · 一键备份与一键还原', tags: 'reinstall backup restore 重装 系统 备份 还原 迁移 驱动 激活 方案' },
-        service: { color: '#0f766e', desc: '服务启动失败诊断 · 依赖与日志排查 · 一键修复', tags: 'service medic 服务 启动 失败 1053 1067 1068 1069 1075 禁用 依赖 端口 事件日志 共享 server spooler' }
+        service: { color: '#0f766e', desc: '服务启动失败诊断 · 依赖与日志排查 · 一键修复', tags: 'service medic 服务 启动 失败 1053 1067 1068 1069 1075 禁用 依赖 端口 事件日志 共享 server spooler' },
+        diskclean: { color: '#5b8def', desc: '系统盘扫描 · 按影响等级标注 · 安全清理缓存与垃圾', tags: 'disk clean 磁盘清理 系统盘 垃圾 临时文件 缓存 回收站 更新缓存 windows.old 释放空间 清理' },
+        power: { color: '#d98a2b', desc: '电源计划 · 睡眠休眠 · 超时与合盖 · 电池健康', tags: 'power 电源 睡眠 休眠 关机 重启 高性能 节能 平衡 卓越性能 合盖 快速启动 电池 battery powercfg' }
     };
 
     const $ = (sel, root) => (root || document).querySelector(sel);
@@ -1120,7 +1122,7 @@ const App = (function () {
             <div class="tool-grid" id="toolGrid">
                 <button class="tool-card" data-tool="checkup">
                     <span class="ti">${icon('shield', 16)}</span>
-                    <b>一键体检</b><em>共享 / 打印 / USB / 网络 / 日志 串行自检</em>
+                    <b>一键体检</b><em>CPU / 内存 / 磁盘 / 显卡 / 网络 资源体检与优化</em>
                 </button>
                 <button class="tool-card" data-tool="tasks">
                     <span class="ti">${icon('list', 16)}</span>

@@ -13,6 +13,138 @@
             let init = { pre: [], post: [], options: [], history: [], defaultDir: '' };
             try { init = await A.api('/api/reinstall/init'); } catch (e) { A.toast(e.message, 'err'); }
 
+            // 模块专属样式（仅注入一次，适配浅/深主题 CSS 变量）
+            if (!document.getElementById('re-sub-style')) {
+                const st = document.createElement('style');
+                st.id = 're-sub-style';
+                st.textContent = `
+.re-sub-row{display:flex;align-items:flex-start;gap:8px;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--card-2);cursor:pointer;transition:border-color .15s}
+.re-sub-row:hover{border-color:var(--primary)}
+.re-sub-row .re-sub-cat{margin-top:2px;width:14px;height:14px;flex:0 0 14px;accent-color:var(--primary)}
+.re-sub-main{flex:1;min-width:0}
+.re-sub-main b{font-size:12px;display:block;color:var(--text)}
+.re-sub-main em{font-style:normal;font-size:11px;color:var(--sub);display:block;margin-top:2px;line-height:1.6}
+.re-sub-count{display:inline-block;margin-top:4px;font-size:10.5px;color:var(--ok)}
+.re-sub-count.zero{color:var(--warn);font-weight:700}
+.re-sub-detail{flex:0 0 auto}
+.re-sub-modal .re-sub-tools{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-bottom:8px}
+.re-sub-modal .re-sub-tools .hint{margin-left:auto;font-size:11px}
+.re-sub-list{max-height:340px;overflow:auto;border:1px solid var(--line);border-radius:8px;background:var(--card);padding:2px 8px}
+.re-sub-item{display:flex;align-items:flex-start;gap:8px;padding:7px 2px;border-bottom:1px solid var(--line-soft);cursor:pointer}
+.re-sub-item:last-child{border-bottom:0}
+.re-sub-item input{margin-top:2px;accent-color:var(--primary)}
+.re-sub-t{min-width:0}
+.re-sub-t b{font-size:12px;color:var(--text);display:block}
+.re-sub-t em{font-style:normal;font-size:11px;color:var(--sub);display:block;margin-top:1px;line-height:1.6}
+.re-rg-box{display:block !important}
+.re-rg-list{display:flex;flex-direction:column;gap:8px}
+.re-rg{border:1px solid var(--line);border-radius:8px;background:var(--card-2);overflow:hidden}
+.re-rg.off{opacity:.6}
+.re-rg-head{display:flex;align-items:center;gap:8px;padding:9px 10px;cursor:pointer;user-select:none}
+.re-rg-head b{font-size:12.5px;color:var(--text)}
+.re-rg-head input{accent-color:var(--primary)}
+.re-rg-meta{font-size:11px;color:var(--sub)}
+.re-rg-toggle{margin-left:auto}
+.re-rg-body{padding:2px 10px 8px 30px;display:flex;flex-direction:column}
+.re-rg.collapsed .re-rg-body{display:none}
+.re-rg-leaf{display:flex;align-items:flex-start;gap:8px;padding:6px 4px;border-top:1px solid var(--line-soft);cursor:pointer}
+.re-rg-leaf:first-child{border-top:0}
+.re-rg-leaf input{margin-top:2px;accent-color:var(--primary);flex:0 0 auto}
+.re-rg-info{min-width:0;flex:1}
+.re-rg-lname{font-size:12px;font-weight:600;color:var(--text);word-break:break-all;display:block}
+.re-rg-info em{font-style:normal;font-size:11px;color:var(--sub);display:block;margin-top:2px;line-height:1.6}
+.re-rg-leaf.off{opacity:.55;cursor:not-allowed}
+`;
+                document.head.appendChild(st);
+            }
+
+            // FR-1 二级明细状态：cat → 子项定义 / 已选 id
+            const subDefs = {}, subSel = {}, optMap = {};
+            (init.options || []).forEach(o => {
+                optMap[o.id] = o;
+                const defs = Array.isArray(o.subs) ? o.subs : [];
+                subDefs[o.id] = defs;
+                let sel;
+                if (Array.isArray(o.selected)) sel = o.selected.slice();
+                else if (o.selected == null) sel = defs.map(d => d.id);
+                else sel = [o.selected];
+                const allow = new Set(defs.map(d => d.id));
+                subSel[o.id] = sel.filter(x => allow.has(x));
+            });
+            let subSaveTimer = null;
+            function scheduleSaveSubs() {
+                clearTimeout(subSaveTimer);
+                subSaveTimer = setTimeout(async () => {
+                    try { await A.api('/api/reinstall/subs', { map: subSel }); }
+                    catch (e) { A.toast('明细选择保存失败：' + e.message, 'err'); }
+                }, 400);
+            }
+            function paintSubCount(cat) {
+                const el = view.querySelector('[data-subcount="' + cat + '"]');
+                if (!el) return;
+                const total = (subDefs[cat] || []).length;
+                const n = (subSel[cat] || []).length;
+                el.textContent = n ? ('已选 ' + n + '/' + total + ' 项') : ('未选择子项（0/' + total + '）');
+                el.classList.toggle('zero', n === 0);
+            }
+            function openSubModal(o) {
+                const defs = subDefs[o.id] || [];
+                const working = new Set(subSel[o.id] || []);
+                const m = A.modal({
+                    title: o.name + ' · 明细设置',
+                    sub: o.desc || '',
+                    icon: 'check', width: 580,
+                    body: `<div class="re-sub-modal">
+                        <div class="re-sub-tools">
+                            <button type="button" class="btn sm" data-all>全选</button>
+                            <button type="button" class="btn sm" data-none>全不选</button>
+                            <button type="button" class="btn sm" data-default>恢复默认</button>
+                            <span class="hint" data-count></span>
+                        </div>
+                        <div class="re-sub-list">
+                            ${defs.map(d => `<label class="re-sub-item">
+                                <input type="checkbox" value="${A.esc(d.id)}">
+                                <span class="re-sub-t"><b>${A.esc(d.name)}</b><em>${A.esc(d.desc || '')}</em></span>
+                            </label>`).join('')}
+                        </div>
+                    </div>`,
+                    buttons: [
+                        { text: '取消', onClick: close => close() },
+                        {
+                            text: '确定', kind: 'primary', onClick: close => {
+                                if (!working.size) { A.toast('至少保留一个子项', 'err'); return; }
+                                subSel[o.id] = defs.map(d => d.id).filter(id => working.has(id));
+                                paintSubCount(o.id);
+                                scheduleSaveSubs();
+                                close();
+                            }
+                        }
+                    ]
+                });
+                const list = m.body.querySelector('.re-sub-list');
+                const countEl = m.body.querySelector('[data-count]');
+                function sync() {
+                    list.querySelectorAll('input').forEach(cb => { cb.checked = working.has(cb.value); });
+                    countEl.textContent = '已选 ' + working.size + '/' + defs.length + ' 项';
+                }
+                function commit() {
+                    subSel[o.id] = defs.map(d => d.id).filter(id => working.has(id));
+                    paintSubCount(o.id);
+                    scheduleSaveSubs();
+                }
+                list.querySelectorAll('input').forEach(cb => {
+                    cb.addEventListener('change', () => {
+                        if (cb.checked) working.add(cb.value); else working.delete(cb.value);
+                        sync();
+                        commit();
+                    });
+                });
+                m.body.querySelector('[data-all]').addEventListener('click', () => { defs.forEach(d => working.add(d.id)); sync(); commit(); });
+                m.body.querySelector('[data-none]').addEventListener('click', () => { working.clear(); sync(); commit(); });
+                m.body.querySelector('[data-default]').addEventListener('click', () => { defs.forEach(d => working.add(d.id)); sync(); commit(); });
+                sync();
+            }
+
             const p = A.page(host, {
                 title: '重装方案',
                 sub: '重装系统前该备份什么、重装后按什么顺序还原：清单可勾选、可一键备份、可导出方案',
@@ -144,10 +276,7 @@
                             <b>备份内容</b>
                             <span class="hint">默认勾选建议必做的项目；驱动包最慢，但还原时最省事</span>
                         </div>
-                        <div class="re-opts">${opts.map(o => `<label class="re-opt-row">
-                                <input type="checkbox" value="${A.esc(o.id)}" ${o.must ? 'checked' : ''}>
-                                <div><b>${A.esc(o.name)}</b><em>${A.esc(o.desc)}</em></div>
-                            </label>`).join('')}</div>
+                        <div class="re-opts" data-opts></div>
                         <div class="re-dir">
                             <span>备份到</span>
                             <input class="input mono" data-dir value="${A.esc(init.defaultDir || '')}" placeholder="默认：data\\web\\reinstall\\重装备份_计算机名_时间">
@@ -176,6 +305,27 @@
                 runState = A.$('[data-state]', wrap);
                 cancelBtn = A.$('[data-cancel]', wrap);
 
+                // 渲染大类卡片行：整行点击打开明细窗，复选框控制是否备份该大类
+                const optsBox = A.$('[data-opts]', wrap);
+                optsBox.innerHTML = opts.map(o => `<div class="re-sub-row" data-cat="${A.esc(o.id)}">
+                        <input type="checkbox" class="re-sub-cat" value="${A.esc(o.id)}" ${o.must ? 'checked' : ''}>
+                        <div class="re-sub-main">
+                            <b>${A.esc(o.name)}</b>
+                            <em>${A.esc(o.desc)}</em>
+                            <span class="re-sub-count" data-subcount="${A.esc(o.id)}"></span>
+                        </div>
+                        <button type="button" class="btn sm re-sub-detail" data-detail>明细设置</button>
+                    </div>`).join('');
+                opts.forEach(o => {
+                    const row = A.$('[data-cat="' + o.id + '"]', optsBox);
+                    paintSubCount(o.id);
+                    row.addEventListener('click', e => {
+                        if (e.target.closest('input,button')) return;
+                        openSubModal(o);
+                    });
+                    A.$('[data-detail]', row).addEventListener('click', e => { e.stopPropagation(); openSubModal(o); });
+                });
+
                 A.$('[data-pick]', wrap).addEventListener('click', async () => {
                     const d = await A.pickPath({ title: '选择备份目录', mode: 'dir', start: dirInput.value || '' });
                     if (d) dirInput.value = d;
@@ -188,8 +338,14 @@
                 });
 
                 A.$('[data-start]', wrap).addEventListener('click', async () => {
-                    const items = A.$$('.re-opts input:checked', wrap).map(x => x.value);
+                    const items = A.$$('.re-sub-cat:checked', wrap).map(x => x.value);
                     if (!items.length) { A.toast('至少勾选一项备份内容', 'err'); return; }
+                    const emptyCats = items.filter(id => !(subSel[id] || []).length);
+                    if (emptyCats.length) {
+                        const names = emptyCats.map(id => (optMap[id] ? optMap[id].name : id)).join('、');
+                        A.toast('「' + names + '」未选择任何子项，请点「明细设置」', 'err');
+                        return;
+                    }
                     const btn = A.$('[data-start]', wrap);
                     btn.disabled = true;
                     cancelRequested = false;
@@ -199,7 +355,9 @@
                     runLog.innerHTML = '';
                     runBar.style.width = '0%';
                     try {
-                        const t = await A.api('/api/reinstall/backup', { dir: dirInput.value.trim(), items: items });
+                        const subsPayload = {};
+                        Object.keys(subDefs).forEach(k => { subsPayload[k] = subSel[k] || []; });
+                        const t = await A.api('/api/reinstall/backup', { dir: dirInput.value.trim(), items: items, subs: subsPayload });
                         A.toast('备份任务已开始：' + t.title);
                         A.watchTask(t.id, {
                             onState(st) {
@@ -315,25 +473,89 @@
                 rState = A.$('[data-rstate]', wrap);
                 rCancelBtn = A.$('[data-rcancel]', wrap);
 
-                async function scan(silent) {
-                    const dir = rDirInput.value.trim();
-                    if (!dir) {
-                        if (!silent) A.toast('先选择备份目录', 'err');
-                        rOptsBox.innerHTML = '<div class="hint" style="padding:8px 2px">尚未检测，选择备份目录后点「检测」</div>';
-                        return;
+                let scanResult = null;
+                function updateGroupState(card) {
+                    const leafCbs = Array.from(card.querySelectorAll('.re-rg-leafcb:not(:disabled)'));
+                    const all = card.querySelector('.re-rg-all');
+                    const n = leafCbs.filter(cb => cb.checked).length;
+                    if (all) {
+                        all.checked = leafCbs.length > 0 && n === leafCbs.length;
+                        all.indeterminate = n > 0 && n < leafCbs.length;
                     }
-                    rLastDir = dir;
-                    rOptsBox.innerHTML = '<div class="hint" style="padding:8px 2px">正在检测…</div>';
-                    try {
-                        const r = await A.api('/api/reinstall/restore/scan', { dir: dir });
+                    const meta = card.querySelector('.re-rg-meta');
+                    if (meta) meta.textContent = leafCbs.length ? ('已选 ' + n + '/' + leafCbs.length) : '无可用项';
+                }
+
+                // FR-2 分组折叠渲染：组复选三态 + 叶子文件复选；无 groups 时回退 items
+                function renderRestoreGroups(r) {
+                    scanResult = r;
+                    rOptsBox.innerHTML = '';
+                    if (r.groups && r.groups.length) {
+                        rOptsBox.classList.add('re-rg-box');
+                        const list = A.h('<div class="re-rg-list"></div>');
+                        rOptsBox.appendChild(list);
+                        r.groups.forEach(g => {
+                            const leaves = g.items || [];
+                            const card = A.h(`<div class="re-rg${g.available ? '' : ' off'}">
+                                <div class="re-rg-head">
+                                    <input type="checkbox" class="re-rg-all" ${g.available ? '' : 'disabled'}>
+                                    <b>${A.esc(g.name)}</b>
+                                    <span class="re-rg-meta"></span>
+                                    <button type="button" class="btn sm re-rg-toggle">收起</button>
+                                </div>
+                                <div class="re-rg-body">${leaves.map(x => `<label class="re-rg-leaf${x.available ? '' : ' off'}">
+                                    <input type="checkbox" class="re-rg-leafcb" value="${A.esc(x.id)}" ${x.on && x.available ? 'checked' : ''} ${x.available ? '' : 'disabled'}>
+                                    <span class="re-rg-info"><span class="re-rg-lname">${A.esc(x.name)}</span><em>${A.esc(x.desc || '')}</em></span>
+                                </label>`).join('')}</div>
+                            </div>`);
+                            list.appendChild(card);
+                            const head = card.querySelector('.re-rg-head');
+                            const allCb = card.querySelector('.re-rg-all');
+                            const toggle = card.querySelector('.re-rg-toggle');
+                            function setCollapsed(collapsed) {
+                                card.classList.toggle('collapsed', collapsed);
+                                toggle.textContent = collapsed ? '展开' : '收起';
+                            }
+                            head.addEventListener('click', e => {
+                                if (e.target.closest('input,button')) return;
+                                setCollapsed(!card.classList.contains('collapsed'));
+                            });
+                            toggle.addEventListener('click', e => { e.stopPropagation(); setCollapsed(!card.classList.contains('collapsed')); });
+                            allCb.addEventListener('change', () => {
+                                card.querySelectorAll('.re-rg-leafcb:not(:disabled)').forEach(cb => { cb.checked = allCb.checked; });
+                                updateGroupState(card);
+                            });
+                            card.querySelectorAll('.re-rg-leafcb').forEach(cb => cb.addEventListener('change', () => updateGroupState(card)));
+                            updateGroupState(card);
+                        });
+                    } else {
+                        rOptsBox.classList.remove('re-rg-box');
                         rOptsBox.innerHTML = (r.items || []).map(o => `<label class="re-opt-row${o.available ? '' : ' off'}">
                                 <input type="checkbox" value="${A.esc(o.id)}" ${o.on ? 'checked' : ''} ${o.available ? '' : 'disabled'}>
                                 <div><b>${A.esc(o.name)}</b><em>${A.esc(o.desc)}</em></div>
                             </label>`).join('');
-                        rHint.textContent = r.available > 0
-                            ? `已检测到 ${r.available} 项可自动还原，勾选后点「开始还原」`
-                            : '该目录没有检测到可自动还原的内容，请确认选的是「一键备份」生成的目录';
+                    }
+                    rHint.textContent = r.available > 0
+                        ? `已检测到 ${r.available} 个可还原文件，勾选后点「开始还原」`
+                        : '该目录没有检测到可自动还原的内容，请确认选的是「一键备份」生成的目录';
+                }
+
+                async function scan(silent) {
+                    const dir = rDirInput.value.trim();
+                    if (!dir) {
+                        if (!silent) A.toast('先选择备份目录', 'err');
+                        rOptsBox.classList.remove('re-rg-box');
+                        rOptsBox.innerHTML = '<div class="hint" style="padding:8px 2px">尚未检测，选择备份目录后点「检测」</div>';
+                        return;
+                    }
+                    rLastDir = dir;
+                    rOptsBox.classList.remove('re-rg-box');
+                    rOptsBox.innerHTML = '<div class="hint" style="padding:8px 2px">正在检测…</div>';
+                    try {
+                        const r = await A.api('/api/reinstall/restore/scan', { dir: dir });
+                        renderRestoreGroups(r);
                     } catch (e) {
+                        rOptsBox.classList.remove('re-rg-box');
                         rOptsBox.innerHTML = '<div class="hint" style="padding:8px 2px">检测失败：' + A.esc(e.message) + '</div>';
                         if (!silent) A.toast(e.message, 'err');
                     }
@@ -353,13 +575,25 @@
 
                 A.$('[data-rstart]', wrap).addEventListener('click', async () => {
                     const dir = rDirInput.value.trim();
-                    const items = A.$$('.re-opts input:checked', wrap).map(x => x.value);
+                    // 收集叶子复选（排除组级三态框）；兼容旧版平铺 items
+                    let items = A.$$('input[type=checkbox]:checked', rOptsBox)
+                        .filter(cb => !cb.classList.contains('re-rg-all'))
+                        .map(cb => cb.value);
+                    if (!items.length && !scanResult) {
+                        A.toast('请先点「检测」', 'err');
+                        return;
+                    }
                     if (!dir) { A.toast('先选择备份目录', 'err'); return; }
                     if (!items.length) { A.toast('至少勾选一项可还原内容（先点「检测」）', 'err'); return; }
-                    const names = A.$$('.re-opts input:checked', wrap).map(x => A.$('b', x.parentElement).textContent);
+                    const nameMap = {};
+                    if (scanResult && scanResult.groups) {
+                        scanResult.groups.forEach(g => (g.items || []).forEach(x => { nameMap[x.id] = x.name; }));
+                    }
+                    const names = items.map(id => nameMap[id] || id);
                     const yes = await A.confirm('开始一键还原',
-                        '即将把以下内容写入当前系统：\r\n\r\n' + names.join('、') + '\r\n\r\n来源备份：' + dir +
-                        '\r\n\r\n还原前会自动把当前 hosts / 网卡配置 / 注册表关键项导出到回滚目录。\r\n\r\n确定开始还原吗？');
+                        '即将把以下 ' + items.length + ' 项写入当前系统：<br><br>' + names.map(n => '· ' + A.esc(n)).join('<br>') +
+                        '<br><br>来源备份：' + A.esc(dir) +
+                        '<br><br>还原前会自动把当前 hosts / 网卡配置 / 注册表关键项导出到回滚目录。<br>确定开始还原吗？');
                     if (!yes) return;
                     const btn = A.$('[data-rstart]', wrap);
                     btn.disabled = true;

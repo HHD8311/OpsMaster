@@ -1,5 +1,5 @@
 ﻿// ============================================================
-//  运维总管 OpsMaster v10.9  十四个模块：共享管家 / 智能问答 / 扫描搭档 / 打印雷达 / USB 值守 / 网络管家 / 日志哨兵 / 系统修复 / 驱动备份 / 注册表管理 / 目录管家 / 运行库医生 / 重装方案 / 服务医生
+//  运维总管 OpsMaster v11.0  十六个模块：共享管家 / 智能问答 / 扫描搭档 / 打印雷达 / USB 值守 / 网络管家 / 日志哨兵 / 系统修复 / 驱动备份 / 注册表管理 / 目录管家 / 运行库医生 / 重装方案 / 服务医生 / 磁盘清理 / 电源管理
 //  UI：工具箱风格（对照图一 / 图二）
 //      · 左侧导航（v10.0 改为三级菜单：一级分类 → 二级模块 → 模块内页签），浅灰底 + 右侧发丝线
 //      · 顶部白色工具栏（当前位置 / 搜索框 / 窗口按钮）
@@ -17,11 +17,11 @@ using System.Windows.Forms;
 // 版本资源：让 exe 的「属性 → 详细信息」里也显示 10.7（文件名同样是 运维总管 OpsMaster v10.7.exe）
 [assembly: AssemblyTitle("运维总管 OpsMaster")]
 [assembly: AssemblyProduct("运维总管 OpsMaster")]
-[assembly: AssemblyDescription("OpsMaster 十四合一运维工具箱：共享管家 · 智能问答 · 扫描搭档 · 打印雷达 · USB 值守 · 网络管家 · 日志哨兵 · 系统修复 · 驱动备份 · 注册表管理 · 目录管家 · 运行库医生 · 重装方案 · 服务医生")]
+[assembly: AssemblyDescription("OpsMaster 十六合一运维工具箱：共享管家 · 智能问答 · 扫描搭档 · 打印雷达 · USB 值守 · 网络管家 · 日志哨兵 · 系统修复 · 驱动备份 · 注册表管理 · 目录管家 · 运行库医生 · 重装方案 · 服务医生 · 磁盘清理 · 电源管理")]
 [assembly: AssemblyCompany("运维总管")]
-[assembly: AssemblyVersion("10.9.0.0")]
-[assembly: AssemblyFileVersion("10.9.0.0")]
-[assembly: AssemblyInformationalVersion("10.9")]
+[assembly: AssemblyVersion("11.0.0.0")]
+[assembly: AssemblyFileVersion("11.0.0.0")]
+[assembly: AssemblyInformationalVersion("11.0")]
 
 namespace Fusion
 {
@@ -1483,17 +1483,17 @@ namespace Fusion
         PageHost host;
         TopBar top;
         HomePage home;
-        Form[] mods = new Form[14];
+        Form[] mods = new Form[16];
         int current = -2;           // -1 = 首页
 
-        static readonly string[] Names = { "共享管家", "智能问答", "扫描搭档", "打印雷达", "USB 值守", "网络管家", "日志哨兵", "系统修复", "驱动备份", "注册表管理", "目录管家", "运行库医生", "重装方案", "服务医生" };
+        static readonly string[] Names = { "共享管家", "智能问答", "扫描搭档", "打印雷达", "USB 值守", "网络管家", "日志哨兵", "系统修复", "驱动备份", "注册表管理", "目录管家", "运行库医生", "重装方案", "服务医生", "磁盘清理", "电源管理" };
 
         // 一级分类（三级菜单：分类 → 模块 → 模块内页签）
         public static readonly string[] GroupNames = { "网络与共享", "设备与外设", "系统维护", "数据与备份", "智能服务" };
         public static readonly int[][] GroupMods = new int[][] {
             new int[] { 0, 5 },
             new int[] { 2, 3, 4 },
-            new int[] { 7, 6, 11, 13 },
+            new int[] { 7, 6, 11, 13, 14, 15 },
             new int[] { 8, 10, 9, 12 },
             new int[] { 1 }
         };
@@ -1520,7 +1520,9 @@ namespace Fusion
             "用户目录迁移 · 空间分析 · 大文件与缓存清理",
             "运行库体检 · DLL 缺失诊断 · 一键修复",
             "重装前备份方案 · 重装后还原方案 · 一键备份",
-            "服务启动失败诊断 · 依赖与日志排查 · 一键修复"
+            "服务启动失败诊断 · 依赖与日志排查 · 一键修复",
+            "系统盘扫描 · 按影响等级标注 · 安全清理缓存与垃圾",
+            "电源计划 · 睡眠休眠 · 超时与合盖 · 电池健康"
         };
 
         static readonly string[] Tags = {
@@ -1537,14 +1539,16 @@ namespace Fusion
             "folder steward 目录 迁移 桌面 文档 下载 junction 磁盘 缓存 微信 qq",
             "runtime medic dll 运行库 net framework vc++ directx 0xc000007b 依赖",
             "reinstall backup 重装 系统 备份 还原 迁移 驱动 激活 方案",
-            "service medic 服务 启动 失败 1053 1067 1068 1069 1075 禁用 依赖 端口 事件日志 共享 server spooler"
+            "service medic 服务 启动 失败 1053 1067 1068 1069 1075 禁用 依赖 端口 事件日志 共享 server spooler",
+            "disk clean 磁盘清理 系统盘 垃圾 临时文件 缓存 回收站 更新缓存 windows.old 释放空间 清理",
+            "power 电源 睡眠 休眠 关机 重启 高性能 节能 平衡 卓越性能 合盖 快速启动 电池 battery powercfg"
         };
 
         public FusionShell() : this(-1) { }
 
         public FusionShell(int startPage)
         {
-            Text = "运维总管 OpsMaster v10.9 —— 网络与共享 · 设备与外设 · 系统维护 · 数据与备份 · 智能服务";
+            Text = "运维总管 OpsMaster v11.0 —— 网络与共享 · 设备与外设 · 系统维护 · 数据与备份 · 智能服务";
             FormBorderStyle = FormBorderStyle.None;
             StartPosition = FormStartPosition.CenterScreen;
 
@@ -1572,7 +1576,7 @@ namespace Fusion
             home.OpenModule = delegate(int i) { Select(i); };
             home.QuickAction = delegate(int i)
             {
-                if (i == 0) Checkup.Run(this);
+                if (i == 0) Checkup.Run(this, delegate(string mod) { if (mod == "diskclean") GotoPage(14); else if (mod == "power") GotoPage(15); });
                 else if (i == 1) { using (TaskCenterForm f = new TaskCenterForm()) f.ShowDialog(this); }
                 else if (i == 2) { using (AuditForm f = new AuditForm(null)) f.ShowDialog(this); }
                 else { using (ConfigHubForm f = new ConfigHubForm()) f.ShowDialog(this); }
@@ -1582,7 +1586,7 @@ namespace Fusion
 
             rail = new IconRail();
             rail.Items = Names;
-            rail.Ver = "v10.9";
+            rail.Ver = "v11.0";
             rail.SetGroups(GroupNames, GroupMods);
             rail.SelectedIndex = -1;
             rail.SelectedIndexChanged += delegate { Select(rail.SelectedIndex); };
@@ -1913,6 +1917,16 @@ namespace Fusion
                 // 重装方案：重装前备份方案 / 重装后还原方案 / 一键备份（v10.0 新增）
                 f = new ReinstallPlan.MainForm();
             }
+            else if (idx == 14)
+            {
+                // 磁盘清理：系统盘缓存/垃圾扫描、影响等级标注与分级清理（v11.0 新增）
+                f = new DiskCleaner.MainForm();
+            }
+            else if (idx == 15)
+            {
+                // 电源管理：电源计划 / 睡眠休眠 / 超时合盖 / 电池（v11.0 新增）
+                f = new PowerKit.MainForm();
+            }
             else
             {
                 // 服务医生：ServiceMedic（服务启动失败诊断 / 一键修复 / 错误码对照，v10.9 新增）
@@ -2112,7 +2126,7 @@ namespace Fusion
             sb = new System.Text.StringBuilder();
             pass = fail = skip = 0;
 
-            Line("运维总管 OpsMaster v10.9  兼容性自检报告");
+            Line("运维总管 OpsMaster v11.0  兼容性自检报告");
             Line("生成时间：" + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"));
             Line(new string('=', 64));
 
@@ -2382,7 +2396,7 @@ namespace Fusion
         {
             // USB 模块的安全移除会以管理员身份重新拉起本程序：运维总管 OpsMaster v9.0.exe --eject "<实例ID>"
             // 这个子进程只做移除并弹结果框，不进主界面；--certdiag 则直接进 USB 模块做证书诊断。
-            int page = -1;  // --page N：启动时直接进第 N 个模块（1~14），0 = 首页卡片（截图自检用）
+            int page = -1;  // --page N：启动时直接进第 N 个模块（1~16），0 = 首页卡片（截图自检用）
             if (args != null)
             {
                 for (int i = 0; i < args.Length; i++)
@@ -2391,7 +2405,7 @@ namespace Fusion
                     if (a.Equals("--page", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length)
                     {
                         int n;
-                        if (int.TryParse((args[i + 1] ?? "").Trim(), out n) && n >= 0 && n <= 14) page = n - 1;
+                        if (int.TryParse((args[i + 1] ?? "").Trim(), out n) && n >= 0 && n <= 16) page = n - 1;
                     }
                     // --assisttab N / --assistask "<问题>"：智能问答的截图自检入口（--page 2 配合使用）
                     if (a.Equals("--assisttab", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length)
@@ -2425,6 +2439,13 @@ namespace Fusion
                         int n;
                         if (int.TryParse((args[i + 1] ?? "").Trim(), out n) && n >= 1 && n <= 5)
                             FolderSteward.MainForm.StartTab = n - 1;
+                    }
+                    // --retab N（1~5）：配合 --page 13，重装方案的页签截图自检入口（1 备份方案 … 5 备份记录）
+                    if (a.Equals("--retab", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length)
+                    {
+                        int n;
+                        if (int.TryParse((args[i + 1] ?? "").Trim(), out n) && n >= 1 && n <= 5)
+                            ReinstallPlan.MainForm.StartTab = n - 1;
                     }
                     // --ps-run <脚本.ps1>：脚本宿主。打印雷达的驱动安装等以管理员身份运行这里，
                     // 由本程序在进程内跑脚本，不再启动 powershell.exe（避免被杀毒软件拦截）
@@ -2567,6 +2588,8 @@ namespace Fusion
             Theme2.Init();              // v6.8：套用上次保存的深色 / 浅色主题
 
             // --dark / --light：临时覆盖主题（截图自检、命令行调试用，不写设置）
+            bool checkupShot = false;
+            int checkupTab = 0;
             if (args != null)
             {
                 for (int i = 0; i < args.Length; i++)
@@ -2574,6 +2597,12 @@ namespace Fusion
                     string a = args[i] == null ? "" : args[i].Trim();
                     if (a.Equals("--dark", StringComparison.OrdinalIgnoreCase)) Pal.Apply(true);
                     else if (a.Equals("--light", StringComparison.OrdinalIgnoreCase)) Pal.Apply(false);
+                    else if (a.Equals("--checkup", StringComparison.OrdinalIgnoreCase)) checkupShot = true;
+                    else if (a.Equals("--checktab", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length)
+                    {
+                        int n;
+                        if (int.TryParse((args[i + 1] ?? "").Trim(), out n) && n >= 1 && n <= 2) checkupTab = n;
+                    }
                 }
             }
 
@@ -2581,6 +2610,21 @@ namespace Fusion
             while (true)
             {
                 FusionShell shell = new FusionShell(page);
+                if (checkupShot)
+                {
+                    bool fired = false;
+                    shell.Shown += delegate
+                    {
+                        if (fired) return;
+                        fired = true;
+                        try
+                        {
+                            CheckupForm.StartTab = checkupTab;
+                            Checkup.Run(shell, null);
+                        }
+                        catch { }
+                    };
+                }
                 Application.Run(shell);
                 if (!Theme2.RestartRequested) break;
                 Theme2.RestartRequested = false;
