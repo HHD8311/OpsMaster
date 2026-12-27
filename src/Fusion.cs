@@ -1,5 +1,5 @@
 ﻿// ============================================================
-//  运维总管 OpsMaster v11.1  十六个模块：共享管家 / 智能问答 / 扫描搭档 / 打印雷达 / USB 值守 / 网络管家 / 日志哨兵 / 系统修复 / 驱动备份 / 注册表管理 / 目录管家 / 运行库医生 / 重装方案 / 服务医生 / 磁盘清理 / 电源管理
+//  运维总管 OpsMaster v11.2  十六个模块：共享管家 / 智能问答 / 扫描搭档 / 打印雷达 / USB 值守 / 网络管家 / 日志哨兵 / 系统修复 / 驱动备份 / 注册表管理 / 目录管家 / 运行库医生 / 重装方案 / 服务医生 / 磁盘清理 / 电源管理
 //  UI：工具箱风格（对照图一 / 图二）
 //      · 左侧导航（v10.0 改为三级菜单：一级分类 → 二级模块 → 模块内页签），浅灰底 + 右侧发丝线
 //      · 顶部白色工具栏（当前位置 / 搜索框 / 窗口按钮）
@@ -19,9 +19,9 @@ using System.Windows.Forms;
 [assembly: AssemblyProduct("运维总管 OpsMaster")]
 [assembly: AssemblyDescription("OpsMaster 十六合一运维工具箱：共享管家 · 智能问答 · 扫描搭档 · 打印雷达 · USB 值守 · 网络管家 · 日志哨兵 · 系统修复 · 驱动备份 · 注册表管理 · 目录管家 · 运行库医生 · 重装方案 · 服务医生 · 磁盘清理 · 电源管理")]
 [assembly: AssemblyCompany("运维总管")]
-[assembly: AssemblyVersion("11.1.0.0")]
-[assembly: AssemblyFileVersion("11.1.0.0")]
-[assembly: AssemblyInformationalVersion("11.1")]
+[assembly: AssemblyVersion("11.2.0.0")]
+[assembly: AssemblyFileVersion("11.2.0.0")]
+[assembly: AssemblyInformationalVersion("11.2")]
 
 namespace Fusion
 {
@@ -1548,7 +1548,7 @@ namespace Fusion
 
         public FusionShell(int startPage)
         {
-            Text = "运维总管 OpsMaster v11.1 —— 网络与共享 · 设备与外设 · 系统维护 · 数据与备份 · 智能服务";
+            Text = "运维总管 OpsMaster v11.2 —— 网络与共享 · 设备与外设 · 系统维护 · 数据与备份 · 智能服务";
             FormBorderStyle = FormBorderStyle.None;
             StartPosition = FormStartPosition.CenterScreen;
 
@@ -1557,7 +1557,9 @@ namespace Fusion
             int winW = Math.Min(1440, Math.Max(640, wa.Width - 40));
             int winH = Math.Min(900, Math.Max(480, wa.Height - 40));
             ClientSize = new Size(winW, winH);
-            MinimumSize = new Size(Math.Min(1180, winW), Math.Min(720, winH));
+            // 允许用户自由拖拽缩放：最小尺寸放宽到 1024×640（各模块自带滚动/自适应），
+            // 小屏笔记本（1366×768）也能完整显示；最大化由 WM_GETMINMAXINFO 限定在工作区。
+            MinimumSize = new Size(1024, 640);
             BackColor = Pal.Bg;
             Font = Pal.FontUI(9F, FontStyle.Regular);
             DoubleBuffered = true;
@@ -1586,7 +1588,7 @@ namespace Fusion
 
             rail = new IconRail();
             rail.Items = Names;
-            rail.Ver = "v11.1";
+            rail.Ver = "v11.2";
             rail.SetGroups(GroupNames, GroupMods);
             rail.SelectedIndex = -1;
             rail.SelectedIndexChanged += delegate { Select(rail.SelectedIndex); };
@@ -1725,6 +1727,10 @@ namespace Fusion
             {
                 CreateParams cp = base.CreateParams;
                 cp.ClassStyle |= 0x20000;
+                // 无边框窗口仍保留系统可调大小边框：WM_NCHITTEST 缩放由系统在最外圈处理，
+                // 不再依赖被 rail/top/host 子控件遮挡的 6px 自绘热区；同时启用最大化框与 Aero Snap。
+                cp.Style |= 0x00040000; // WS_THICKFRAME
+                cp.Style |= 0x00010000; // WS_MAXIMIZEBOX
                 return cp;
             }
         }
@@ -2126,7 +2132,7 @@ namespace Fusion
             sb = new System.Text.StringBuilder();
             pass = fail = skip = 0;
 
-            Line("运维总管 OpsMaster v11.1  兼容性自检报告");
+            Line("运维总管 OpsMaster v11.2  兼容性自检报告");
             Line("生成时间：" + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"));
             Line(new string('=', 64));
 

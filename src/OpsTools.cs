@@ -27,7 +27,7 @@ namespace Fusion
         public static string ExeDir { get { return Path.GetDirectoryName(Application.ExecutablePath); } }
         public static string DataDir { get { return Path.Combine(ExeDir, "data"); } }
         public static string LogDir { get { return Path.Combine(ExeDir, "logs"); } }
-        public const string Ver = "v11.1";
+        public const string Ver = "v11.2";
 
         public static void Ensure(string dir)
         {
@@ -1399,7 +1399,7 @@ namespace Fusion
             sb.Append(".act{padding:12px 14px;border-bottom:1px solid #F0F1F4}.act em{font-style:normal;color:#80848E;font-size:12px;display:block;margin-top:2px}.foot{margin-top:22px;color:#9AA0AA;font-size:12px;text-align:center}");
             sb.Append("</style></head><body><div class=\"wrap\">");
             sb.Append("<div class=\"hero\"><div><div class=\"score\">").Append(s.Score).Append("<span style=\"font-size:14px;color:#80848E;font-weight:400\"> / 100</span></div><div class=\"meta\">健康评分</div></div><div style=\"flex:1\">");
-            sb.Append("<div style=\"font-size:19px;font-weight:700\">运维总管 · 系统体检报告</div><div class=\"meta\">").Append(H(m.Os)).Append(" · ").Append(H(Environment.MachineName)).Append(" · ").Append(H(Environment.UserName)).Append(" · ").Append(DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss")).Append(" · OpsMaster v11.1</div>");
+            sb.Append("<div style=\"font-size:19px;font-weight:700\">运维总管 · 系统体检报告</div><div class=\"meta\">").Append(H(m.Os)).Append(" · ").Append(H(Environment.MachineName)).Append(" · ").Append(H(Environment.UserName)).Append(" · ").Append(DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss")).Append(" · OpsMaster v11.2</div>");
             sb.Append("<div class=\"meta\" style=\"margin-top:4px\">开机 ").Append(H(m.Uptime)).Append("（上次开机 ").Append(H(m.BootTime)).Append("）</div></div></div>");
             sb.Append("<div class=\"kpis\">");
             Action<string, int, string> kpiBar = delegate(string label, int pct, string color)
@@ -1458,7 +1458,7 @@ namespace Fusion
                 }
                 sb.Append("</div>");
             }
-            sb.Append("<div class=\"foot\">本报告由 运维总管 OpsMaster v11.1 生成 · 资源数据为采样时刻快照</div></div></body></html>");
+            sb.Append("<div class=\"foot\">本报告由 运维总管 OpsMaster v11.2 生成 · 资源数据为采样时刻快照</div></div></body></html>");
             File.WriteAllText(file, sb.ToString(), new UTF8Encoding(true));
             return file;
         }
@@ -1509,7 +1509,7 @@ namespace Fusion
         public CheckupForm(Checkup.Snapshot s, string report, Action<string> openModule)
         {
             _s = s; _report = report; _openModule = openModule;
-            Text = "系统体检 · OpsMaster v11.1";
+            Text = "系统体检 · OpsMaster v11.2";
             StartPosition = FormStartPosition.CenterParent;
             FormBorderStyle = FormBorderStyle.Sizable;
             MinimumSize = new Size(880, 600);

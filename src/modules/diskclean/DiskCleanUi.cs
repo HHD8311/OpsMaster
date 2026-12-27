@@ -28,7 +28,7 @@ namespace DiskCleaner
 
         private TableLayoutPanel _root;
         private FlowLayoutPanel _disks;
-        private Panel _toolbar;
+        private FlowLayoutPanel _toolbar;
         private Panel _listHost;
         private TreeView _tree;
         private Panel _infoBar;
@@ -150,57 +150,47 @@ namespace DiskCleaner
 
         private void BuildToolbar()
         {
-            _toolbar = new Panel { Dock = DockStyle.Fill, BackColor = Fusion.Pal.Bg, Margin = new Padding(12, 0, 12, 0) };
+            // 自动换行工具条：窗口变窄时按钮折行，行高随内容增长（在 SizeChanged 中同步 TLP 行高）
+            _toolbar = new FlowLayoutPanel
+            {
+                Dock = DockStyle.Fill,
+                BackColor = Fusion.Pal.Bg,
+                FlowDirection = FlowDirection.LeftToRight,
+                WrapContents = true,
+                AutoScroll = false,
+                Padding = new Padding(0),
+                Margin = new Padding(12, 0, 12, 0)
+            };
             _root.Controls.Add(_toolbar, 0, 2);
 
-            int x = 0;
             _btnScan = MkBtn("重新扫描", true, 88);
-            _btnScan.Location = new Point(x, 8);
             _btnScan.Click += delegate { DoScan(); };
-            x += 96;
 
             _btnSafe = MkBtn("仅安全项", false, 104);
-            _btnSafe.Location = new Point(x, 8);
             _btnSafe.Click += delegate { ApplyLevel(CleanLevel.Safe); };
-            x += 112;
 
             _btnWarn = MkBtn("安全+谨慎", false, 100);
-            _btnWarn.Location = new Point(x, 8);
             _btnWarn.Click += delegate { ApplyLevel(CleanLevel.Warn); };
-            x += 108;
 
             _btnAll = MkBtn("全部(含高风险)", false, 122);
-            _btnAll.Location = new Point(x, 8);
             _btnAll.Click += delegate { ApplyLevel(CleanLevel.Danger); };
-            x += 130;
 
             _btnSelectAll = MkBtn("全选", false, 56);
-            _btnSelectAll.Location = new Point(x, 8);
             _btnSelectAll.Click += delegate { SelectAll(); };
-            x += 64;
 
             _btnClear = MkBtn("清空", false, 56);
-            _btnClear.Location = new Point(x, 8);
             _btnClear.Click += delegate { SetAllChecked(false); };
-            x += 64;
 
             _btnExpand = MkBtn("展开明细", false, 80);
-            _btnExpand.Location = new Point(x, 8);
             _btnExpand.Click += delegate { SetAllExpand(true); };
-            x += 88;
 
             _btnCollapse = MkBtn("收起明细", false, 80);
-            _btnCollapse.Location = new Point(x, 8);
             _btnCollapse.Click += delegate { SetAllExpand(false); };
-            x += 88;
 
             _btnDism = MkBtn("DISM 组件清理", false, 128);
-            _btnDism.Location = new Point(x, 8);
             _btnDism.Click += delegate { RunDismOnly(); };
-            x += 136;
 
             _btnCleanmgr = MkBtn("cleanmgr", false, 96);
-            _btnCleanmgr.Location = new Point(x, 8);
             _btnCleanmgr.Click += delegate { OpenCleanmgr(); };
 
             Control[] toolbarButtons = new Control[] {
@@ -209,9 +199,63 @@ namespace DiskCleaner
             };
             foreach (Control c in toolbarButtons)
             {
+                c.Margin = new Padding(0, 6, 8, 6);
                 c.Anchor = AnchorStyles.Top | AnchorStyles.Left;
                 _toolbar.Controls.Add(c);
             }
+            _toolbar.SizeChanged += delegate
+            {
+                // 窗体缩放布局进行中同步改行高会被本轮布局覆盖，延迟到布局完成后再应用
+                if (_heightFitQueued) return;
+                _heightFitQueued = true;
+                try
+                {
+                    BeginInvoke((MethodInvoker)delegate
+                    {
+                        _heightFitQueued = false;
+                        FitToolbarHeight();
+                    });
+                }
+                catch { _heightFitQueued = false; }
+            };
+            FitToolbarHeight();
+        }
+
+        private bool _heightFitQueued;
+
+        private bool _fittingToolbar;
+
+        private void FitToolbarHeight()
+        {
+            if (_fittingToolbar || _root == null || _toolbar == null) return;
+            _fittingToolbar = true;
+            try
+            {
+                int avail = _toolbar.ClientSize.Width;
+                if (avail <= 0) avail = 760;
+                int rows = 1;
+                int used = 0;
+                const int gap = 8;
+                foreach (Control c in _toolbar.Controls)
+                {
+                    int w = c.Width + c.Margin.Horizontal;
+                    if (used > 0 && used + w > avail)
+                    {
+                        rows++;
+                        used = w;
+                    }
+                    else
+                    {
+                        used += w;
+                    }
+                }
+                int need = rows * 30 + (rows - 1) * 6 + 14;
+                if (need < 46) need = 46;
+                if (need > 150) need = 150;
+                if (_root.RowStyles.Count > 2 && _root.RowStyles[2].Height != need)
+                    _root.RowStyles[2].Height = need;
+            }
+            finally { _fittingToolbar = false; }
         }
 
         private void BuildListHost()
@@ -368,6 +412,10 @@ namespace DiskCleaner
                 Location = new Point(706, 15)
             };
             action.Controls.Add(progHint);
+            action.Resize += delegate
+            {
+                progHint.Location = new Point(Math.Max(480, action.Width - progHint.Width - 14), 15);
+            };
 
             Panel logHost = new Panel { Dock = DockStyle.Fill, BackColor = Fusion.Pal.Card, Padding = new Padding(8, 2, 8, 6) };
             bottom.Controls.Add(logHost);

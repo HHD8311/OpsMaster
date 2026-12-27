@@ -1,8 +1,8 @@
-﻿# 运维总管 OpsMaster v11.1
+﻿# 运维总管 OpsMaster v11.2
 
-[![GitHub](https://img.shields.io/badge/GitHub-HHD8311%2FOpsMaster-181A20?logo=github)](https://github.com/HHD8311/OpsMaster) [![Release](https://img.shields.io/badge/release-v11.1-E8A33D)](https://github.com/HHD8311/OpsMaster/releases/tag/v11.1)
+[![GitHub](https://img.shields.io/badge/GitHub-HHD8311%2FOpsMaster-181A20?logo=github)](https://github.com/HHD8311/OpsMaster) [![Release](https://img.shields.io/badge/release-v11.2-E8A33D)](https://github.com/HHD8311/OpsMaster/releases/tag/v11.2)
 
-仓库地址：https://github.com/HHD8311/OpsMaster ｜ 下载：[OpsMaster-v11.1.exe](https://github.com/HHD8311/OpsMaster/releases/download/v11.1/OpsMaster-v11.1.exe)
+仓库地址：https://github.com/HHD8311/OpsMaster ｜ 下载：[OpsMaster-v11.2.exe](https://github.com/HHD8311/OpsMaster/releases/download/v11.2/OpsMaster-v11.2.exe)
 
 十六合一 Windows 桌面运维工具箱：**单文件 exe、免安装、绿色、无第三方运行库**。
 面向电脑桌面运维工程师，把日常现场最常用的十六件事收进一个窗口，菜单按「一级分类 → 二级模块 → 三级页签」组织。
@@ -102,6 +102,11 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1
   网页版 `assets\app.js` 的 `VERSION` 与 `server\Server.ps1` 的 `$script:Version`
 
 ## 版本历史
+
+- **v11.2**（2026-12-28）窗口自由缩放与模块自适应（exe 与网页版同版本号）：
+  ① 主窗口由“边缘 6px 自绘热区（被导航/顶栏/内容子控件遮挡，实际拖不动）”改为系统级可调大小边框（WS_THICKFRAME + WS_MAXIMIZEBOX），支持四边/四角拖拽缩放、双击标题栏最大化、Win+方向键 Aero Snap；保留圆角自绘外观与自定义标题栏按钮；
+  ② 最小窗口尺寸由 1180×720 放宽至 1024×640，1366×768 笔记本可完整使用；最大化仍按工作区限界，不遮挡任务栏；
+  ③ 模块排版全面适配：磁盘清理工具条改为自动换行 FlowLayoutPanel（窗口变窄时按钮折行，行高延迟到本轮布局完成后同步，避免被缩放布局覆盖），说明条/操作条右锚定；各模块经多尺寸（1060×660 最小、1700×950、最大化）截图验证——首页卡片、重装方案、服务医生、电源管理等在窄宽下自动滚动或重排，无裁切重叠；网页版本来即响应式布局，随版本号同步。
 
 - **v11.1**（2026-12-27）磁盘清理专项增强（exe 与网页版同步）：
   ① **二级明细目录**：磁盘清理由 16 个一级项扩展为 **36 个清理组、64 个明细叶子**，树形/分组展开后可逐项勾选；每个明细标注**软件来源**（Windows / Edge / Chrome / QQ浏览器 / 360浏览器 / Firefox / 微信 / QQ / 企业微信 / 钉钉 / VS Code / Teams / Slack / Discord / npm / pip / NuGet / Maven / Gradle / JetBrains 等）与**文件分类**（缓存文件 / 临时文件 / 日志文件 / 崩溃转储 / 数据文件 / 更新安装包 / 回收站等），并显示占用大小、文件数与实际路径，单击行查看说明；组复选框三态联动，支持展开/收起全部；

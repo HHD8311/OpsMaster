@@ -592,7 +592,7 @@ function Build-CheckupHtml($s) {
     [void]$sb.Append('</style></head><body><div class="wrap">')
     [void]$sb.Append('<div class="hero"><div><div class="score">' + $s.score + '<span style="font-size:14px;color:#80848E;font-weight:400"> / 100</span></div><div class="meta">健康评分</div></div><div style="flex:1">')
     [void]$sb.Append('<div style="font-size:19px;font-weight:700">运维总管 · 系统体检报告</div>')
-    [void]$sb.Append('<div class="meta">' + (& $enc $s.metrics.os) + ' · ' + $env:COMPUTERNAME + ' · ' + $env:USERNAME + ' · ' + (Get-Date).ToString('yyyy-MM-dd HH:mm:ss') + ' · OpsMaster v11.1</div>')
+    [void]$sb.Append('<div class="meta">' + (& $enc $s.metrics.os) + ' · ' + $env:COMPUTERNAME + ' · ' + $env:USERNAME + ' · ' + (Get-Date).ToString('yyyy-MM-dd HH:mm:ss') + ' · OpsMaster v11.2</div>')
     [void]$sb.Append('<div class="meta" style="margin-top:4px">开机 ' + (& $enc $s.metrics.uptime) + '（上次开机 ' + (& $enc $s.metrics.bootTime) + '）</div></div></div>')
     $m = $s.metrics
     [void]$sb.Append('<div class="kpis">')
@@ -643,7 +643,7 @@ function Build-CheckupHtml($s) {
         }
         [void]$sb.Append('</div>')
     }
-    [void]$sb.Append('<div class="foot">本报告由 运维总管 OpsMaster v11.1 生成 · 资源数据为采样时刻快照</div></div></body></html>')
+    [void]$sb.Append('<div class="foot">本报告由 运维总管 OpsMaster v11.2 生成 · 资源数据为采样时刻快照</div></div></body></html>')
     return $sb.ToString()
 }
 

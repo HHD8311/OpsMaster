@@ -1,7 +1,7 @@
 ﻿========================================================
-  运维总管 OpsMaster v11.1 · 核心信息备忘录（十六模块整合版）
-  整理：2026-12-27（v11.1 磁盘清理二级明细增强）
-  工程：D:\豆包项目\Windows\运维总管   exe：运维总管 OpsMaster v11.1.exe
+  运维总管 OpsMaster v11.2 · 核心信息备忘录（十六模块整合版）
+  整理：2026-12-28（v11.2 窗口自由缩放/模块自适应；v11.1 磁盘清理二级明细）
+  工程：D:\豆包项目\Windows\运维总管   exe：运维总管 OpsMaster v11.2.exe
   英文名：OpsMaster（程序内统一显示；exe 文件名、窗口标题、程序集版本一并同步）
   说明：本文件把 文档\ 下各模块备忘录合并为一份主档；
         各模块细节仍保留在 核心信息备忘录_<模块名>.txt，便于单模块改版时对照。
@@ -60,10 +60,18 @@
      clean-safe/recycle/flushdns/power-high/faststartup-on/hibernate-off/trim/sfc-dism；
      建议项带 steps 与入口（taskmgr/taskmgrstartup/devmgmt/ncpa/跳转 diskclean|power）。
   4. exe 自检参数：--page 15/16 新模块、--retab 1~5 重装页签、--checkup [--checktab 1|2] 体检窗。
-六、版本：11.1.0.0 / v11.1；Fusion.cs/Shell.cs 标题徽章、build.ps1、auto_build.ps1、
-  web app.js VERSION + index.html ?v=11.1、Server.ps1 Version、README、本备忘录；
+六、版本：11.2.0.0 / v11.2；Fusion.cs/Shell.cs 标题徽章、build.ps1、auto_build.ps1、
+  web app.js VERSION + index.html ?v=11.2、Server.ps1 Version、README、本备忘录；
   界面预览新增 磁盘清理（v11.1 二级目录）/电源管理/系统体检/重装方案明细 等（文档\界面预览）。
-七、注册改动：Fusion.cs Names/Descs/Tags 加索引 14/15、GroupMods 系统维护 {7,6,11,13,14,15}、mods[16]、
+
+七、窗口缩放与自适应（v11.2）
+  Fusion.cs MainForm：FormBorderStyle=None + CreateParams 追加 WS_THICKFRAME(0x40000)|WS_MAXIMIZEBOX(0x10000)，
+  系统边框提供四边/四角缩放与 Aero Snap（旧的 6px WM_NCHITTEST 自绘热区被 rail/top/host 子控件遮挡，实际无效，保留作补充）；
+  MinimumSize=1024x640（旧 1180x720）；WM_GETMINMAXINFO 限定最大化工作区；圆角 Region 逻辑不变。
+  模块 Form 均 Dock=Fill 嵌入 PageHost；磁盘清理工具条为 FlowLayoutPanel（WrapContents），
+  行高在 SizeChanged 中经 BeginInvoke 延迟计算（同步改 RowStyle 会被本轮布局覆盖）；
+  其余模块窄宽下依赖各自 AutoScroll/TableLayoutPanel 滚动。
+八、注册改动：Fusion.cs Names/Descs/Tags 加索引 14/15、GroupMods 系统维护 {7,6,11,13,14,15}、mods[16]、
   CreateModule 14=DiskCleaner.MainForm/15=PowerKit.MainForm、--page 上限 16；
   build.ps1 模块清单加 diskclean/power；Server.ps1 Api 清单加 Api.DiskClean/Api.Power；
   Worker.ps1 dot-source 三个 Worker 并加 diskclean/checkupopt 分支；app.js GROUPS.sys 加 diskclean/power 与 MOD_INFO/ICONS；
